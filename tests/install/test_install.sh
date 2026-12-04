@@ -257,6 +257,27 @@ test_curl_is_run_with_q_first_so_the_users_curlrc_is_ignored() {
     assert_eq "$("$LC_BIN/betterleaks$LC_EXE" --version)" "betterleaks version 1.9.0" "the real tarball arrived"
 }
 
+# ^ external on Windows either variable hands native curl.exe an unconverted /tmp output path => every download fails with curl exit 23 (#91)
+# ^ invariant main clears both for every command (review round 9 W1); status's hook-list probe runs native git with POSIX paths
+test_an_exported_no_path_conversion_reaches_neither_the_downloads_nor_the_git_of_status() {
+    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
+    set_env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+    # shellcheck disable=SC2016 # the wrapper's own variables, expanded when curl runs
+    printf '#!/bin/sh\necho "${MSYS_NO_PATHCONV-unset} ${MSYS2_ARG_CONV_EXCL-unset}" >>"%s/curl.env"\nexec %q "$@"\n' "$SANDBOX" "$(type -P curl)" >"$SANDBOX/pathbin/curl" || return 1
+    chmod 755 "$SANDBOX/pathbin/curl" || return 1
+    gsg install
+    assert_rc 0 "install downloads with the two variables exported"
+    assert_eq "$(sort -u "$SANDBOX/curl.env")" "unset unset" "neither variable reaches curl"
+    assert_eq "$("$LC_BIN/betterleaks$LC_EXE" --version)" "betterleaks version 1.9.0" "the real tarball arrived"
+    # shellcheck disable=SC2016 # the wrapper's own variables, expanded when git runs
+    printf '#!/bin/sh\necho "${MSYS_NO_PATHCONV-unset} ${MSYS2_ARG_CONV_EXCL-unset}" >>"%s/git.env"\nexec %q "$@"\n' "$SANDBOX" "$GIT" >"$SANDBOX/pathbin/git" || return 1
+    chmod 755 "$SANDBOX/pathbin/git" || return 1
+    gsg status
+    assert_rc 0 "status under the two variables; any MISMATCH or MISSING probe line would exit 1"
+    assert_file "$SANDBOX/git.env" "status ran git through the wrapper"
+    assert_eq "$(sort -u "$SANDBOX/git.env")" "unset unset" "neither variable reaches the git of status"
+}
+
 gsg_installed() { run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$LC_BIN/git-secret-guard" "$@"; }
 
 test_fresh_install_copies_the_package_into_the_share_dir_and_links_the_cli() {
@@ -887,9 +908,11 @@ test_install_keeps_scanning_when_the_final_hooks_path_unset_fails() {
     git_literal_config --global core.hooksPath "$old" || return 1
     # shellcheck disable=SC2016
     lc_git_wrapper '[ "$1" = config ] && [ "$3" = --unset-all ] && [ "$4" = core.hooksPath ]' || return 1
+    set_env GSG_INSTALL_HINT_FILE="$SANDBOX/hint"
     gsg install --replace-hooks-path
     assert_rc 1 "git refuses to unset core.hooksPath"
     assert_contains "$ERR" "could not unset the global core.hooksPath" "says what failed"
+    assert_eq "$(cat -- "$SANDBOX/hint")" "--replace-hooks-path" "the hint names the flag the refusal asks for"
     assert_eq "$(gitx config --global --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "the hook config was set before the unset: commits are scanned"
     assert_eq "$(gitx config --global --get core.hooksPath)" "$old" "the old hooksPath still applies"
     assert_file "$LC_STATE/state" "the record exists, so uninstall can undo it"

@@ -11,7 +11,7 @@ takes the place of the default shown.
 
 | Part | Where | What it is |
 |---|---|---|
-| Checkout | the clone `install` ran from | the source. Install copies from it; auto-update follows its released tags ([install.md](install.md#auto-update---auto-update-and-update)) |
+| Checkout | the clone `install` ran from; `~/.local/src/git-secret-guard` when [the one-line install](install.md#the-one-line-install) (`bootstrap/`) made it | the source. Install copies from it; auto-update follows its released tags ([install.md](install.md#auto-update---auto-update-and-update)) |
 | Share copy | `${XDG_DATA_HOME:-~/.local/share}/git-secret-guard/` | `hooks/`, `lib/`, `bin/`, `tools.lock`, `VERSION` and the generated `settings`: what git and the installed CLI run. An install builds it complete and swaps it in, except a run from the installed copy on Windows or WSL 1, which rewrites only `settings` and the Windows `jq` wrapper ([install.md](install.md#what-install-does)) |
 | `settings` | `<share>/settings` | absolute tool paths, pinned versions, the scan timeout, `BASH_BIN`, the hash of our rule file; the hook sources it ([scan.md](scan.md#the-settings-file)) |
 | Global git config | `git config --global` | `hook.git-secret-guard.event` (`pre-commit`, `commit-msg`) and `hook.git-secret-guard.command`, which checks the recorded bash and `exec`s it with the installed hook |

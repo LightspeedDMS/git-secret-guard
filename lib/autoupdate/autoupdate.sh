@@ -465,7 +465,8 @@ GSG_UPDATE_INSTALL_ARGS=()
 autoupdate_child_install() {
     local x="$1" rc=0
     # ^ coupled autoupdate_first_line copies a line of install.err into the record status shows => CLICOLOR_FORCE would put escape codes in it
-    GSG_UPDATE_LOCK_PID="$$" env -u CLICOLOR_FORCE "$TIMEOUT_BIN" -k "$GSG_UPDATE_INSTALL_KILL_SECONDS" "$GSG_UPDATE_INSTALL_SECONDS" "$AU_WORK/tree/bin/$GSG_NAME" install "${GSG_UPDATE_INSTALL_ARGS[@]}" \
+    # ^ coupled lib/install/install.sh install_hint_flag; the hint file is the one-line installer's, an update writes none
+    GSG_UPDATE_LOCK_PID="$$" env -u CLICOLOR_FORCE -u GSG_INSTALL_HINT_FILE "$TIMEOUT_BIN" -k "$GSG_UPDATE_INSTALL_KILL_SECONDS" "$GSG_UPDATE_INSTALL_SECONDS" "$AU_WORK/tree/bin/$GSG_NAME" install "${GSG_UPDATE_INSTALL_ARGS[@]}" \
         >"$AU_WORK/install.out" 2>"$AU_WORK/install.err" </dev/null || rc=$?
     cat -- "$AU_WORK/install.out" || true
     cat -- "$AU_WORK/install.err" >&2 || true

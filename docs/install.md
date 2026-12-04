@@ -9,6 +9,9 @@ Every command below works the same in Git Bash on Windows. From PowerShell or cm
 `bin\git-secret-guard.cmd` in place of `bin/git-secret-guard`, and once installed plain `git-secret-guard` works there too, in a window opened after the
 install: on Windows `install` puts the CLI folder on your user `Path` (the CLI row below).
 
+No clone yet? [The one-line install](#the-one-line-install) (`curl ... | bash`, or `irm ... | iex` on Windows) makes the clone and
+runs `install --auto-update`, `status` and `doctor` for you.
+
 ```bash
 git clone <this repository> && cd git-secret-guard
 bin/git-secret-guard install        # also the upgrade: run it again from a newer checkout
@@ -42,6 +45,86 @@ If you decline, and on every other platform, it refuses and prints how to get a 
 > AlmaLinux (where `/bin` is a link to `/usr/bin`, the prompt, the warnings, `status` and `doctor` show a path below `/bin` as `/usr/bin/git`; this changes the words only), `install --take-over-system-git` points an old package `/usr/bin/git` at the new build, which also covers cron
 > jobs and scripts that call it by full path (undo: `restore-system-git`).
 
+## The one-line install
+
+An optional way to do the first install, or to upgrade, without picking a folder or typing the flags. It runs the same `install` as
+above; nothing it does is unavailable by hand.
+
+```bash
+# Linux, macOS, WSL
+curl -fsSL https://github.com/LightspeedDMS/git-secret-guard/releases/latest/download/install.sh | bash
+```
+
+```powershell
+# Windows PowerShell
+irm https://github.com/LightspeedDMS/git-secret-guard/releases/latest/download/install.ps1 | iex
+```
+
+Both scripts are assets of each release (`v<x.y.z>`), taken from `bootstrap/` at the tagged commit, never from the tip of `main`, next to a
+`SHA256SUMS` file. **If you will not pipe a download into a shell**, download, check, read, then run:
+
+```bash
+curl -fsSLO https://github.com/LightspeedDMS/git-secret-guard/releases/latest/download/install.sh
+curl -fsSLO https://github.com/LightspeedDMS/git-secret-guard/releases/latest/download/SHA256SUMS
+grep ' install.sh$' SHA256SUMS | sha256sum -c -    # macOS: grep ' install.sh$' SHA256SUMS | shasum -a 256 -c -
+less install.sh && bash install.sh
+```
+
+On Windows, compare `(Get-FileHash install.ps1 -Algorithm SHA256).Hash` with the `install.ps1` line of `SHA256SUMS`, read the
+file, then run `powershell -ExecutionPolicy Bypass -File install.ps1`.
+
+**What it does**, in order (with a terminal it prints `[n/6]` progress on stderr; `GSG_QUIET=1` silences that, and none is printed when stderr is
+no terminal):
+
+1. Checks that git is on `PATH`. Any version will do: `install` offers the upgrade of an old git.
+2. Clones `https://github.com/LightspeedDMS/git-secret-guard.git` to `~/.local/src/git-secret-guard` (Windows
+   `$HOME\.local\src\git-secret-guard`; another folder with `GSG_CLONE_DIR`). When that folder already holds a clone of this
+   repository, it fetches `main` and the `v*` tags instead (a tag is never forced). Anything else at that path (a folder with other
+   files, a clone of another repository, a clone that is shallow, not on `main` or has changes to tracked files) is refused with exit 1
+   before anything changes, and the message names the folder.
+3. Leaves the clone **full, on `main`, clean and at the newest release tag** (`vX.Y.Z` merged into `origin/main` whose `VERSION` is
+   exactly `X.Y.Z` and one newline, the rule of auto-update), by a fast-forward on an existing clone. That is exactly what [auto-update](#what-one-run-does) needs, so the hourly job
+   keeps following this clone. A clone with commits the tag does not have is refused.
+4. Runs `bin/git-secret-guard install --auto-update` (Windows `bin\git-secret-guard.cmd`) from the clone, with no other flag. A plain
+   install sets up SmartGit and GitHub Desktop when present, so this one does too. Its questions (the git upgrade `[y/N]`) still reach
+   you: with `curl | bash` the script gives `install` the terminal (`/dev/tty`), and with no terminal (CI, cron) `/dev/null`, so nothing
+   waits. When `install --auto-update` exits 1 (where auto-update cannot run, as on WSL without systemd or with no reachable systemd user
+   manager, it refuses before any change; it can also fail after its other changes), the script says it did not finish and runs **one
+   plain `install`**. When that succeeds it says that `install --auto-update` did not finish this run and that the auto-update line of
+   `status` (step 5) shows whether auto-update is set up: the script does not know, since a plain install keeps an auto-update that
+   an earlier run or the first run recorded. On macOS an account with no GUI session (one that only logs in over SSH) has no
+   `gui/<uid>` launchd domain for the auto-update agent, and `install --auto-update` refuses there before any change too
+   ([#89](https://github.com/LightspeedDMS/git-secret-guard/issues/89)). A
+   refusal that names `--replace-hooks-path` or `--upgrade-git` (a global `core.hooksPath`, a git upgrade you declined) gets no plain
+   `install`: it would refuse the same way and ask the git question a second time.
+5. Runs `status`; a problem there fails the script.
+6. Runs `doctor`; a problem there is a warning that quotes its `summary:` line, and the script still succeeds.
+
+It ends with one success line (a `✅` in front only when its output is a terminal, or the PowerShell console, and `NO_COLOR` is empty, so captured output stays
+plain), plus a hint on WSL (WSL and Windows are separate git setups: install on Windows too) and when
+`~/.local/bin` is not on your `PATH` in that shell.
+
+**Exit status.** 0 installed. 3: `install` handed a git upgrade off; no second install runs; finish the upgrade as it says, then run
+the one-liner again. 1: refused or failed, with the reason above it. When `install` stopped with exit 1, the script prints the command to run
+next against its clone, with the flag install's refusal named, for example
+`~/.local/src/git-secret-guard/bin/git-secret-guard install --auto-update --replace-hooks-path` (a global `core.hooksPath`) or
+`... --upgrade-git`, and the [issue tracker](https://github.com/LightspeedDMS/git-secret-guard/issues) for help; at a terminal too,
+since `install` writes that flag to a file the script names (`GSG_INSTALL_HINT_FILE`), not only to its messages. When the plain
+`install` stopped with exit 1, the command has no `--auto-update` (`.../git-secret-guard install --replace-hooks-path`). The script says
+only that `install` stopped with exit 1, never that it refused: an exit 1 can come after changes. The script never
+passes `--replace-hooks-path`, `--upgrade-git` or `--take-over-system-git` itself, and no argument is passed through to `install`:
+those choices stay yours. Any other exit status is install's own and is passed on; `install.sh` stopped by a signal exits 129
+(HUP), 130 (INT, Ctrl-C) or 143 (TERM), and a clone it had started and not finished is removed again.
+
+**Run it again to upgrade**: it fast-forwards the clone to the newest release and installs again. With auto-update on, the hourly job
+does the same without you.
+
+**Windows.** `irm | iex` runs the script inside your PowerShell window, so it never calls `exit` (that would close the window): the
+result is `$LASTEXITCODE` (the codes above) and the last lines printed. Run as a file it exits with that code. `install`'s stdin and
+stderr are the PowerShell console (its questions are asked there), its stdout is shown through PowerShell. The follow-up command
+there is `& "<clone>\bin\git-secret-guard.cmd" install`, with `--auto-update` unless it follows the plain install, and the flag install's
+refusal named.
+
 ## What `install` does
 
 | Step | Result |
@@ -51,9 +134,9 @@ If you decline, and on every other platform, it refuses and prints how to get a 
 | Scanners | `~/.local/bin/trufflehog` and `~/.local/bin/betterleaks` (`trufflehog.exe` and `betterleaks.exe` on Windows, where a missing `jq` is downloaded the same way as `jq.exe`). A tool that already reports the pinned version (`trufflehog` 3.99.2, `betterleaks` 1.9.0) is **kept**. Otherwise the platform tarball is downloaded from the vendor's GitHub release, its **SHA-256 is checked against `tools.lock`**, only the tool binary is extracted, and its `--version` is checked against the pin. A checksum mismatch deletes the download, installs nothing (neither scanner) and refuses. curl runs with `-q` as its first argument, so a `~/.curlrc` (proxy, protocol, output or `head` settings) cannot change a verified download. **A file already at that path that does not report the pinned version (your own build, a symlink, an older release) is never overwritten:** it is moved aside to `<tool>.gsg-replaced-<UTC stamp>` in the same directory (byte-identical, same mode), the output says where, and the state records the aside name with the SHA-256 of what install put in its place. Such a tool is never recorded as downloaded by install, so it is never "ours to delete". Install also records the SHA-256 of **every** file it places (`tools_placed` in the state), also on an empty path. On an upgrade that bumps the pins, a file that still has that hash is install's own and is **replaced in place** (no aside file, and a downloaded tool stays removable with `--remove-tools`); only a file install did not place is moved aside, and the first original ever moved aside is the one uninstall restores. The aside names and hashes are written to the state **before** the file is moved, so a failure afterwards (state write, second tool, share dir) cannot lose the original: a later uninstall, or a rerun of install, still finds it. |
 | Files | `hooks/`, `lib/`, `bin/`, `tools.lock`, `VERSION` copied to `${XDG_DATA_HOME:-~/.local/share}/git-secret-guard/` with every group and other write bit removed (a checkout on a WSL drive is mode 777), and an existing `desktop-hooks/` directory carried over (the new tree is built complete beside the old one and swapped in with two renames, old out, new in, so a commit during an upgrade runs the old or the new hook, never half of either; in the instant between the two renames the hook path is missing and a commit started then fails. If the second rename fails the previous tree is moved back; if that fails too, the message names where it is, `<share>.old.XXXXXX/previous`), plus the generated `settings` file with absolute `TRUFFLEHOG_BIN`, `BETTERLEAKS_BIN`, `JQ_BIN`, `SETSID_BIN`, `TIMEOUT_BIN`, the pinned `TRUFFLEHOG_VERSION` and `BETTERLEAKS_VERSION` (the hook prints them on a passing commit) and `SCAN_TIMEOUT_SECONDS=300` (the absolute `BASH_BIN`, the bash that ran install, on every platform, and on macOS also `GNUBIN_DIR`; the hook command is a check of that bash and an `exec` of it with the hook, so the script's shebang never picks the interpreter; an install from before this is upgraded by the next `install`, which an auto-update runs; on Windows `TASKKILL_BIN` in place of `SETSID_BIN`, and `JQ_BIN` names a small wrapper in the share dir whose shebang is the recorded bash (rewritten by every install; an install refuses a bash path with whitespace or over 100 characters there); with `--with-timer` or `--auto-update`, or a timer or auto-update the state records, also the absolute `SYSTEMCTL_BIN`, `LAUNCHCTL_BIN` on macOS, `SCHTASKS_BIN` on Windows for `--auto-update`). `settings` also records `BETTERLEAKS_RULE_SHA256`, the SHA-256 of the `lib/scan/betterleaks-rule.toml` the share holds (#26): the hook blocks the commit, `status` and `doctor` flag it, when that file no longer matches. Run from the installed copy, install keeps the recorded value only while the share's rule file still matches it; an edited file **refuses the install** (exit 1, nothing changed by this step: install from a checkout or a release; a git upgrade you accepted earlier in the same run may already have happened, as for the other refusals), and the first install after an upgrade from before this check records the file as it is on disk. `settings` is rewritten by every install. |
 | Global git config | `hook.git-secret-guard.event` twice, `pre-commit` (the added lines) and `commit-msg` (the message, [scan.md](scan.md#the-commit-message)), and `hook.git-secret-guard.command=[ -f '<recorded bash>' ] && [ -x '<recorded bash>' ] || { <message>; exit 1; }; exec '<recorded bash>' '<installed hooks/secret-scan>'` (see [scan.md](scan.md#how-it-works) step 2), written with `git config --global --replace-all`. The event set is exactly those two, in that order, however often you run `install`: an old install that has `pre-commit` only gets the second, a stale or duplicate event is removed, and a set that is already exact is not rewritten (the file stays byte for byte as it was). The command stays single-valued. The command is the same form on every platform, so the hook runs under the recorded bash (4.4 or newer) whatever `PATH` the git client has; a relative bash is refused (nothing is written). On Windows both paths are in the mixed form `C:/Users/...`, the form native git keeps. |
-| CLI | `~/.local/bin/git-secret-guard` is a symlink to the installed copy. On Windows it is a small wrapper script instead, next to `git-secret-guard.cmd` for PowerShell and cmd. Install then prints `git-secret-guard: CLI: <folder>/git-secret-guard` and one `PATH:` line, and puts the folder on `PATH` where a new shell would not find the CLI otherwise. **Nothing is changed when the folder is already on `PATH`** (`PATH: <folder> is already on PATH; nothing was changed`; trailing slashes do not matter, nor case and the drive-letter spelling on Windows), and your own entry is never duplicated or reordered. **Linux:** no file is changed (most distributions add `~/.local/bin` themselves); when it is missing install says `PATH: <folder> is not on PATH (install changes no file on this platform); to run git-secret-guard by name, add this line to your shell startup file: export PATH="$HOME/.local/bin:$PATH"`. **macOS:** one marked block (`# begin git-secret-guard PATH`, that same `export` line, `# end git-secret-guard PATH`) is appended to `~/.zprofile` for zsh or `~/.bash_profile` for bash, the login shell of the account as `dscl` reports it (not `$SHELL`): `PATH: added a marked block to <file>`. A file that is a symbolic link, not a regular file of yours, over 1 MiB, holding a NUL byte, or already holding our marker without a record of ours is left alone, and so is any other login shell or one `dscl` cannot name: the `is not on PATH (<reason>); ...` line above is printed instead. **Windows:** the folder is appended to the `Path` of your Windows user (never the machine `Path`, no administrator rights; the registry type and every other entry stay as they were): `PATH: added <folder> to the user Path`; when that cannot be done the hint reads `add <folder as a Windows path> to the Path of your Windows user (System Properties, Environment Variables)`; details in [platforms.md](platforms.md#windows-git-for-windows). After a change, and when the user `Path` already held the folder (`PATH: the user Path already holds <folder>; nothing was changed`), a second line says `PATH: a shell opened before this install does not see the change; open a new one`. **`--dont-change-path`** leaves `PATH` alone for that run (`... is not on PATH (--dont-change-path was given); to run ...`), and so does [the unattended install of auto-update](#what-one-run-does) (`the unattended install of update never changes PATH`). A change that fails is reported with its reason and the same hint (marked `▲` in a terminal, `•` for a refusal) and does not make install fail or undo anything else. What install adds is recorded in the state (`cli_path`) right before it is made, never earlier (an install that stops before that step leaves no record), and the earlier record or none comes back when nothing was written; `uninstall` removes exactly what is recorded ([Uninstall](#uninstall)). A file at that path that is not a symlink (on Windows: not the wrapper install writes, at either name) is refused before any change: `... exists and is not a symlink; remove it and run install again`. The CLI finds its share by following that link with `readlink` and `cd -P`, never `realpath` (macOS 12 has none), in at most 40 steps (39 links); a chain that does not end at a file exits 1 with `cannot resolve the location of this script`. |
+| CLI | `~/.local/bin/git-secret-guard` is a symlink to the installed copy. On Windows it is a small wrapper script instead, next to `git-secret-guard.cmd` for PowerShell and cmd. Install then prints `git-secret-guard: CLI: <folder>/git-secret-guard` and one `PATH:` line, and puts the folder on `PATH` where a new shell would not find the CLI otherwise. **Nothing is changed when the folder is already on `PATH`** (`PATH: <folder> is already on PATH; nothing was changed`; trailing slashes do not matter, nor case and the drive-letter spelling on Windows), and your own entry is never duplicated or reordered. **Linux:** no file is changed (most distributions add `~/.local/bin` themselves); when it is missing install says `PATH: <folder> is not on PATH (install changes no file on this platform); to run git-secret-guard by name, add this line to your shell startup file: export PATH="$HOME/.local/bin:$PATH"`. **macOS:** one marked block (`# begin git-secret-guard PATH`, that same `export` line, `# end git-secret-guard PATH`) is appended to `~/.zprofile` for zsh or `~/.bash_profile` for bash, the login shell of the account as `dscl` reports it (not `$SHELL`): `PATH: added a marked block to <file>`. A file that is a symbolic link, not a regular file of yours, over 1 MiB, holding a NUL byte, or already holding our marker without a record of ours is left alone, and so is any other login shell or one `dscl` cannot name: the `is not on PATH (<reason>); ...` line above is printed instead. **Windows:** the folder is appended to the `Path` of your Windows user (never the machine `Path`, no administrator rights; the registry type and every other entry stay as they were): `PATH: added <folder> to the user Path`; when that cannot be done the hint reads `add <folder as a Windows path> to the Path of your Windows user (System Properties, Environment Variables)`; details in [platforms.md](platforms.md#windows-git-for-windows). After a change a second line says `PATH: a shell opened before this install does not see the change; open a new one`; when the user `Path` already held the folder, install prints `PATH: the user Path already holds <folder>; nothing was changed` and no second line (`status` then names the folder as not on the `PATH` of that shell). **`--dont-change-path`** leaves `PATH` alone for that run (`... is not on PATH (--dont-change-path was given); to run ...`), and so does [the unattended install of auto-update](#what-one-run-does) (`the unattended install of update never changes PATH`). A change that fails is reported with its reason and the same hint (marked `▲` in a terminal, `•` for a refusal) and does not make install fail or undo anything else. What install adds is recorded in the state (`cli_path`) right before it is made, never earlier (an install that stops before that step leaves no record), and the earlier record or none comes back when nothing was written; `uninstall` removes exactly what is recorded ([Uninstall](#uninstall)). A file at that path that is not a symlink (on Windows: not the wrapper install writes, at either name) is refused before any change: `... exists and is not a symlink; remove it and run install again`. The CLI finds its share by following that link with `readlink` and `cd -P`, never `realpath` (macOS 12 has none), in at most 40 steps (39 links); a chain that does not end at a file exits 1 with `cannot resolve the location of this script`. |
 | Timer | Only with `--with-timer`: two systemd **user** units and `systemctl --user enable --now git-secret-guard-doctor.timer`, see [The weekly timer](doctor.md#the-weekly-timer). Without the flag no unit is written and `systemctl` is never called (when the state already records a timer, its own units or plist are only refreshed if their text changed, never enabled). On macOS the flag installs a LaunchAgent plist in `~/Library/LaunchAgents` and loads it with `launchctl bootstrap gui/<uid>`, see [the launchd section](doctor.md#the-weekly-timer-on-macos-launchd). On Windows install refuses `--with-timer` before any change (`--with-timer needs systemd, which Windows does not have`): see [the Task Scheduler recipe](doctor.md#a-weekly-run-on-windows-task-scheduler). In WSL `--with-timer` needs systemd running and is refused before any change without it, see [WSL](platforms.md#wsl-windows-subsystem-for-linux). |
-| Auto-update | Only with `--auto-update` (Linux, macOS, Windows): one more scheduled job of your own user that runs `git-secret-guard update` hourly, two systemd **user** units enabled with `systemctl --user enable --now git-secret-guard-update.timer` on Linux, a LaunchAgent plist loaded with `launchctl bootstrap gui/<uid>` on macOS, one hourly Task Scheduler task on Windows (see [Auto-update on Windows](#auto-update-on-windows)), see [Auto-update](#auto-update---auto-update-and-update) (the per-platform table). Without the flag no job file is written (when the state already records auto-update, its own files are only refreshed if their text changed, never enabled). Refused before any change in WSL without systemd, when the systemd user manager cannot be reached, and without `systemctl`, `launchctl` or `schtasks`. |
+| Auto-update | Only with `--auto-update` (Linux, macOS, Windows): one more scheduled job of your own user that runs `git-secret-guard update` hourly, two systemd **user** units enabled with `systemctl --user enable --now git-secret-guard-update.timer` on Linux, a LaunchAgent plist loaded with `launchctl bootstrap gui/<uid>` on macOS, one hourly Task Scheduler task on Windows (see [Auto-update on Windows](#auto-update-on-windows)), see [Auto-update](#auto-update---auto-update-and-update) (the per-platform table). Without the flag no job file is written (when the state already records auto-update, its own files are only refreshed if their text changed, never enabled). Refused before any change in WSL without systemd, when the systemd user manager or (macOS) the `gui/<uid>` launchd domain cannot be reached, and without `systemctl`, `launchctl` or `schtasks`. |
 | State | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/state` (mode 600 in a 700 directory): version, the previous `core.hooksPath` (or `unset`), which tools install itself downloaded, the backup path, the originals it moved aside (`tools_replaced`), the SHA-256 of every file it placed (`tools_placed`), `timer_installed` (`yes` or `no`), `auto_update` (`yes` or `no`), `source_checkout` (the real path of the git checkout install last ran from, empty when it never ran from one) and `cli_path` (what install added to `PATH`: empty, `macos-block <created 0|1> <no final newline 0|1> <file>` or `windows-user-path <text>`; see the CLI row and [the maintainer notes](#maintainer-notes)). |
 | Last | The summary (`installed git-secret-guard <x.y.z>`, the hook command, one line per tool: downloaded or kept), the `CLI:` and `PATH:` lines (and the WSL notice, see [WSL](platforms.md#wsl-windows-subsystem-for-linux)), then the timer, auto-update, [SmartGit](#smartgit---dont-configure-smartgit-and-restore-smartgit) and [GitHub Desktop](#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git) steps. All four run even when one fails, and any failure makes the exit status 1; the hook is installed by then. A SmartGit or Desktop refusal in a plain install is a notice, not a failure ([exit status per mode](#exit-status-of-the-smartgit-and-github-desktop-steps)). |
 
@@ -195,7 +278,7 @@ cat ~/.local/state/git-secret-guard/update.log               # macOS: the output
 | Enabled with | `systemctl --user enable --now git-secret-guard-update.timer` | `launchctl bootstrap gui/<uid> <plist>`, a loaded agent booted out first |
 | Output of a run | the journal: `journalctl --user -u git-secret-guard-update.service` | `update.log` in the state dir: `cat <state dir>/update.log`; runs are appended, each starts with a line `<UTC time> git-secret-guard: update: run started, <version> is installed` and the lines of the run carry their time (not the few bash prints before the update starts, such as a failure to start; [maintainer notes](autoupdate-maintainer.md#maintainer-notes-auto-update)); a log over 1 MiB becomes `update.log.1` before the next run (one earlier file is kept) |
 | Linger | yes: the hint at install, a warning in `doctor` ([Linger](#linger)) | none, the agent belongs to the login session |
-| Refused before any change | WSL without systemd; no `systemctl`; user manager not reachable | no `launchctl` |
+| Refused before any change | WSL without systemd; no `systemctl`; user manager not reachable | no `launchctl`; `gui/<uid>` domain not reachable (an SSH-only login) |
 
 `--auto-update` and `--with-timer` are independent: each has its own job files and its own marker line, and neither implies
 the other. A later plain `install` keeps `auto_update=yes`, rewrites a job file only when it is ours and its text changed (it
@@ -221,6 +304,7 @@ what that upgrade changed):
 | A file at an update unit or plist path that install did not write (also one with the doctor marker) | `<path> exists and was not written by git-secret-guard; move it away and run install again` |
 | A path or variable a unit cannot carry (a quote, a backslash, `%`, `$`, a control character; a relative `GIT_CONFIG_GLOBAL`) | as for `--with-timer` |
 | Your systemd user manager does not answer `systemctl --user show --property=Version` | `--auto-update needs your systemd user manager, and it cannot be reached (systemctl --user exit <n>: <its first line>); log in with a full session, or have loginctl enable-linger run for your user, then run install --auto-update again` |
+| macOS: `launchctl print gui/<uid>` fails (no login to the Mac's desktop, for example an account that only logs in over SSH) | `--auto-update needs the launchd domain gui/<uid> of a login to this Mac's desktop, and it cannot be reached (launchctl print gui/<uid> exit <n>: <its output on one line>); an SSH-only login has no such domain; log in to the desktop as this user, then run install --auto-update again` |
 | No checkout is recorded and the installer does not run from one | `--auto-update needs a git checkout of git-secret-guard to follow: none is recorded and <dir> is not one; run install --auto-update from the checkout` |
 
 ### Owner and follower
@@ -760,6 +844,18 @@ repository, so only an absolute value gives a reliable answer.
 
 ## Maintainer notes
 
+- **The hint file of the one-line installers (`GSG_INSTALL_HINT_FILE`).** When the variable is set, a refusal that names
+  `--replace-hooks-path` or `--upgrade-git` writes that one word to the file through `install_hint_flag` (`lib/install/install.sh`); unset,
+  install writes nothing, and set, its exit status and output are byte for byte the same
+  (`test_the_hint_file_records_the_replace_flag_and_changes_nothing_else`, `test_a_declined_upgrade_records_the_flag_in_the_hint_file_and_changes_nothing_else`).
+  The sites: `install_refuse_hooks_path`, `install_unset_hooks_path`, the `install --upgrade-git` lines of `install_git_hint` and the
+  declined offer of `gitup_offer_upgrade`. Not routed, since the flag alone would not get past them: the recorded-hooksPath mismatch
+  (uninstall first), the missing prerequisites line, the as-root refusal of `gitup_need_elevation` (no sudo: the same user is refused
+  again), the elevated-prompt refusal of `gitup_windows_plan` (the same window is refused again), and the interrupted copy or takeover
+  texts of `gitup_source.sh` (several steps). The scripts print `install --auto-update <flag>` after the first run's exit 1 and
+  `install <flag>` after the plain run's, with no `--auto-update`, which did not finish. A new refusal that names
+  one of the two flags calls the helper. The update child runs `env -u GSG_INSTALL_HINT_FILE`
+  (`test_the_update_output_gets_the_icon_of_its_outcome_and_the_child_install_gets_no_color_force_and_no_hint_file`).
 - **Bounded here-strings** ([platforms.md#maintainer-notes](platforms.md#maintainer-notes)). `state_read` refuses a line over
   `GSG_STATE_LINE_MAX` (8192 characters), so the `tools_*` word lists that install, uninstall and doctor split with `read -a <<<` stay well below
   64 KiB; `tools_version_matches` reads only the first `GSG_VERSION_OUTPUT_MAX` (4096) characters of a `--version` output.

@@ -96,7 +96,21 @@ install_fix_hint() {
     esac
 }
 
+# ^ invariant GSG_INSTALL_HINT_FILE set => a refusal writes there the one flag it names, a fixed word; unset or another word => nothing is written
+# ^ why a failed write is ignored, not reported; the hint must change neither install's exit status nor its output
+# ^ coupled bootstrap/install.sh and bootstrap/install.ps1 read the file back to print the follow-up command; the update child never gets the variable
+install_hint_flag() {
+    if [ -z "${GSG_INSTALL_HINT_FILE:-}" ]; then return 0; fi
+    case "$1" in
+        --replace-hooks-path | --upgrade-git) ;;
+        *) return 0 ;;
+    esac
+    { printf '%s\n' "$1" >"$GSG_INSTALL_HINT_FILE"; } 2>/dev/null || :
+    return 0
+}
+
 # ^ external ppa:git-core/ppa carries git >= 2.54 for Ubuntu only; Ubuntu 24.04 ships 2.43; the build path is in docs/platforms.md
+# ^ invariant every hint naming install --upgrade-git ends in install_hint_flag; the refused-plan and the generic hint name no flag and return before it
 install_git_hint() {
     if tools_is_windows && [ "${GITUP_PLAN_REFUSED:-0}" -eq 1 ]; then
         printf '%s: update Git for Windows to git >= 2.54 yourself (winget upgrade Git.Git, or the installer from https://git-scm.com/download/win), then open a new terminal\n' "$GSG_NAME" >&2
@@ -105,11 +119,13 @@ install_git_hint() {
     if tools_is_windows; then
         printf '%s: update Git for Windows to git >= 2.54 with: %s install --upgrade-git (winget when present, otherwise the pinned installer), or winget upgrade Git.Git; then open a new terminal\n' \
             "$GSG_NAME" "$GSG_NAME" >&2
+        install_hint_flag --upgrade-git
         return 0
     fi
     install_os_family
     if brew_is_macos; then
         printf '%s: on macOS run: %s install --upgrade-git; it installs or upgrades git with Homebrew, see docs/platforms.md\n' "$GSG_NAME" "$GSG_NAME" >&2
+        install_hint_flag --upgrade-git
         return 0
     fi
     case "$REPLY" in
@@ -128,8 +144,10 @@ install_git_hint() {
             ;;
         *)
             printf '%s: get git >= 2.54 from your distribution or build it from source, see docs/platforms.md\n' "$GSG_NAME" >&2
+            return 0
             ;;
     esac
+    install_hint_flag --upgrade-git
 }
 
 install_require_git() {
@@ -650,6 +668,7 @@ install_unset_hooks_path() {
     "$GSG_GIT" config --global --unset-all core.hooksPath || {
         printf '%s: git could not unset the global core.hooksPath [%s]; the hook config is already installed and the old value is recorded; run install --replace-hooks-path again\n' \
             "$GSG_NAME" "$GSG_PREV" >&2
+        install_hint_flag --replace-hooks-path
         return 1
     }
     printf '%s: core.hooksPath [%s] recorded verbatim and unset\n' "$GSG_NAME" "$GSG_PREV"
@@ -770,6 +789,7 @@ install_refuse_hooks_path() {
     if [ -n "$BREW_INSTALLED${GITUP_CHANGED:-}" ]; then claim="install refuses ($(brew_unchanged_text))"; fi
     printf '%s: the global core.hooksPath is set to [%s]; %s.\n' "$GSG_NAME" "$GSG_PREV" "$claim" >&2
     printf '%s: run install --replace-hooks-path to record it, back up the directory it points to, and unset it.\n' "$GSG_NAME" >&2
+    install_hint_flag --replace-hooks-path
     return 1
 }
 

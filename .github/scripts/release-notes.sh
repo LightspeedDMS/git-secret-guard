@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# ^ invariant usage `name TAG` | `notes TAG SHA VERSION_FILE PULLS_JSON RELEASED_TAGS NOTES_OUT`; exit 0 ok, 1 refused (reason on stderr), 2 usage error
-# ^ invariant NOTES_OUT is written only when every check passed; a refusal leaves no file behind
+# ^ invariant usage `name TAG` | `notes TAG SHA VERSION_FILE PULLS_JSON RELEASED_TAGS NOTES_OUT` | `assets SRC_DIR OUT_DIR`; exit 0, 1 refused, 2 usage
+# ^ invariant NOTES_OUT, and SHA256SUMS in OUT_DIR (written last), exist only when every check passed; a refusal leaves neither behind
 # ^ security no value read from an input is expanded by a shell; the pull request body goes from jq to the file as data
 set -u
 set -o pipefail
@@ -10,9 +10,11 @@ readonly TAG_SHOWN_MAX=60
 readonly VERSION_SHOWN_MAX=40
 # ^ coupled lib/autoupdate/autoupdate.sh GSG_UPDATE_TAG_RE, the same pattern; a test compares the two lines
 readonly TAG_RE='^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$'
+# ^ coupled bootstrap/ holds these two scripts; the Release carries them under these names with their SHA256SUMS
+readonly -a ASSET_FILES=(install.sh install.ps1)
 
 usage() {
-    printf 'usage: release-notes.sh name TAG\n       release-notes.sh notes TAG SHA VERSION_FILE PULLS_JSON RELEASED_TAGS NOTES_OUT\n' >&2
+    printf 'usage: release-notes.sh name TAG\n       release-notes.sh notes TAG SHA VERSION_FILE PULLS_JSON RELEASED_TAGS NOTES_OUT\n       release-notes.sh assets SRC_DIR OUT_DIR\n' >&2
     exit 2
 }
 
@@ -90,11 +92,29 @@ cmd_notes() {
     write_notes "$out"
 }
 
+# ^ invariant both one-line installers must be there and non-empty before anything is written; SHA256SUMS is written last, by a rename
+cmd_assets() {
+    local src="$1" out="$2" f
+    for f in "${ASSET_FILES[@]}"; do
+        if [ ! -f "$src/$f" ] || [ ! -s "$src/$f" ]; then refuse "$f is missing or empty in $src"; fi
+    done
+    mkdir -p -- "$out" || refuse "cannot create $out"
+    for f in "${ASSET_FILES[@]}"; do cp -- "$src/$f" "$out/$f" || refuse "cannot copy $f"; done
+    if ! (cd -- "$out" && sha256sum -- "${ASSET_FILES[@]}" >SHA256SUMS.tmp && mv -- SHA256SUMS.tmp SHA256SUMS); then
+        rm -f -- "$out/SHA256SUMS.tmp"
+        refuse "cannot write SHA256SUMS"
+    fi
+}
+
 [ "$#" -ge 1 ] || usage
 case "$1" in
     name)
         [ "$#" -eq 2 ] || usage
         check_name "$2"
+        ;;
+    assets)
+        [ "$#" -eq 3 ] || usage
+        cmd_assets "$2" "$3"
         ;;
     notes)
         [ "$#" -eq 7 ] || usage

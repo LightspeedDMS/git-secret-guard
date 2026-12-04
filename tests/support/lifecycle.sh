@@ -77,6 +77,7 @@ EOF
 # ^ invariant bootstrap marks the agent of its plist loaded, bootout unloads the agent of its target, print fails with 113 until the agent is loaded
 # ^ invariant the flag is launchctl.loaded.<label>, the label from the gui/<uid>/<label> target or the plist basename; an unmodeled subcommand fails loudly
 lc_launchctl_standin() {
+    # ^ invariant print of a bare domain (gui/<uid>) succeeds unless launchctl.nodomain exists, the SSH-only account of #89
     cat >"$SANDBOX/pathbin/launchctl" <<'EOF' || return 1
 #!/bin/sh
 d="${0%/*}/.."
@@ -92,7 +93,11 @@ for kind in fail failonce; do
     fi
 done
 case "$1" in
-    print) [ -f "$d/launchctl.loaded.${2##*/}" ] || { echo "Could not find service" >&2; exit 113; } ;;
+    print)
+        case "$2" in
+            gui/*/*) [ -f "$d/launchctl.loaded.${2##*/}" ] || { echo "Could not find service" >&2; exit 113; } ;;
+            *) [ ! -f "$d/launchctl.nodomain" ] || { printf 'Bad request.\nCould not find domain for port identifier\n' >&2; exit 113; } ;;
+        esac ;;
     bootstrap) l="${3##*/}"; : >"$d/launchctl.loaded.${l%.plist}" ;;
     bootout) rm -f "$d/launchctl.loaded.${2##*/}" ;;
     *) echo "Error: the launchctl stand-in does not know the subcommand [$1]" >&2; exit 1 ;;
@@ -467,7 +472,7 @@ lc_begin() {
     if [ "$TEST_IS_WINDOWS" -eq 1 ]; then LC_EXE=.exe; fi
     rm -rf -- "$LC_HOME" "$SANDBOX/xdg" "$SANDBOX/pathbin" "$LC_FIX" "$SANDBOX/systemctl.log" "$SANDBOX/systemctl.fail" \
         "$SANDBOX/schtasks.log" "$SANDBOX/schtasks.fail" "$SANDBOX/schtasks.tasks" \
-        "$SANDBOX/launchctl.log" "$SANDBOX/launchctl.fail" "$SANDBOX/launchctl.failonce" "$SANDBOX"/launchctl.loaded.* "$SANDBOX/brew.map" "$SANDBOX/dscl.log" "$SANDBOX/dscl.shell" \
+        "$SANDBOX/launchctl.log" "$SANDBOX/launchctl.fail" "$SANDBOX/launchctl.failonce" "$SANDBOX/launchctl.nodomain" "$SANDBOX"/launchctl.loaded.* "$SANDBOX/brew.map" "$SANDBOX/dscl.log" "$SANDBOX/dscl.shell" \
         "$SANDBOX"/gitup.log "$SANDBOX"/sudo.fail "$SANDBOX"/dnf.* "$SANDBOX"/make.* "$SANDBOX"/rpm.* "$SANDBOX"/sudo.failon "$SANDBOX"/sudo.skip "$SANDBOX"/newgit.broken "$SANDBOX"/df.avail "$SANDBOX"/df.avail.dirs "$SANDBOX"/ldd.out "$SANDBOX"/apt.* "$SANDBOX/root" "$SANDBOX/os-release" || return 1
     mkdir -p -- "$LC_HOME" "$SANDBOX/xdg/data" "$SANDBOX/xdg/state" "$SANDBOX/pathbin" || return 1
     lc_brew_reset || return 1

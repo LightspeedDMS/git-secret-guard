@@ -155,6 +155,27 @@ launchd_uid() {
     }
 }
 
+# ^ invariant $1 = launchctl; rc 0 = the user's gui/<uid> domain answered a read-only print; rc 1 = refused with what launchctl said, nothing changed
+# ^ external an SSH-only account has no gui domain; bootstrap fails there (125) after install made every change (#89)
+# ^ why no timeout, not the systemd probe's; Homebrew's coreutils may be installed only after this check, and print asks the local launchd only
+launchd_domain_reachable() {
+    local err rc uid
+    uid="$(id -u)" || {
+        printf '%s: cannot read the user id (id -u failed); %s\n' "$GSG_NAME" "$(brew_unchanged_text)" >&2
+        return 1
+    }
+    err="$("$1" print "gui/$uid" 2>&1 >/dev/null)"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then return 0; fi
+    err="${err//$'\n'/ }"
+    # ^ coupled INSTALL_UPDATE_TEXT_MAX lives in lib/autoupdate/install_timer.sh, the bound of the systemd probe's message
+    trunc_text "${err//[[:cntrl:]]/?}" "$INSTALL_UPDATE_TEXT_MAX"
+    printf "%s: --auto-update needs the launchd domain gui/%s of a login to this Mac's desktop, and it cannot be reached (launchctl print gui/%s exit %s: %s); " \
+        "$GSG_NAME" "$uid" "$uid" "$rc" "$REPLY" >&2
+    printf '%s\n' "an SSH-only login has no such domain; log in to the desktop as this user, then run install --auto-update again; $(brew_unchanged_text)" >&2
+    return 1
+}
+
 # ^ why create the state dir here, not leave it to launchd; launchd opens the log file named in the plist and never makes the directory above it
 # ^ invariant $1 = the whole plist text; it appears complete or not at all (timer_write_unit renames a temp file)
 launchd_write_plist() {

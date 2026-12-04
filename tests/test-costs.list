@@ -16,6 +16,9 @@ test_autoupdate_units - 36
 test_autoupdate_windows 182 0
 test_awk_portability - 5
 test_betterleaks_lookup - 0
+test_bootstrap - 5
+test_bootstrap_real - 2
+test_bootstrap_windows - 0
 test_bypass_catalog 265 102
 test_bypass_formats_real 190 61
 test_ci_plan - 0

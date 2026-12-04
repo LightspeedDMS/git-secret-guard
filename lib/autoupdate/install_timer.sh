@@ -190,7 +190,7 @@ install_update_check_target() {
 }
 
 # ^ order every --auto-update refusal needing neither the state nor the final git, before the git offers and before any lasting change
-# ^ invariant $1 = the directory of the git the job would name; the systemd manager is asked last, once every check without a process has passed
+# ^ invariant $1 = the directory of the git the job would name; the systemd manager or launchd domain is asked last, after every check without a process
 install_update_precheck() {
     local bin
     # ^ external Windows has no systemd, its updater is an hourly Task Scheduler task (lib/platform/schtasks.sh) and the checks need one read-only query
@@ -206,7 +206,10 @@ install_update_precheck() {
     bin="$REPLY"
     install_update_interval || return 1
     install_update_check_target "$1" "$bin" || return 1
-    if brew_is_macos; then return 0; fi
+    if brew_is_macos; then
+        launchd_domain_reachable "$bin"
+        return
+    fi
     install_update_manager_reachable "$bin"
 }
 

@@ -400,4 +400,24 @@ test_an_unreadable_conditional_include_cannot_apply_a_hooks_path_in_silence() {
     assert_contains "$ERR" "$LC_HOME/secret.conf" "and names the file"
 }
 
+# ^ coupled bootstrap/install.sh reads the flag back from GSG_INSTALL_HINT_FILE; unset, install behaves as before, byte for byte
+test_the_hint_file_records_the_replace_flag_and_changes_nothing_else() {
+    local rc out err
+    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
+    git_literal_config --global core.hooksPath "$LC_HOME/hooks-elsewhere" || return 1
+    gsg install
+    rc="$RC" out="$OUT" err="$ERR"
+    assert_rc 1 "refused without the hint file"
+    set_env GSG_INSTALL_HINT_FILE="$SANDBOX/hint"
+    gsg install
+    assert_rc "$rc" "the same exit status with the hint file"
+    assert_eq "$OUT" "$out" "the same stdout"
+    assert_eq "$ERR" "$err" "the same stderr"
+    assert_eq "$(cat -- "$SANDBOX/hint")" "--replace-hooks-path" "the one flag the refusal names"
+    rm -f -- "$SANDBOX/hint" && gitx config --global --unset core.hooksPath || return 1
+    gsg install
+    assert_rc 0 "an install that is not refused"
+    assert_no_file "$SANDBOX/hint" "writes no hint"
+}
+
 run_file_tests

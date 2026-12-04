@@ -26,6 +26,11 @@ tools_announce_overrides() {
 # ^ external Windows means Git for Windows bash (uname -s MINGW64_NT-*) running the native .exe scanners; WSL is Linux and takes the Linux rows
 tools_is_windows() { gsg_is_windows; }
 
+# ^ external either variable, inherited, stops the path conversion native git and curl need; curl exit 23 (#91), git finds no repository
+# ^ invariant the one rule; main of bin/git-secret-guard calls it for every command, winupdate_run again after its re-exec
+# ^ why every OS, not only Windows; the two mean nothing outside MSYS, and one rule for every host is testable on every host
+tools_native_path_conv() { unset MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL; }
+
 # ^ invariant the file name of a scanner on this platform; callers build "$dir/$(tools_binary_name "$tool")", never "$dir/$tool"
 # ^ external trufflehog restarts itself by its own path and Go cannot start a Windows file without .exe (probed) => the scanners keep the .exe name
 tools_binary_name() {

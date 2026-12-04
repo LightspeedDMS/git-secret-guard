@@ -207,4 +207,66 @@ test_the_cli_refuses_a_link_that_readlink_cannot_read_instead_of_guessing() {
     cli_refuses_with_readlink_stand_in "a link readlink cannot read" failbin 'exit 1'
 }
 
+# ^ invariant cli_walk_resolves FILE PATH runs the walk's code lines of FILE with PATH as its own name, from the sandbox; OUT = "<settled> <path>"
+# ^ why the walk's code alone, not bash FILE; only MSYS bash opens C:\x, and the walk's handling is what must hold on every host
+cli_walk_resolves() {
+    local code
+    code="$(awk '/^gsg_walk="\$\{BASH_SOURCE\[0\]\}"/ { on = 1 } on && !/^[[:space:]]*#/ { print } on && /^done$/ { exit }' "$1")" || return 1
+    # shellcheck disable=SC2016 # the walk's first line as literal text, matched and replaced, never expanded here
+    case "$code" in
+        'gsg_walk="${BASH_SOURCE[0]}"'*) code='gsg_walk="$1"'"${code#'gsg_walk="${BASH_SOURCE[0]}"'}" ;;
+        *) fail "no walk found in $1"; return 1 ;;
+    esac
+    # shellcheck disable=SC2016 # literal code for bash -c, expanded by that bash
+    run_cap "$TEST_TIMEOUT" "$CLI_LINK_WALK_TIMEOUT_S" env -i "${LC_ENV[@]}" "${TEST_BASH:-$BASH}" -c \
+        'cd -- "$2" || exit 9; eval "$3"; printf "%s %s\n" "$gsg_settled" "$gsg_walk"' _ "$2" "$SANDBOX" "$code"
+}
+
+# ^ external cmd's %~dp0 is C:\...\bin\; bash got the script as a backslash path and the walk, splitting on / only, refused it (#90)
+# ^ why a sandbox folder named C:, not a drive; the path stays relative and only a drive-letter path may be rewritten
+test_the_walk_resolves_a_drive_letter_path_with_backslashes_in_the_cli_and_the_hook() {
+    local file want
+    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then skip_test "C: is a real drive here; test_the_checkout_cmd_started_from_cmd_exe_prints_version_and_help covers it"; fi
+    lc_begin || return 1
+    want="$(CDPATH='' cd -P -- "$GSG_PROJECT/bin" && pwd -P)/git-secret-guard" || return 1
+    mkdir -p -- "$SANDBOX/C:/tree/bin" "$SANDBOX/odd" || return 1
+    ln -s -- "$GSG_PROJECT/bin/git-secret-guard" "$SANDBOX/C:/tree/bin/git-secret-guard" || return 1
+    ln -s -- "$GSG_PROJECT/bin/git-secret-guard" "$SANDBOX/odd/a\\b" || return 1
+    for file in bin/git-secret-guard hooks/secret-scan; do
+        cli_walk_resolves "$GSG_PROJECT/$file" 'C:\tree\bin\git-secret-guard' || return 1
+        assert_rc 0 "$file: the walk ran on a drive-letter path"
+        assert_eq "$OUT" "1 $want" "$file: a drive-letter path with backslashes resolves"
+        cli_walk_resolves "$GSG_PROJECT/$file" "$SANDBOX/odd/a\\b" || return 1
+        assert_rc 0 "$file: the walk ran on a name with a backslash"
+        assert_eq "$OUT" "1 $want" "$file: a backslash elsewhere is a plain character of the name"
+    done
+}
+
+# ^ external the real bin\git-secret-guard.cmd of the checkout from cmd.exe, by absolute path and by name from its folder; Git's cmd folder on PATH finds bash
+test_the_checkout_cmd_started_from_cmd_exe_prints_version_and_help() {
+    local want root w32 cmdf how cmd entry
+    if [ "$TEST_IS_WINDOWS" -ne 1 ]; then skip_test "bin/git-secret-guard.cmd is a Windows batch file"; fi
+    want="$(<"$GSG_PROJECT/VERSION")" || return 1
+    root="$(cygpath -w /)" && w32="$(cygpath -w "$TEST_SYSTEM32")" && cmdf="$(cygpath -w "$GSG_PROJECT/bin/git-secret-guard.cmd")" || return 1
+    mkdir -p -- "$SANDBOX/home" || return 1
+    for how in absolute relative; do
+        for cmd in version help; do
+            entry=git-secret-guard.cmd
+            if [ "$how" = absolute ]; then entry="$cmdf"; fi
+            # shellcheck disable=SC2016 # literal code for bash -c, expanded by that bash
+            run_cap "$TEST_TIMEOUT" "$CLI_LINK_WALK_TIMEOUT_S" env -i SystemRoot="$(cygpath -w "$(dirname "$TEST_SYSTEM32")")" PATH="${root%\\}\\cmd;$w32" \
+                HOME="$(cygpath -w "$SANDBOX/home")" "${TEST_BASH:-$BASH}" -c 'cd -- "$1" || exit 9; shift; exec "$@"' _ "$GSG_PROJECT/bin" \
+                "$TEST_SYSTEM32/cmd.exe" //c "$entry" "$cmd" </dev/null
+            OUT="${OUT//$'\r'/}" ERR="${ERR//$'\r'/}"
+            assert_rc 0 "$how $cmd"
+            assert_not_contains "$ERR" "cannot resolve the location" "$how $cmd: the walk found the script"
+            if [ "$cmd" = version ]; then
+                assert_eq "$OUT" "git-secret-guard $want" "$how version prints the version"
+            else
+                assert_contains "$OUT" "usage: git-secret-guard <command>" "$how help prints the usage"
+            fi
+        done
+    done
+}
+
 run_file_tests

@@ -66,10 +66,14 @@ test_a_per_user_install_is_planned_as_per_user_and_an_elevated_prompt_is_refused
     assert_contains "$OUT" "per-user" "scope"
     assert_contains "$OUT" "not elevated" "no administrator rights are used"
     wu_elevated yes
+    rm -f -- "$SANDBOX/hint" || return 1
+    set_env GSG_INSTALL_HINT_FILE="$SANDBOX/hint"
     wu 'gitup_select; GSG_GIT="$1"; gitup_windows_plan upgrade; echo "rc=$?"' "$WU_GIT"
     assert_contains "$OUT" "rc=1" "refused"
     assert_contains "$OUT" "elevated" "says why"
     assert_contains "$OUT" "nothing was changed" "and that nothing changed"
+    # ^ why no hint at the elevated-prompt refusal, not --upgrade-git; the same elevated window would be refused the same way
+    assert_no_file "$SANDBOX/hint" "the flag alone cannot get past it"
 }
 
 test_an_install_that_cannot_be_matched_to_the_git_on_path_is_not_touched() {

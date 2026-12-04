@@ -68,6 +68,7 @@ gitup_testmod_plan() {
     GITUP_FOUND_GIT=${GU_TM_FOUND:-}
     printf "  testmod plan (%s): install a git with the test route\n" "$1"
     gitup_plan_priv "testmod-upgrade-git --as-root"
+    if [ -n "${GU_TM_BYHAND:-}" ]; then GITUP_PRIV_BYHAND=$GU_TM_BYHAND; fi
     return ${GU_TM_PLAN_RC:-0}
 }
 gitup_testmod_apply() {

@@ -57,7 +57,7 @@ test_install_auto_update_on_macos_writes_a_marked_update_plist_and_bootstraps_it
     assert_not_contains "$text" "StartCalendarInterval" "no calendar schedule"
     assert_contains "$text" $'<key>StandardOutPath</key>\n    <string>'"$LC_STATE"$'/update.log</string>' "stdout goes to the update log in the state dir"
     assert_contains "$text" $'<key>StandardErrorPath</key>\n    <string>'"$LC_STATE"$'/update.log</string>' "and stderr too"
-    assert_eq "$(launchctl_log)" "print $(upd_target)"$'\n'"bootstrap gui/$(id -u) $p" "loaded into the user's gui domain"
+    assert_eq "$(launchctl_log)" "print gui/$(id -u)"$'\n'"print $(upd_target)"$'\n'"bootstrap gui/$(id -u) $p" "the domain is probed first, then the agent is loaded into it"
 }
 
 test_install_auto_update_records_the_state_and_loads_only_the_update_agent() {
@@ -91,7 +91,8 @@ test_both_flags_install_two_separate_agents() {
     uid="$(id -u)"
     assert_eq "$(sed -n "${UPD_MARKER_LINE}p" "$(upd_plist)")" "$UPD_PLIST_MARKER" "the update plist has its marker"
     assert_eq "$(sed -n "${UPD_MARKER_LINE}p" "$(doc_plist)")" "$DOC_PLIST_MARKER" "the doctor plist has its own"
-    assert_eq "$(launchctl_log)" "print $(doc_target)"$'\n'"bootstrap gui/$uid $(doc_plist)"$'\n'"print $(upd_target)"$'\n'"bootstrap gui/$uid $(upd_plist)" "each agent is looked up and loaded once, nothing is booted out"
+    assert_eq "$(launchctl_log)" "print gui/$uid"$'\n'"print $(doc_target)"$'\n'"bootstrap gui/$uid $(doc_plist)"$'\n'"print $(upd_target)"$'\n'"bootstrap gui/$uid $(upd_plist)" \
+        "one domain probe, then each agent is looked up and loaded once, nothing is booted out"
     assert_eq "$(state_value timer_installed)" yes "the doctor agent is recorded"
     assert_eq "$(state_value auto_update)" yes "and auto-update"
 }
@@ -154,6 +155,39 @@ test_install_auto_update_refuses_before_any_change_when_launchctl_is_missing() {
     assert_rc 1 "no launchctl on PATH"
     assert_contains "$ERR" "launchctl is required for --auto-update but was not found on PATH; nothing was changed" "names the flag that was given"
     assert_lau_refused_untouched
+}
+
+# ^ external an SSH-only account has no gui/<uid> domain; bootstrap into it failed after every change (#89)
+test_install_auto_update_refuses_before_any_change_when_the_gui_domain_is_unreachable() {
+    local uid
+    lau_begin || return 1
+    uid="$(id -u)"
+    : >"$SANDBOX/launchctl.nodomain" || return 1
+    gsg_from co install --auto-update
+    assert_rc 1 "no gui domain for this user"
+    assert_contains "$ERR" "--auto-update needs the launchd domain gui/$uid of a login to this Mac's desktop, and it cannot be reached" "names the domain"
+    assert_contains "$ERR" "(launchctl print gui/$uid exit 113: Bad request. Could not find domain for port identifier)" "and what launchctl said, on one line"
+    assert_contains "$ERR" "log in to the desktop as this user, then run install --auto-update again; nothing was changed" "says what to do and that nothing changed"
+    assert_no_file "$LC_STATE" "no state"
+    assert_no_file "$LC_DATA" "no share dir"
+    assert_no_file "$LC_BIN" "no tools"
+    assert_no_file "$(upd_plist)" "no plist"
+    assert_eq "$(gitx config --global --get-regexp '^hook\.git-secret-guard\.')" "" "no hook config"
+    assert_eq "$(launchctl_log)" "print gui/$uid" "the read-only probe is the only launchctl call"
+}
+
+test_only_install_auto_update_probes_the_gui_domain() {
+    local probe
+    lau_install --with-timer || return 1
+    probe=$'\n'"print gui/$(id -u)"$'\n'
+    assert_not_contains $'\n'"$(launchctl_log)"$'\n' "$probe" "--with-timer alone does not probe, like the Linux systemd check"
+    gsg_from co install --auto-update
+    assert_rc 0 "install --auto-update"
+    : >"$SANDBOX/launchctl.log" || return 1
+    : >"$SANDBOX/launchctl.nodomain" || return 1
+    gsg_from co install
+    assert_rc 0 "a plain install over a recorded auto-update needs no domain"
+    assert_eq "$(launchctl_log)" "" "and runs no launchctl"
 }
 
 test_a_bad_interval_knob_refuses_install_auto_update_before_any_change() {

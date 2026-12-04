@@ -29,6 +29,22 @@ upgrade per platform and the known platform limits: [docs/platforms.md](docs/pla
 ## Quick start
 
 ```bash
+# Linux, macOS, WSL
+curl -fsSL https://github.com/LightspeedDMS/git-secret-guard/releases/latest/download/install.sh | bash
+```
+
+```powershell
+# Windows PowerShell
+irm https://github.com/LightspeedDMS/git-secret-guard/releases/latest/download/install.ps1 | iex
+```
+
+It clones the newest release to `~/.local/src/git-secret-guard`, installs it with auto-update (and sets up SmartGit and GitHub
+Desktop when present), then runs `status` and `doctor`; run it again to upgrade. Rather not pipe a download into a shell? Download
+`install.sh` and `SHA256SUMS` from the [latest release](https://github.com/LightspeedDMS/git-secret-guard/releases/latest), check it
+with `grep ' install.sh$' SHA256SUMS | sha256sum -c -`, read it, then `bash install.sh`. Steps, exit codes and settings: [the one-line install](docs/install.md#the-one-line-install).
+**Or by hand**, from a clone you keep:
+
+```bash
 git clone https://github.com/LightspeedDMS/git-secret-guard.git
 cd git-secret-guard
 bin/git-secret-guard install --auto-update   # Windows PowerShell or cmd: bin\git-secret-guard.cmd install --auto-update

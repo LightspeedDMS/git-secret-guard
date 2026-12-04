@@ -406,17 +406,19 @@ test_a_change_written_but_not_announced_says_to_sign_out_and_in() {
     ip_win 'install_write_state() { return 0; }; winpath_apply() { WINPATH_NOBROADCAST=1; return 0; }; INSTALL_PATH_ACTION=add; install_path_apply; install_path_report'
     assert_contains "$OUT" "added /c/u/.local/bin to the user Path" "the change is reported as made"
     assert_contains "$OUT" "could not tell running programs; sign out and in, or start a new session" "with what to do"
+    assert_contains "$OUT" "PATH: a shell opened before this install does not see the change; open a new one" "a change is followed by the new-shell advice"
     ip_win 'uninstall_say() { echo "say:$1"; }
 winpath_remove() { REPLY=removed; WINPATH_NOBROADCAST=1; }
 ST_CLI_PATH="windows-user-path ;C:\u\bin"; uninstall_path_entry; echo "rc=$?"'
     assert_contains "$OUT" 'say:removed C:\u\bin from the user Path; running programs could not be told, so sign out and in' "uninstall says the same, naming the recorded folder"
 }
 
-# ^ coupled the user Path holds the folder, this shell lacks it => a shell open before the entry was added needs the same advice as after a change
-test_the_windows_flow_tells_a_shell_opened_before_about_a_folder_the_user_path_already_holds() {
+# ^ invariant the open-a-new-shell advice follows only a change this run made (#92); never after nothing was changed
+test_a_windows_install_that_finds_the_folder_on_the_user_path_says_nothing_was_changed_and_no_more() {
     ip_win 'winpath_plan() { REPLY=present; }; install_path_plan; install_path_report'
-    assert_contains "$OUT" "PATH: the user Path already holds /c/u/.local/bin; nothing was changed" "says nothing was changed"
-    assert_contains "$OUT" "PATH: a shell opened before this install does not see the change; open a new one" "and that a shell opened before does not see it"
+    assert_eq "$OUT" "$(printf '%s\n' 'git-secret-guard: CLI: /c/u/.local/bin/git-secret-guard' \
+        'git-secret-guard: PATH: the user Path already holds /c/u/.local/bin; nothing was changed')" "the CLI line and one PATH line"
+    assert_not_contains "$OUT" "does not see the change" "no advice about a change this run did not make"
 }
 
 test_the_windows_hint_and_uninstall_follow_the_adapter() {

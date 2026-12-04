@@ -146,7 +146,7 @@ install_path_unrecord() {
     return 1
 }
 
-# ^ invariant the one wording of the advice when a shell was open before the entry was added, by this install or an earlier one
+# ^ invariant the one wording of the advice after a change this run made (#92); never after nothing was changed
 install_path_new_shell_line() { printf '%s: PATH: a shell opened before this install does not see the change; open a new one\n' "$GSG_NAME"; }
 
 # ^ invariant prints where the CLI is and what install did about PATH; an icon only in terminal mode, plain output is the words alone
@@ -159,7 +159,6 @@ install_path_report() {
             ;;
         present)
             printf '%s: PATH: %s; nothing was changed\n' "$GSG_NAME" "$INSTALL_PATH_WHY"
-            install_path_new_shell_line
             return 0
             ;;
         add)

@@ -203,6 +203,53 @@ test_no_terminal_and_no_flag_means_no_prompt_no_hang_and_no_privileged_command()
     gu_nothing_installed "no terminal"
 }
 
+# ^ coupled bootstrap/install.sh reads GSG_INSTALL_HINT_FILE; a recorded --upgrade-git means no plain retry asking the question again
+test_a_declined_upgrade_records_the_flag_in_the_hint_file_and_changes_nothing_else() {
+    local rc out err
+    gu_core_setup || return 1
+    gsg_tree install </dev/null
+    rc="$RC" out="$OUT" err="$ERR"
+    set_env GSG_INSTALL_HINT_FILE="$SANDBOX/hint"
+    gsg_tree install </dev/null
+    assert_rc "$rc" "the same exit status with the hint file"
+    assert_eq "$OUT" "$out" "the same stdout"
+    assert_eq "$ERR" "$err" "the same stderr"
+    assert_eq "$(cat -- "$SANDBOX/hint")" "--upgrade-git" "the flag the refusal names"
+    rm -f -- "$SANDBOX/hint" "$SANDBOX/pathbin/sudo" || return 1
+    set_env GU_TM_BYHAND=0
+    gsg_tree install --upgrade-git
+    assert_rc 1 "neither root nor sudo"
+    assert_contains "$ERR" "install --upgrade-git as root" "the refusal naming the flag ran"
+    # ^ why no hint at the as-root refusal, not --upgrade-git; the same user without root would be refused the same way
+    assert_no_file "$SANDBOX/hint" "the flag alone cannot get past it"
+}
+
+# ^ invariant the whole install path of an old git with no module writes no hint, not install_git_hint alone; no other refusal site on it records a flag
+test_a_refusal_naming_no_flag_writes_no_hint() {
+    lc_begin && gu_old_git 2.43.0 && gu_os_release "ID=alpine" && rm -f -- "$SANDBOX/hint" || return 1
+    set_env GSG_INSTALL_HINT_FILE="$SANDBOX/hint"
+    gsg install </dev/null
+    assert_rc 1 "old git on a class with no module"
+    assert_no_file "$SANDBOX/hint" "no flag named, no hint"
+}
+
+test_the_git_hint_records_the_upgrade_flag_exactly_where_it_names_it() {
+    local id out
+    lc_begin || return 1
+    for id in ubuntu debian fedora; do
+        gu_os_release "ID=$id" || return 1
+        rm -f -- "$SANDBOX/hint" || return 1
+        gu_call install_git_hint
+        out="$ERR"
+        set_env GSG_INSTALL_HINT_FILE="$SANDBOX/hint"
+        gu_call install_git_hint
+        EXTRA_ENV=()
+        assert_eq "$ERR" "$out" "$id: the same text with the hint file"
+        assert_contains "$out" "install --upgrade-git" "$id: the hint names the flag"
+        assert_eq "$(cat -- "$SANDBOX/hint")" "--upgrade-git" "$id: and records it"
+    done
+}
+
 test_the_prompt_defaults_to_no() {
     gu_core_setup || return 1
     gsg_pty $'\n' install

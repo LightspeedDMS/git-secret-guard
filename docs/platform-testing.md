@@ -321,6 +321,36 @@ Both run the whole suite and the install E2E as a non-root user, in a podman-mac
 - **Not covered in that run:** x86_64 (the `linux_x64` and `linux_amd64` rows of `tools.lock` are not exercised on an arm64 VM; the x86_64 containers run in CI, see [Results](#results)), and macOS itself, which
   `tests/run.sh` covers natively.
 
+## A temp folder mounted noexec
+
+Hardened Linux hosts mount `/tmp` with `noexec`, and hardened Windows hosts block programs started from `%TEMP%` (AppLocker, SRP). Install must
+not run anything it put in `$TMPDIR` or `/tmp` ([#101](https://github.com/LightspeedDMS/git-secret-guard/issues/101)). Each scenario runs at three levels:
+
+| Scenario | Unit test (`tests/run.sh`) | CI job |
+|---|---|---|
+| Install downloads and checks the scanners | `test_install_noexec_tmp` (Linux) | `suite (head)`; `windows-noexec-temp` (a real install, `%TEMP%` denied execute); `containers-upgrade` row `upgrade-noexec` |
+| A staging folder where nothing runs is named as a noexec mount | `test_install_noexec_tmp` (Linux) | `suite (head)` |
+| The dnf takeover check reaches its probe hook | `test_gitup_takeover::test_the_takeover_check_reaches_its_probe_hook_when_tmpdir_is_mounted_noexec` | `suite (head)`; `platforms.yml` row `rocky-noexec` |
+| The git source build | `test_gitup_rpm::test_the_source_build_works_when_tmpdir_is_mounted_noexec` | `suite (head)`; `platforms.yml` rows `rocky-noexec`, `fedora-noexec` |
+
+- **The noexec folder of a unit test** comes from `noexec_dir_or_skip` in `tests/support/noexec.sh`, in this order:
+  1. `GSG_TEST_NOEXEC_DIR`, a folder on a noexec mount. The Linux suite action mounts a tmpfs at `/mnt/gsg-noexec` and sets it.
+  2. On Linux, the first writable, sticky mount marked `noexec` in `/proc/self/mountinfo` (`/run/lock` on systemd hosts).
+  3. On Windows, a sandbox folder with `icacls <dir> /deny *S-1-1-0:(OI)(X)`.
+
+  Otherwise the test skips with the reason. A folder that still runs a copied `true` (`whoami.exe` on Windows) fails the test when it came from
+  `GSG_TEST_NOEXEC_DIR`, and skips it otherwise, so a CI mount gone wrong never passes as covered.
+- **Windows unit tests skip** (`tests/windows-skips.list`). The deny blocks an `.exe` but not a `#!` script, and the fixture scanners are
+  scripts. The `windows-noexec-temp` job installs the real scanners instead.
+- **Containers:** `tests/platform/ubuntu.sh --noexec-tmp` and `tests/platform/rpm.sh DISTRO --noexec-tmp` add
+  `--tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777` to `podman run`, and nothing else (`test_platform`, `test_platform_rpm`).
+- **On a machine without a noexec mount,** mount one and point the tests at it:
+
+```sh
+sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,mode=1777 tmpfs /mnt/gsg-noexec
+GSG_TEST_NOEXEC_DIR=/mnt/gsg-noexec tests/run.sh FILE
+```
+
 ## CI on real platforms
 
 `.github/workflows/platforms.yml` runs what no unit test can: real containers, a real VM and real Windows installs, on disposable GitHub-hosted runners. It is not a pull request check

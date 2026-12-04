@@ -5,6 +5,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lifecycle.sh"
 # shellcheck source=tests/support/gitup.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/gitup.sh"
+# shellcheck source=tests/support/noexec.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/noexec.sh"
 
 # ^ external the RPM module is Linux package-manager code; macOS and Windows have their own modules and test files
 if [ "$TEST_IS_WINDOWS" -eq 1 ]; then FILE_SKIP_REASON="Linux package manager flows"; fi
@@ -531,6 +533,17 @@ test_the_make_log_is_kept_when_the_build_fails_and_is_not_named_otherwise() {
     assert_contains "$kept" "$SANDBOX/tmp/" "the message names a kept log in TMPDIR"
     assert_file "$kept" "which exists"
     assert_contains "$(<"$kept")" "injected failure" "and holds the make output"
+}
+
+test_the_source_build_works_when_tmpdir_is_mounted_noexec() {
+    noexec_dir_or_skip || return 1
+    gu_rpm_setup || return 1
+    set_env TMPDIR="$NOEXEC_DIR"
+    gsg_pty $'y\n' install
+    assert_rc 0 "yes at the prompt, with a noexec TMPDIR"
+    assert_eq "$("$GU_ROOT/usr/local/bin/git" --version)" "git version 2.56.0" "git is built into /usr/local"
+    assert_file "$LC_STATE/state" "install ran to the end"
+    assert_eq "$(find "$NOEXEC_DIR" -mindepth 1 -maxdepth 1 | wc -l)" 0 "nothing is left in TMPDIR"
 }
 
 run_file_tests

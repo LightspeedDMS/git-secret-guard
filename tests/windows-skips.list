@@ -98,3 +98,5 @@ test_update_log::test_a_logged_update_stopped_by_int_ends_cleanly_with_130 | no 
 test_update_log::test_a_logged_update_stopped_by_hup_ends_cleanly_with_129 | no process groups on Windows; a signal cannot be sent to the group of one run
 test_update_log::test_a_log_over_the_bound_is_rotated_to_one_previous_file_and_a_smaller_one_is_appended_to | Windows rotates in the wrapper (cmd), tested in test_autoupdate_schtasks
 test_update_log::test_a_rotation_that_cannot_happen_is_said_and_the_run_goes_on | Windows rotates in the wrapper (cmd), tested in test_autoupdate_schtasks
+test_install_noexec_tmp::test_install_downloads_and_checks_the_scanners_when_tmpdir_is_mounted_noexec | the fixture scanners are #! scripts, which an execute deny does not stop; the windows-noexec-temp CI job installs the real ones
+test_install_noexec_tmp::test_a_scanner_that_cannot_run_from_its_staging_folder_is_reported_as_a_noexec_mount | the fixture scanners are #! scripts, which an execute deny does not stop; the windows-noexec-temp CI job installs the real ones

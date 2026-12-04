@@ -5,6 +5,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lifecycle.sh"
 # shellcheck source=tests/support/gitup.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/gitup.sh"
+# shellcheck source=tests/support/noexec.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/noexec.sh"
 
 # ^ external the takeover is RPM package-manager code; macOS and Windows have no system git of this kind
 if [ "$TEST_IS_WINDOWS" -eq 1 ]; then FILE_SKIP_REASON="Linux package manager flows"; fi
@@ -406,6 +408,17 @@ test_root_run_tools_are_looked_up_in_the_sbin_directories_and_restorecon_is_run(
     gsg install --take-over-system-git </dev/null
     assert_rc 0 "takeover without restorecon anywhere"
     assert_contains "$ERR" "restorecon was not found" "says so once instead of skipping silently"
+}
+
+test_the_takeover_check_reaches_its_probe_hook_when_tmpdir_is_mounted_noexec() {
+    noexec_dir_or_skip || return 1
+    gu_tk_start || return 1
+    set_env TMPDIR="$NOEXEC_DIR"
+    gsg install --take-over-system-git </dev/null
+    assert_rc 0 "install --take-over-system-git with a noexec TMPDIR"
+    assert_not_contains "$ERR" "did not reach the hook" "the probe commit ran its hook"
+    gu_all_symlinks || fail "the six files are not symlinks into /usr/local/bin"
+    assert_eq "$(find "$NOEXEC_DIR" -mindepth 1 -maxdepth 1 | wc -l)" 0 "nothing is left in TMPDIR"
 }
 
 run_file_tests

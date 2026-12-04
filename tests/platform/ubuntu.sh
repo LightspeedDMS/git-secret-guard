@@ -17,16 +17,18 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
 PROJECT="${HERE%/tests/platform}"
 
 usage() {
-    printf 'usage: tests/platform/ubuntu.sh [--os ubuntu-24.04|ubuntu-22.04|debian-13] [--dry-run] [--timeout SECONDS] [container script options]\n'
+    printf 'usage: tests/platform/ubuntu.sh [--os ubuntu-24.04|ubuntu-22.04|debian-13] [--dry-run] [--timeout SECONDS] [--noexec-tmp] [container script options]\n'
+    printf -- '--noexec-tmp mounts /tmp in the container noexec, as a hardened host does (#101).\n'
     printf 'Runs tests/run.sh and an install E2E in a podman %s container; --os selects the pinned image of Ubuntu 22.04 or Debian 13 instead.\n' "$IMAGE"
     printf 'Options it does not know go to ubuntu-container.sh (--git ppa|source|auto, --phase prepare|e2e|suite|upgrade); --phase upgrade is the real install --upgrade-git E2E.\n'
 }
 
-dry=0
+dry=0 noexec_tmp=0
 passthru=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --dry-run) dry=1 ;;
+        --noexec-tmp) noexec_tmp=1 ;;
         --os)
             shift
             case "${1:-}" in
@@ -115,8 +117,10 @@ done
 # ^ security no --env-host, no -e, no host HOME, ~/.gitconfig or ~/.ssh => the container sees the copy and nothing else of this machine
 # ^ external podman forwards the host's http_proxy and friends unless --http-proxy=false
 # ^ hazard dropping --init or timeout -k => time limit never fires; test:test_the_run_has_an_init_process_and_a_kill_after_so_the_outer_timeout_fires
+tmp_mount=()
+if [ "$noexec_tmp" -eq 1 ]; then tmp_mount=(--tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777); fi
 cmd=(timeout --foreground -k 60 "$TOTAL_TIMEOUT_SECONDS" "${PODMAN_ENV[@]}" GSG_PLATFORM_SENTINEL="$SENTINEL"
-    podman run --rm --init --name "$name" --pull=never --http-proxy=false
+    podman run --rm --init --name "$name" --pull=never --http-proxy=false "${tmp_mount[@]}"
     -v "$copy:/src:ro,Z" "$IMAGE" bash /src/tests/platform/ubuntu-container.sh "${host_ns[@]}" --image "$IMAGE" --expect-os "$OS_ID:$OS_VERSION" "${passthru[@]}")
 
 if [ "$dry" -eq 1 ]; then

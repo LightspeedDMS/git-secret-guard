@@ -176,4 +176,14 @@ test_the_offline_restore_option_is_for_rocky_only_and_refuses_a_second_phase() {
     assert_contains "$ERR" "--offline-restore" "and says which option"
 }
 
+test_noexec_tmp_mounts_the_rpm_container_tmp_noexec() {
+    rpm_dry rocky
+    assert_rc 0 "dry run"
+    assert_empty "$(rpm_args_after --tmpfs)" "a plain run mounts no tmpfs"
+    rpm_dry rocky --noexec-tmp
+    assert_rc 0 "dry run with --noexec-tmp"
+    assert_eq "$(rpm_args_after --tmpfs)" "/tmp:rw,nosuid,nodev,noexec,mode=1777" "/tmp is a noexec tmpfs"
+    if rpm_has_arg --noexec-tmp; then fail "the launcher option reached the container script"; fi
+}
+
 run_file_tests

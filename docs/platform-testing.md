@@ -468,3 +468,30 @@ The S4U rows are an observation, not a supported setup; what they mean and what 
 `tests/autoupdate/test_autoupdate_schtasks.sh` still drives install, status, doctor and uninstall through the recording stand-in
 `lc_schtasks_standin`.
 
+### The released one-line installer, v1.5.0
+
+Run by hand on 2026-12-04, not by a workflow. The README one-liners ran against the public v1.5.0 release: the `releases/latest/download`
+assets, with no private copy and no `GSG_REPO_URL`. Each ran as a throwaway standard user: a fresh one on macOS and Windows; on Linux
+the one made for earlier installer runs, with its old clone moved aside and its scanners already at the pinned versions (kept, not
+downloaded; the downloads ran on macOS and Windows). The machines:
+
+- Rocky Linux 9.8 (git 2.56.0, bash 5.1): `curl -fsSL https://github.com/LightspeedDMS/git-secret-guard/releases/latest/download/install.sh | bash`
+- macOS 12.7.6, Intel (git 2.56.1, bash 5.3), an account that logs in over SSH only: the same `curl` line
+- Windows Server 2019 (build 17763), Windows PowerShell 5.1, Git for Windows 2.56.0:
+  `irm https://github.com/LightspeedDMS/git-secret-guard/releases/latest/download/install.ps1 | iex`
+
+| Check | Result |
+|---|---|
+| The one-liner's exit status and its `1.5.0 is installed` line | exit 0 on all three |
+| The clone | full, on `main`, at the v1.5.0 commit, clean |
+| Tools and hook configuration | trufflehog 3.99.2 and betterleaks 1.9.0; the `pre-commit` and `commit-msg` hook config; `core.hooksPath` unset |
+| `status` and `doctor` | exit 0 on all three |
+| A commit adding a fake AWS key | blocked, and the key is not printed |
+| A clean commit | passes |
+| A second run of the one-liner (already current) | exit 0 |
+| `uninstall` | removes the hook config and the auto-update job |
+| Auto-update | Linux: a systemd user timer; Windows: an hourly scheduled task. macOS without a desktop login: `install --auto-update` is refused before any change (#89), the installer falls back to one plain install, and `status` shows `auto-update: off` |
+| Windows only | the redirected output carries no marks, the second run leaves the user `Path` alone, and an installed SmartGit folder is not modified |
+
+Result: all checks passed (Linux 22, macOS 28, Windows 24). Not covered: macOS with a desktop login (auto-update through launchd).
+

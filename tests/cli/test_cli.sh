@@ -242,25 +242,53 @@ test_the_walk_resolves_a_drive_letter_path_with_backslashes_in_the_cli_and_the_h
     done
 }
 
+# ^ invariant cli_cmd_run VAR=VALUE... -- ARG... runs cmd.exe //c ARG... from bin/ under env -i VAR=VALUE...; the test and its diagnosis both start cmd here
+cli_cmd_run() {
+    local vars=()
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
+    [ "$#" -gt 0 ] || return 2
+    shift
+    # shellcheck disable=SC2016 # literal code for bash -c, expanded by that bash
+    "$TEST_TIMEOUT" "$CLI_LINK_WALK_TIMEOUT_S" env -i "${vars[@]}" "${TEST_BASH:-$BASH}" -c 'cd -- "$1" || exit 9; shift; exec "$@"' _ "$GSG_PROJECT/bin" \
+        "$TEST_SYSTEM32/cmd.exe" //c "$@" </dev/null
+}
+
+# ^ invariant cli_cmd_diag ROOT VAR=VALUE... prints on one line what cmd.exe saw under those variables; diagnosis only, never asserted
+# ^ security only PATH, PATHEXT and ComSpec are printed, never the whole environment
+cli_cmd_diag() {
+    local root="$1" bat="$SANDBOX/diag.cmd" text rc
+    shift
+    printf '%s\r\n' '@echo off' 'set PATH' 'set ComSpec' 'echo where stdout:' 'where git.exe 2>"%~dp0where.err"' 'echo where exit %errorlevel%' \
+        'echo where stderr:' 'type "%~dp0where.err"' 'if exist "%~1\cmd\git.exe" (echo cmd\git.exe present) else (echo cmd\git.exe missing)' \
+        'if exist "%~1\usr\bin\bash.exe" (echo usr\bin\bash.exe present) else (echo usr\bin\bash.exe missing)' >"$bat" ||
+        { printf 'diag: cannot write %s' "$bat"; return 1; }
+    text="$(cli_cmd_run "$@" -- "$(cygpath -w "$bat")" "$root" 2>&1)"
+    rc=$?
+    text="${text//$'\r'/}"
+    printf '%s | diag exit %s' "${text//$'\n'/ | }" "$rc"
+}
+
 # ^ external the real bin\git-secret-guard.cmd of the checkout from cmd.exe, by absolute path and by name from its folder; Git's cmd folder on PATH finds bash
 test_the_checkout_cmd_started_from_cmd_exe_prints_version_and_help() {
-    local want root w32 cmdf how cmd entry
+    local want root w32 cmdf how cmd entry note cenv gitcmd
     if [ "$TEST_IS_WINDOWS" -ne 1 ]; then skip_test "bin/git-secret-guard.cmd is a Windows batch file"; fi
     want="$(<"$GSG_PROJECT/VERSION")" || return 1
     root="$(cygpath -w /)" && w32="$(cygpath -w "$TEST_SYSTEM32")" && cmdf="$(cygpath -w "$GSG_PROJECT/bin/git-secret-guard.cmd")" || return 1
     mkdir -p -- "$SANDBOX/home" || return 1
+    # ^ hazard a Windows-form PATH given to MSYS bash is split on ':' at the exec of cmd.exe => cmd saw C;C:\Program Files\Git\cmd;C;... on Git 2.56.0
+    gitcmd="$(cygpath -u "${root%\\}\\cmd")" || return 1
+    # ^ external env -i drops ComSpec and PATHEXT; a real cmd window always has both
+    # ^ why no ProgramFiles; the where git.exe lookup on PATH must be what finds bash, not the fallback
+    cenv=(SystemRoot="$(cygpath -w "$(dirname "$TEST_SYSTEM32")")" PATH="$gitcmd:$TEST_SYSTEM32" ComSpec="$w32\\cmd.exe" PATHEXT='.COM;.EXE;.BAT;.CMD'
+        HOME="$(cygpath -w "$SANDBOX/home")")
     for how in absolute relative; do
         for cmd in version help; do
             entry=git-secret-guard.cmd
             if [ "$how" = absolute ]; then entry="$cmdf"; fi
-            # ^ external env -i drops ComSpec and PATHEXT; a real cmd window always has both; Server 2019 cmd re-creates them, the CI image's cmd not
-            # ^ why no ProgramFiles; the where git.exe lookup on PATH must be what finds bash, not the fallback
-            # shellcheck disable=SC2016 # literal code for bash -c, expanded by that bash
-            run_cap "$TEST_TIMEOUT" "$CLI_LINK_WALK_TIMEOUT_S" env -i SystemRoot="$(cygpath -w "$(dirname "$TEST_SYSTEM32")")" PATH="${root%\\}\\cmd;$w32" \
-                ComSpec="$w32\\cmd.exe" PATHEXT='.COM;.EXE;.BAT;.CMD' HOME="$(cygpath -w "$SANDBOX/home")" "${TEST_BASH:-$BASH}" -c 'cd -- "$1" || exit 9; shift; exec "$@"' _ "$GSG_PROJECT/bin" \
-                "$TEST_SYSTEM32/cmd.exe" //c "$entry" "$cmd" </dev/null
-            OUT="${OUT//$'\r'/}" ERR="${ERR//$'\r'/}"
-            assert_rc 0 "$how $cmd"
+            run_cap cli_cmd_run "${cenv[@]}" -- "$entry" "$cmd"
+            OUT="${OUT//$'\r'/}" ERR="${ERR//$'\r'/}" note=""
+            if [ "$RC" -ne 0 ]; then note=" [cmd saw: $(cli_cmd_diag "${root%\\}" "${cenv[@]}")]"; fi
+            assert_rc 0 "$how $cmd$note"
             assert_not_contains "$ERR" "cannot resolve the location" "$how $cmd: the walk found the script"
             if [ "$cmd" = version ]; then
                 assert_eq "$OUT" "git-secret-guard $want" "$how version prints the version"

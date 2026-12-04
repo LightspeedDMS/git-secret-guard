@@ -263,7 +263,11 @@ Behaviour: [Auto-update](install.md#auto-update---auto-update-and-update). Inter
   lock install still holds when the state dir existed before (a reinstall) and is then recorded as `skipped locked`; on a first
   install no lock exists yet and it runs for real (to be confirmed in the manual end-to-end test). The labels and paths are
   `GSG_LAUNCHD_UPDATE_LABEL`, `GSG_UPDATE_AGENT_PLIST` and `GSG_UPDATE_AGENT_LOG` in `lib/core/state.sh`. Install side:
-  one `install_update_precheck` for both platforms (the WSL check and the user manager probe are the Linux-only steps) and one
+  one `install_update_precheck` for both platforms (the WSL check and the user manager probe are the Linux-only steps; the last
+  step on macOS is `launchd_domain_reachable` of `lib/platform/launchd.sh`, a read-only `launchctl print gui/<uid>` run without a
+  timeout, since Homebrew's coreutils may be installed only after the checks: an SSH-only account has no such domain and its
+  `bootstrap` failed after every change, #89; the lifecycle stand-in answers a bare-domain `print` and fails it with exit 113
+  while `launchctl.nodomain` exists, `test_install_auto_update_refuses_before_any_change_when_the_gui_domain_is_unreachable`) and one
   `install_update_check_target`, used by the precheck and again by `install_prepare_update`; `install_enable_update` calls
   `launchd_enable update <enable flag>` on macOS. The messages have the Linux shape (`LJ_VERB` gives `could not enable`, the update
   success line is `auto-update timer enabled (<plist>); read its output with: cat <log>`); only the doctor agent keeps its own words.

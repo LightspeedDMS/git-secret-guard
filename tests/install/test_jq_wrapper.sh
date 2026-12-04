@@ -32,13 +32,20 @@ test_the_jq_wrapper_names_the_recorded_bash_in_its_shebang() {
 
 # ^ hazard a shebang of env bash took the first bash on PATH => the hook ran jq through a stand-in and failed closed, the shebang still choosing
 test_a_bash_first_on_path_is_never_started_by_the_jq_wrapper() {
-    local standin="$SANDBOX/shadow-bash" log="$SANDBOX/standin-jq.called"
+    local standin="$SANDBOX/shadow-bash" log="$SANDBOX/standin-jq.called" jq_real="${TEST_JQ_EXE:-$TEST_JQ}"
     # ^ why the real scanners, not the stubs; the stub scanners start through env bash themselves and would reach the stand-in
     [ -x "$REAL_TRUFFLEHOG" ] || skip_test "trufflehog not found at $REAL_TRUFFLEHOG"
     [ -x "$REAL_BETTERLEAKS" ] || skip_test "betterleaks not found at $REAL_BETTERLEAKS"
     fake_bash "$standin" ": >\"$log\"" || return 1
+    # ^ external jq before 1.7 rejects -b (EL9 ships 1.6, #93); the wrapper adds it for jq.exe, off Windows a /bin/sh shim drops it
+    # ^ invariant the shim's shebang is /bin/sh, never bash => it cannot reach the stand-in either
+    if [ "$TEST_IS_WINDOWS" -ne 1 ] && ! "$TEST_JQ" -b -n 1 >/dev/null 2>&1; then
+        # shellcheck disable=SC2016
+        printf '#!/bin/sh\nif [ "${1:-}" = -b ]; then shift; fi\nexec %q "$@"\n' "$TEST_JQ" >"$SANDBOX/jq-nob" && chmod 755 -- "$SANDBOX/jq-nob" || return 1
+        jq_real="$SANDBOX/jq-nob"
+    fi
     # ^ why jq.exe on Windows, not TEST_JQ; the harness TEST_JQ there is a script, its own shebang could reach the stand-in
-    inst 'install_write_jq_wrapper "$2" "$3" "$4"' "$SANDBOX/jqw" "${TEST_JQ_EXE:-$TEST_JQ}" "$TEST_RECORDED_BASH"
+    inst 'install_write_jq_wrapper "$2" "$3" "$4"' "$SANDBOX/jqw" "$jq_real" "$TEST_RECORDED_BASH"
     assert_rc 0 "written"
     use_real_tools "JQ_BIN=$SANDBOX/jqw"
     set_env HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9

@@ -11,6 +11,10 @@
 | macOS x86_64 (Intel; tested on macOS 12.7.6) | Supported, with Homebrew set up by hand: see [Homebrew on an Intel Mac](#homebrew-on-an-intel-mac) (the Command Line Tools and Homebrew are the user's to install, and every formula builds from source there, about an hour and a half for bash, coreutils, util-linux, jq and git together). The `darwin_amd64` / `darwin_x64` rows of `tools.lock` are used. The tested setup and the suite result are in that section. macOS 12 has no `realpath`: the hook and the CLI find their own location without it (see [the maintainer notes](#maintainer-notes)), and the SmartGit Git LFS check models the `PATH` SmartGit gives git on an Intel Mac with `/usr/local/bin` added (modelled, not measured at runtime; [smartgit.md](smartgit.md#maintainer-notes-the-macos-spike-smartgit-261)). |
 | Other Linux | Not tested. `install` names what is missing and falls back to generic advice when `/etc/os-release` is not Ubuntu or Debian. |
 
+The sections below install from a clone made by hand. [The one-line install](install.md#the-one-line-install) (`curl ... | bash` on
+Linux, macOS and WSL, `irm ... | iex` on Windows) makes that clone and runs the same `install --auto-update` for you, so everything
+below applies to it too.
+
 ## RHEL, Rocky and Fedora (RPM)
 
 `dnf` systems (the `rpm` class: `ID` or `ID_LIKE` names `rhel`, `fedora`, `centos`, `rocky` or `almalinux`) get a git upgrade from `install`.
@@ -458,6 +462,7 @@ bin\git-secret-guard.cmd install    # downloads what is missing
 git-secret-guard status             # in a new terminal, once %USERPROFILE%\.local\bin is on PATH
 ```
 
+Or, with no clone yet, in PowerShell: `irm <release>/install.ps1 | iex` ([the one-line install](install.md#the-one-line-install)).
 Git Bash works the same way with `bin/git-secret-guard install`. Commits are scanned from any shell and from GUI clients
 that run a git 2.54 or newer, because the hook lives in the global git config.
 
@@ -749,6 +754,13 @@ Result: not yet recorded.
   and `test_the_cli_started_by_its_shebang_through_a_link_without_realpath_reaches_the_bootstrap` pins that the refusal is the bootstrap's, never the walk's. That directory
   also hides `jq` (macOS 12 has none in `/usr/bin`); `tests/stubs/trufflehog` and `tests/stubs/betterleaks` take the jq from `STUB_JQ` (`TEST_JQ`, set in `GSG_ENV`),
   never from PATH, and fail loudly without it; a hand-built `env -i` that runs a stand-in passes `STUB_JQ` itself.
+  The walk splits on `/` only. `cmd`'s `%~dp0` is a backslash path, and the bash of Git for Windows 2.56 kept `C:\...\bin\git-secret-guard`
+  as given, so every command of `bin\git-secret-guard.cmd` exited 1 with "cannot resolve the location of this script" (#90). The `.cmd`
+  now hands bash `%~dp0git-secret-guard` with `/` for every `\` (a UNC checkout too), and both walk copies rewrite a path that starts
+  with a drive letter and a backslash; any other path is kept, a backslash being a name character elsewhere. The installed wrapper
+  (`install_cli_cmd_text`), the Task Scheduler wrapper and the hook command already pass `cygpath -m` paths. Tests:
+  `test_the_walk_resolves_a_drive_letter_path_with_backslashes_in_the_cli_and_the_hook` (both copies, every host but Windows) and
+  `test_the_checkout_cmd_started_from_cmd_exe_prints_version_and_help` (Windows only, the real `.cmd` from `cmd.exe`).
 - **macOS bash bootstrap.** `/bin/bash` 3.2 cannot parse the libs (`mapfile`, `declare -g`, `local -A`). `brew_cli_bootstrap` re-execs
   under a Homebrew bash 4.4 or newer; `brew_refuse_old_bash` refuses for other commands; an installed copy without `brew` reads
   `BASH_BIN` through `brew_recorded_bash` and checks it with `brew_bash_ok`. Two loop bounds: the pid-bound `GSG_BREW_BOOTSTRAPPED`
@@ -803,6 +815,13 @@ Result: not yet recorded.
   prints. Found that way: `doctor_origin_text` (`file:C:/...` taken as relative made a finding repeat per worktree),
   `install_resolve_hooks_dir` (`--type=path` output called relative, so `--replace-hooks-path` refused every value) and
   `doctor_resolves_here`. `cygpath -m -l` gives git's long form; plain `-m` keeps `ADMINI~1`.
+- **Windows: an inherited `MSYS_NO_PATHCONV` or `MSYS2_ARG_CONV_EXCL`.** Either one, exported by the user, stops the path conversion
+  native programs need: `curl.exe` got `/tmp/...` as its output file and every download of `install` exited 23 (#91), and native git
+  finds no repository. `tools_native_path_conv` (`lib/install/tools.sh`) unsets both, on every OS (they mean nothing outside MSYS);
+  `main` of `bin/git-secret-guard` calls it for every command (install, status, doctor, uninstall, the restore commands),
+  `winupdate_run` again after its re-exec; nothing else holds a copy of the rule. A native call that needs no conversion sets
+  `MSYS_NO_PATHCONV=1` on its own command line (`schtasks`, `taskkill`). Test: `test_an_exported_no_path_conversion_reaches_neither_the_downloads_nor_the_git_of_status`
+  (install, then `status` with a recording `git` first on `PATH`).
 - **Windows: stopping processes.** No process groups, and MSYS `exec` keeps the MSYS pid while replacing the Windows process
   (details in docs/scan.md#maintainer-notes). Tests: `test_windows_only_an_interrupted_scan_leaves_no_native_process_and_no_work_dir`
   proves it with `PING.EXE`.

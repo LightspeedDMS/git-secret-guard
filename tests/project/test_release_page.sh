@@ -122,11 +122,15 @@ regex_of() {
 
 # ^ invariant the release page and auto-update accept the same tag names => a tag one deploys is a tag the other documents
 test_the_tag_rule_is_the_one_auto_update_uses() {
-    local mine theirs
+    local mine theirs bs ps
     mine="$(regex_of "$NOTES_SCRIPT" TAG_RE)" || return 1
     theirs="$(regex_of "$GSG_PROJECT/lib/autoupdate/autoupdate.sh" GSG_UPDATE_TAG_RE)" || return 1
     assert_eq "$mine" "$theirs" "release-notes.sh TAG_RE equals GSG_UPDATE_TAG_RE"
     assert_contains "$mine" "{1,9}" "the bounded form"
+    bs="$(regex_of "$GSG_PROJECT/bootstrap/install.sh" GSG_BS_TAG_RE)" || return 1
+    assert_eq "$bs" "$theirs" "bootstrap/install.sh GSG_BS_TAG_RE equals GSG_UPDATE_TAG_RE"
+    ps="$(sed -n "s/.*-notmatch '\\([^']*\\)'.*/\\1/p" "$GSG_PROJECT/bootstrap/install.ps1")" || return 1
+    assert_eq "$ps" "$theirs" "the one -notmatch pattern of bootstrap/install.ps1 equals GSG_UPDATE_TAG_RE"
 }
 
 # ^ invariant a log line starting with two colons is a workflow command => no stderr line of a refusal starts with them, whatever the tag text
@@ -324,6 +328,71 @@ test_the_dry_run_never_prints_the_notes_outside_a_stop_commands_pair() {
     assert_empty "$OUT" "release.yml guards its cat"
     assert_contains "$WF" "::stop-commands::" "the guard exists"
     assert_contains "$WF" "openssl rand" "the token is random per run"
+}
+
+put_scripts() {
+    fixture rm -rf -- "$SANDBOX/src" "$SANDBOX/assets" && fixture mkdir -p -- "$SANDBOX/src" || return 1
+    put "$SANDBOX/src/install.sh" $'echo sh\n' && put "$SANDBOX/src/install.ps1" $'Write-Host ps1\n'
+}
+
+# ^ invariant the one-line installers of the tag and their sums; the sums file checks with sha256sum -c and names exactly the two scripts
+# ^ hazard Git for Windows' sha256sum writes binary-mode lines (`<hash> *name`) => the asset bytes depended on the host
+test_the_assets_step_copies_both_installers_and_writes_their_sums() {
+    local real how sh ps
+    real="$(PATH="$TEST_BASE_PATH:$PATH" type -P sha256sum)" || { fail "no sha256sum"; return 1; }
+    fixture mkdir -p -- "$SANDBOX/binmode" && put "$SANDBOX/binmode/sha256sum" "$(printf '#!/bin/sh\nexec %q -b "$@"\n' "$real")" &&
+        fixture chmod 755 -- "$SANDBOX/binmode/sha256sum" || return 1
+    for how in host binmode; do
+        put_scripts || return 1
+        if [ "$how" = host ]; then
+            run_script assets "$SANDBOX/src" "$SANDBOX/assets"
+        else
+            run_cap env "PATH=$SANDBOX/binmode:$TEST_BASE_PATH:$PATH" bash "$NOTES_SCRIPT" assets "$SANDBOX/src" "$SANDBOX/assets"
+        fi
+        assert_rc 0 "$how: both scripts present"
+        assert_eq "$(cat -- "$SANDBOX/assets/install.sh")" "echo sh" "$how: install.sh copied"
+        assert_eq "$(cat -- "$SANDBOX/assets/install.ps1")" "Write-Host ps1" "$how: install.ps1 copied"
+        sh="$("$real" <"$SANDBOX/src/install.sh")" || { fail "cannot hash install.sh"; return 1; }
+        ps="$("$real" <"$SANDBOX/src/install.ps1")" || { fail "cannot hash install.ps1"; return 1; }
+        assert_eq "$(<"$SANDBOX/assets/SHA256SUMS")" "${sh%% *}  install.sh"$'\n'"${ps%% *}  install.ps1" "$how: the sums are text-mode lines naming the two scripts"
+        # shellcheck disable=SC2016 # $1 belongs to the inner shell
+        run_cap bash -c 'cd -- "$1" && sha256sum -c SHA256SUMS' _ "$SANDBOX/assets"
+        assert_rc 0 "$how: the sums match the files"
+    done
+}
+
+# ^ invariant assets_refused FILE LABEL runs the assets step and expects exit 1, FILE named on stderr and no sums written
+assets_refused() {
+    run_script assets "$SANDBOX/src" "$SANDBOX/assets"
+    assert_rc 1 "$2"
+    assert_contains "$ERR" "$1" "$2: the file is named"
+    assert_no_file "$SANDBOX/assets/SHA256SUMS" "$2: no sums"
+}
+
+test_the_assets_step_refuses_a_missing_or_empty_installer() {
+    local f
+    for f in install.sh install.ps1; do
+        put_scripts && rm -f -- "$SANDBOX/src/$f" || return 1
+        assets_refused "$f" "$f missing"
+        put_scripts && : >"$SANDBOX/src/$f" || return 1
+        assets_refused "$f" "$f empty"
+    done
+    run_script assets "$SANDBOX/src"
+    assert_rc 2 "a missing argument"
+}
+
+# ^ invariant the scripts come from the tagged commit, never from the checked-out default branch => a release ships the installer it was tested with
+test_the_release_workflow_attaches_the_installers_of_the_tag_and_their_sums() {
+    read_workflow || return 1
+    # shellcheck disable=SC2016 # the text searched for is workflow shell source
+    assert_contains "$WF" 'git show "$sha:bootstrap/install.sh"' "install.sh from the tag"
+    # shellcheck disable=SC2016 # the text searched for is workflow shell source
+    assert_contains "$WF" 'git show "$sha:bootstrap/install.ps1"' "install.ps1 from the tag"
+    # shellcheck disable=SC2016 # the text searched for is workflow shell source
+    assert_contains "$WF" 'bash "$script" assets' "the assets step of release-notes.sh"
+    # shellcheck disable=SC2016 # the text searched for is workflow shell source
+    assert_contains "$WF" '"$work/assets/install.sh" "$work/assets/install.ps1" "$work/assets/SHA256SUMS"' "the three files go to gh release create"
+    assert_contains "$WF" "--verify-tag" "still no tag is created"
 }
 
 run_file_tests

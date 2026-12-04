@@ -1,6 +1,7 @@
 name: release
 
 # Creates the GitHub Release page of a release tag (v<x.y.z>) once the tag is pushed. It never creates, moves or deletes a tag: a tag is a deploy.
+# The page carries the one-line installers of the tagged commit (bootstrap/install.sh, bootstrap/install.ps1) and their SHA256SUMS.
 # By hand (workflow_dispatch) it does the same for a tag that exists, or with dry_run (the default) only prints the page.
 # The rules (tag name, VERSION, release pull request, no release yet) are .github/scripts/release-notes.sh; this file only fetches their input.
 on:
@@ -33,8 +34,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      # The scripts come from the default branch, never from the tag (a tag older than the script still gets its page), and the history
-      # is complete so the tag can be checked against main (no free-text ref is checked out: a typed ref would run with write access).
+      # The scripts come from the default branch, never from the tag, and the history is complete so the tag can be checked against main
+      # (no free-text ref is checked out: a typed ref would run with write access). The installers are read from the tag's commit: a tag
+      # older than bootstrap/ (v1.4.1 and before, which all have their pages) fails the assets step and gets no page from this workflow.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -59,9 +61,16 @@ jobs:
           gh api --paginate "repos/$GH_REPO/commits/$sha/pulls" >"$work/pulls.json"
           gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name' >"$work/released.txt"
           bash "$script" notes "$TAG" "$sha" "$work/VERSION" "$work/pulls.json" "$work/released.txt" "$work/notes.md"
+          # the one-line installers come from the tagged commit, not from the default branch checked out above
+          mkdir -p "$work/src"
+          git show "$sha:bootstrap/install.sh" >"$work/src/install.sh"
+          git show "$sha:bootstrap/install.ps1" >"$work/src/install.ps1"
+          bash "$script" assets "$work/src" "$work/assets"
           case "$DRY_RUN" in
             true)
-              printf 'dry run, nothing created\ntitle: %s\ntag: %s (%s)\n--- notes ---\n' "$TAG" "$TAG" "$sha"
+              printf 'dry run, nothing created\ntitle: %s\ntag: %s (%s)\n--- assets ---\n' "$TAG" "$TAG" "$sha"
+              cat "$work/assets/SHA256SUMS"
+              printf -- '--- notes ---\n'
               # a body line starting with two colons would run as a workflow command: commands stop until the random token comes back
               token="$(openssl rand -hex 16)"
               printf '::stop-commands::%s\n' "$token"
@@ -69,7 +78,8 @@ jobs:
               printf '::%s::\n' "$token"
               ;;
             false)
-              gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$work/notes.md"
+              gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$work/notes.md" \
+                "$work/assets/install.sh" "$work/assets/install.ps1" "$work/assets/SHA256SUMS"
               ;;
             *)
               echo "::error::dry_run is neither true nor false"

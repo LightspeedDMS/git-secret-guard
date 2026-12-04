@@ -171,6 +171,7 @@ gitup_windows_plan() {
     GITUP_WIN_ELEVATED=0
     if gitup_windows_is_elevated; then GITUP_WIN_ELEVATED=1; fi
     if [ "$GITUP_WIN_SCOPE" = user ] && [ "$GITUP_WIN_ELEVATED" -eq 1 ]; then
+        # ^ why no install_hint_flag here, not --upgrade-git; the same elevated window is refused again with the flag alone
         printf '  this prompt is elevated and Git for Windows is installed for this user only; an elevated installer could install machine-wide, so open a normal (not elevated) prompt and run install --upgrade-git again; nothing was changed\n'
         return 1
     fi

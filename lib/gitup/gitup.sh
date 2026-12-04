@@ -369,6 +369,7 @@ gitup_need_elevation() {
     if [ "${#GITUP_PRIV_CMDS[@]}" -eq 0 ] || gitup_can_elevate; then return 0; fi
     printf '%s: neither root nor sudo is available, so nothing was run; %s\n' "$GSG_NAME" "$(brew_unchanged_text)" >&2
     if [ "${GITUP_PRIV_BYHAND:-1}" -eq 0 ]; then
+        # ^ why no install_hint_flag here, not --upgrade-git; the same user without root is refused again with the flag alone
         printf '%s: run %s install --upgrade-git as root, or install sudo; its commands depend on checks that only install makes between them (a signing key, a version floor), so they are not listed to be typed by hand\n' \
             "$GSG_NAME" "$GSG_NAME" >&2
         return 1
@@ -504,6 +505,7 @@ gitup_offer_upgrade() {
         if [ "$crc" -eq 2 ]; then extra=" (there is no terminal to ask on, so the flag is the only way to say yes)"; fi
         install_require_git
         printf '%s: %s; to let install upgrade git run: %s install --upgrade-git%s\n' "$GSG_NAME" "$(brew_unchanged_text)" "$GSG_NAME" "$extra" >&2
+        install_hint_flag --upgrade-git
         return 1
     fi
     gitup_need_elevation || return 1

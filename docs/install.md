@@ -379,8 +379,11 @@ child install is acted on only when that install returns or times out).
 ### The update record
 
 `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/update` (mode 600) is replaced by every run that gets past step 1,
-skips included, by renaming a temp file over it; the `state` file is never written by `update` itself. `status` shows it as
-the `last check:` line ([status](#status-and-version)); `doctor` judges its age ([doctor.md](doctor.md#machine-checks)).
+skips included, by renaming a temp file over it; the `state` file is never written by `update` itself. `status` and `doctor`
+judge its age by one rule ([doctor.md](doctor.md#machine-checks)). While the job file's interval is known, `status` shows a recent record as
+the `last check:` line; a record past the limit, or one it cannot judge, appears only in the `update job:` WARNING that takes that line's place,
+with its `checked_at` when the record was read (a clock that cannot be read or a record that cannot be read gives no time). With the interval
+unknown, nothing is judged and any readable record is shown as `last check:`, whatever its age ([status](#status-and-version)).
 
 ```
 checked_at=2026-11-15T17:00:04Z
@@ -456,8 +459,11 @@ type %USERPROFILE%\.local\state\git-secret-guard\update.log   # the output of th
   `Last Result` do not change and no `update.log` is written. A trigger time is skipped the same way (seen with a replaced trigger). 13 minutes
   after such an install `status` still showed `ok` and no `last check:` line, and `doctor` `ok` with `no update run is recorded yet`, both with
   exit 0. Doctor's age rule (no run recorded and the wrapper older than 3 × the interval + 1h, [doctor.md](doctor.md#machine-checks)) is there to
-  report such a task as `timer inactive`; these runs did not last long enough to see it. A run that happened is known by its lines in
-  `update.log` and by the `last check: <UTC time> <result>` line of `status`; while both are missing, no run has happened. A login over ssh with
+  report such a task as `timer inactive`, and `status` now applies the same rule (`last check: no update run is recorded yet` inside the
+  limit, then `auto-update: installed` and an `update job:` WARNING); these runs did not last long enough to see it. A run that happened is known by its lines in
+  `update.log` and by the record's time in `status`, in its `last check: <UTC time> <result>` line or, once that time is past the limit, in
+  its `update job: the last check was at <UTC time>, ...` WARNING; while the log and the record are both missing there is no evidence of a
+  run (an old run whose log and record were removed looks the same), not a proof that none happened. A login over ssh with
   a key is not a logon in this sense, so the task of a machine reached only that way never runs.
 - **This is an accepted limit on Windows, not a bug to be fixed.** The task is not registered with a logon type that runs without a session
   (that would need a stored password, or a logon type a standard user may not be allowed to set). On a machine that nobody
@@ -716,8 +722,19 @@ path, the tools installed by us, the originals install moved aside, and each too
 pinned version, followed by the `system git takeover`, `SmartGit install`, `SmartGit settings` and `GitHub Desktop` lines where they apply,
 the auto-update lines (`auto-update: off`, or `auto-update: on (checkout <path>, every 1h)` with the interval read from the job file
 (the timer unit, the plist on macOS, or the wrapper on Windows), `<n>s` under the test knob, followed by `last check: <checked_at> <result> <reason>` from [the update record](#the-update-record)
-when one exists; information only: a stale updater or an install behind its checkout never changes the exit status, `doctor`
-reports those), and a `git build` line with the next step when a source build of git was interrupted while it was copied (information only). Without a state
+when one exists, or `last check: no update run is recorded yet`. When the interval is known, `on` needs a recent check, judged by doctor's
+age rule (one function, `autoupdate_report_age`): the record's `checked_at`, or the job file's modification time when no run is recorded, at
+most 3 × the interval + 1h ago. Past that, or when the clock, the record, its `checked_at` or the job file's modification time cannot be read,
+the line says `auto-update: installed (checkout <path>, every 1h)` and one WARNING takes the place of the `last check:` line, naming what was
+read, for example `update job: the last check was at <checked_at>, more than 3 x 1h + 1h ago; the job may not be running; see: <log>`
+(`whether the job runs is not known` when the age cannot be judged; after a clock or record read failure it carries no time). When the
+interval is unknown (the job file is missing or not ours), nothing is judged: the WARNING `auto-update: on (checkout <path>, interval unknown,
+<file> is missing or not ours)` stays, a readable record follows as its `last check:` line whatever its age, a missing record adds no line and
+one that cannot be read adds the `last check:` WARNING `the update record <path> cannot be read`. The record is read at most once per run
+(never with auto-update off or after a clock failure), so a judged record is the one shown. `status`, like `doctor`, runs no `systemctl`, `launchctl` or
+`schtasks`, so it says what the files show, not what the manager has loaded, and a job that stopped is seen only once that limit has passed
+(#94). Information only: a stale updater or an install behind its checkout never changes the exit status, `doctor`
+reports those as PROBLEMs), and a `git build` line with the next step when a source build of git was interrupted while it was copied (information only). Without a state
 file it prints `not installed (no state file at <path>)` (plus a takeover line if there is one) and exits 1. A tool counts as `ok` only when it reports the pinned version the way install judges it (the version
 as a whole word, or with a `v` prefix), so `8.30.1-rc1` is a `MISMATCH` here exactly as install would replace it. It exits 0 when everything matches and 1 when it is not installed or a line says `MISMATCH` or
 `MISSING`. A `SmartGit settings` line for a directory it cannot judge (a symbolic link, not yours, or an unknown shape of `preferences.yml`) says `cannot tell whether SmartGit's commits are scanned` and gives the check by hand (Preferences, Commands, *Git Executable* must be a git 2.54 or newer); it does not change the exit status, since an exit 1 you could not clear would be wrong. A `SmartGit settings` line that says `commits are NOT scanned MISMATCH` exits 1 only while a SmartGit installation is found (a settings directory without one is left over). `git-secret-guard version` (also `--version`) prints `git-secret-guard <x.y.z>` from the `VERSION` file and exits 1 when that file is not `x.y.z`. `git-secret-guard help` (also `--help`, `-h`) prints `lib/cli/usage.md`. `status` looks at the machine (the
@@ -733,11 +750,11 @@ singular). Every line has one of the four levels `doctor` already uses, written 
 |-------|----------|-------|---------|
 | problem | red `✗` | `PROBLEM` | commits may go unscanned; the exit status is 1 (the wording `MISMATCH` / `MISSING` stays in the text) |
 | warning | yellow `▲` | `WARNING` | the user should act; never changes the exit status |
-| ok | green `✓` | `ok` | checked and good: the git in use, the hook command, the hook libraries, the global config, each tool, `bash`, `GNUBIN_DIR` and the `rule file` (the share's betterleaks rule file against the SHA-256 install recorded; a difference or a missing record is a PROBLEM, wording in the maintainer notes), a SmartGit settings directory that is scanned, a GitHub Desktop link that is current (Linux), `auto-update: on` |
-| info | dim `•` | `info` | everything else: share dir, previous `core.hooksPath`, the effective `core.hooksPath`, backup, tools installed by us, originals moved aside, conditional includes, the lines locating a disabled hook, a takeover that is active or absent, SmartGit install and left-overs, `auto-update: off`, and a last check that is `current`, `updated` or `skipped` |
+| ok | green `✓` | `ok` | checked and good: the git in use, the hook command, the hook libraries, the global config, each tool, `bash`, `GNUBIN_DIR` and the `rule file` (the share's betterleaks rule file against the SHA-256 install recorded; a difference or a missing record is a PROBLEM, wording in the maintainer notes), a SmartGit settings directory that is scanned, a GitHub Desktop link that is current (Linux), `auto-update: on` (a recent check) |
+| info | dim `•` | `info` | everything else: share dir, previous `core.hooksPath`, the effective `core.hooksPath`, backup, tools installed by us, originals moved aside, conditional includes, the lines locating a disabled hook, a takeover that is active or absent, SmartGit install and left-overs, `auto-update: off`, `auto-update: installed` (the WARNING after it says why), a last check that is `current`, `updated` or `skipped`, and `no update run is recorded yet` |
 
 WARNING lines: the GitHub Desktop update advice on macOS and Windows, a GitHub Desktop on Linux whose bundled old git is not linked, an interrupted `git build` copy, `auto-update: on` with an
-unknown interval, an update record that cannot be read, a last check that `failed`, and a SmartGit settings directory that cannot be judged,
+unknown interval, an update record that cannot be read, a last check that `failed`, an `update job:` line (no recent check, or its age cannot be judged), and a SmartGit settings directory that cannot be judged,
 whose git version could not be read, or that is not scanned while no SmartGit installation is found (as `doctor` grades them). The exit status is 1
 exactly when a PROBLEM line was printed (`STATUS_PROBLEMS` counts them in `status_line`); a not-installed machine prints one `installed:` PROBLEM
 line, the `git:` section and the summary. `last check` shows the recorded reason and detail of a skip or a failure, for example

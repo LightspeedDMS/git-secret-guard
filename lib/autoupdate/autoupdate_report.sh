@@ -130,26 +130,73 @@ autoupdate_report_interval() {
     if [ "$REPLY" -eq "$GSG_UPDATE_INTERVAL_SECONDS" ]; then AR_INTERVAL="$GSG_UPDATE_INTERVAL"; fi
 }
 
+# ^ invariant needs AR_JOB_* and AR_INTERVAL_SECONDS (autoupdate_report_interval rc 0); prints nothing; rc 0 = checked within the limit, AR_LAST says how
+# ^ invariant rc 1 = AR_AGE_WHY names the record or schedule file read; AR_AGE_STALE=1 = past the limit, 0 = not judged; AR_AGE_SEE = "" or "; <AR_JOB_SEE>"
+# ^ why the schedule file's age (unit, plist or wrapper) without a record, not silence; a timer never started would otherwise stay invisible for ever
+autoupdate_report_age() {
+    local now at what name="${AR_JOB_FILE##*/}"
+    local span="$GSG_UPDATE_STALE_INTERVALS x $AR_INTERVAL + ${GSG_UPDATE_STALE_GRACE_HOURS}h"
+    local limit=$((GSG_UPDATE_STALE_INTERVALS * AR_INTERVAL_SECONDS + GSG_UPDATE_STALE_GRACE_HOURS * 3600))
+    AR_LAST="" AR_AGE_WHY="" AR_AGE_SEE="; $AR_JOB_SEE" AR_AGE_STALE=0
+    if ! now="$(date +%s)"; then
+        AR_AGE_WHY="the clock cannot be read, the age of the last check is unknown" AR_AGE_SEE=""
+        return 1
+    fi
+    if ! autoupdate_report_record; then
+        AR_AGE_WHY="the update record $GSG_UPDATE_RECORD cannot be read"
+        return 1
+    fi
+    if [ "$AR_RECORD" -eq 0 ]; then
+        if ! at="$(date -r "$AR_JOB_FILE" +%s)"; then
+            AR_AGE_WHY="no update run is recorded, and the age of $name cannot be read"
+            return 1
+        fi
+        what="no update run is recorded, and $name was written" AR_LAST="no update run is recorded yet"
+    else
+        # ^ security the strict form first; date -d accepts free text (next year), a record is data and never an expression
+        if [[ ! $AR_CHECKED_AT =~ $GSG_UPDATE_TIME_RE ]] || ! at="$(date -u -d "$AR_CHECKED_AT" +%s 2>/dev/null)"; then
+            AR_AGE_WHY="checked_at [${AR_CHECKED_AT:0:$GSG_UPDATE_SHOW_MAX}] in $GSG_UPDATE_RECORD is not a UTC time"
+            return 1
+        fi
+        what="the last check was at $AR_CHECKED_AT," AR_LAST="last check $AR_LAST_TEXT"
+    fi
+    if [ "$((now - at))" -le "$limit" ]; then return 0; fi
+    AR_LAST="" AR_AGE_STALE=1 AR_AGE_WHY="$what more than $span ago"
+    return 1
+}
+
 # ^ invariant none of these lines is a PROBLEM => the exit status of status never depends on them; WARNING asks the user to look, info and ok do not
+# ^ invariant "on" only when autoupdate_report_age, doctor's rule, finds a recent check; past it or unknown, "installed" plus one update-job WARNING
 autoupdate_status_lines() {
-    local every level=ok last=info
+    local every level=ok state=on last=info judged=0 job="" bad=0
     autoupdate_report_show
     if [ "$ST_AUTO_UPDATE" != yes ]; then
         status_line info "auto-update" "off"
         return 0
     fi
+    # ^ invariant one read of the record per run; the last check line shows the record the age was judged on (test:test_status_reads_the_update_record_once)
     if autoupdate_report_interval; then
-        every="every $AR_INTERVAL"
+        every="every $AR_INTERVAL" judged=1
+        if ! autoupdate_report_age; then
+            state=installed level=info job="$AR_AGE_WHY; whether the job runs is not known$AR_AGE_SEE"
+            if [ "$AR_AGE_STALE" -eq 1 ]; then job="$AR_AGE_WHY; the job may not be running$AR_AGE_SEE"; fi
+        fi
     else
         every="interval unknown, $AR_JOB_FILE is missing or not ours"
         level=WARNING
+        autoupdate_report_record || bad=1
     fi
-    status_line "$level" "auto-update" "on (checkout ${AR_CO_SHOW:-none recorded}, $every)"
-    if ! autoupdate_report_record; then
+    status_line "$level" "auto-update" "$state (checkout ${AR_CO_SHOW:-none recorded}, $every)"
+    # ^ why one update-job line, not a last check line too; it names the record already, or why it was not read
+    if [ -n "$job" ]; then
+        status_line WARNING "update job" "$job"
+    elif [ "$bad" -eq 1 ]; then
         status_line WARNING "last check" "the update record $GSG_UPDATE_RECORD cannot be read"
     elif [ "$AR_RECORD" -eq 1 ]; then
         if [ "$AR_RESULT" = failed ]; then last=WARNING; fi
         status_line "$last" "last check" "$AR_STATUS_TEXT"
+    elif [ "$judged" -eq 1 ]; then
+        status_line info "last check" "no update run is recorded yet"
     fi
 }
 
@@ -208,32 +255,10 @@ autoupdate_doctor_units() {
     autoupdate_report_interval || autoupdate_inactive "$AR_JOB_FILE has no $AR_JOB_KEY line install writes; $fix"
 }
 
-# ^ invariant rc 1 = a timer-inactive PROBLEM was printed; the last check, or the schedule file's mtime when no run is recorded, is older than the limit
-# ^ why the schedule file's age (unit, plist or wrapper) without a record, not silence; a timer never started would otherwise stay invisible for ever
-# ^ invariant on rc 0 AR_LAST says how the last check went, for the ok line; needs AR_INTERVAL_SECONDS
+# ^ invariant rc 1 = a timer-inactive PROBLEM was printed, the text of autoupdate_report_age; on rc 0 AR_LAST says how the last check went, for the ok line
 autoupdate_doctor_age() {
-    local now at what limit see file name
-    local span="$GSG_UPDATE_STALE_INTERVALS x $AR_INTERVAL + ${GSG_UPDATE_STALE_GRACE_HOURS}h"
-    autoupdate_report_job || return 1
-    file="$AR_JOB_FILE" name="${AR_JOB_FILE##*/}" see="$AR_JOB_SEE"
-    limit=$((GSG_UPDATE_STALE_INTERVALS * AR_INTERVAL_SECONDS + GSG_UPDATE_STALE_GRACE_HOURS * 3600))
-    AR_LAST=""
-    now="$(date +%s)" || { autoupdate_inactive "the clock cannot be read, the age of the last check is unknown"; return; }
-    autoupdate_report_record || { autoupdate_inactive "the update record $GSG_UPDATE_RECORD cannot be read; $see"; return; }
-    if [ "$AR_RECORD" -eq 0 ]; then
-        at="$(date -r "$file" +%s)" || { autoupdate_inactive "no update run is recorded, and the age of $name cannot be read; $see"; return; }
-        what="no update run is recorded, and $name was written" AR_LAST="no update run is recorded yet"
-    else
-        # ^ security the strict form first; date -d accepts free text (next year), a record is data and never an expression
-        if [[ ! $AR_CHECKED_AT =~ $GSG_UPDATE_TIME_RE ]] || ! at="$(date -u -d "$AR_CHECKED_AT" +%s 2>/dev/null)"; then
-            autoupdate_inactive "checked_at [${AR_CHECKED_AT:0:$GSG_UPDATE_SHOW_MAX}] in $GSG_UPDATE_RECORD is not a UTC time; $see"
-            return
-        fi
-        what="the last check was at $AR_CHECKED_AT," AR_LAST="last check $AR_LAST_TEXT"
-    fi
-    if [ "$((now - at))" -le "$limit" ]; then return 0; fi
-    AR_LAST=""
-    autoupdate_inactive "$what more than $span ago; $see"
+    autoupdate_report_age && return 0
+    autoupdate_inactive "$AR_AGE_WHY$AR_AGE_SEE"
 }
 
 # ^ invariant rc 1 = a timer-inactive PROBLEM was printed (at most one); the fix names AR_CO_SHOW (autoupdate_report_show)

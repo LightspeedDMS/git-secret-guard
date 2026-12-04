@@ -82,15 +82,15 @@ ar_no_updater_finding() {
 test_status_shows_auto_update_on_with_its_checkout_interval_and_last_check() {
     local base
     ar_begin --auto-update || return 1
-    ar_record 2026-11-15T17:00:04Z skipped dirty
+    ar_record "$AR_NOW" skipped dirty
     au_reset_systemctl_log
     gsg status
     base="$RC"
     assert_contains "$OUT" "auto-update: on (checkout $AU_CO, every 1h)" "the on line names the checkout and the interval"
-    ar_has_line "last check: 2026-11-15T17:00:04Z skipped dirty" "the last check line comes from the record"
-    ar_record 2026-11-15T17:00:04Z current ""
+    ar_has_line "last check: $AR_NOW skipped dirty" "the last check line comes from the record"
+    ar_record "$AR_NOW" current ""
     gsg status
-    ar_has_line "last check: 2026-11-15T17:00:04Z current" "an empty reason leaves no trailing blank"
+    ar_has_line "last check: $AR_NOW current" "an empty reason leaves no trailing blank"
     ar_record 2000-01-01T00:00:00Z failed install-failed
     gsg status
     assert_eq "$RC" "$base" "a stale updater does not change the exit status of status"
@@ -100,7 +100,7 @@ test_status_shows_auto_update_on_with_its_checkout_interval_and_last_check() {
     rm -f -- "$(unit_dir)/timers.target.wants/$UPD_TIMER" "$LC_STATE/update" || return 1
     gsg status
     assert_eq "$RC" "$base" "a missing wants link and no record do not change it either"
-    assert_not_contains "$OUT" "last check:" "without a record there is no last check line"
+    ar_has_line "last check: no update run is recorded yet" "without a record, a timer unit written just now is still inside the window"
     ar_no_tool_calls
 }
 
@@ -109,6 +109,50 @@ test_status_shows_the_test_interval_the_units_carry() {
     ar_begin --auto-update || return 1
     gsg status
     assert_contains "$OUT" "auto-update: on (checkout $AU_CO, every 20s)" "the interval is read from the timer unit"
+}
+
+# ^ invariant ar_age_case CASE leaves the record and the timer unit's mtime as CASE names, sets AR_ON (level, text) and AR_LAST_LINE (level, text)
+# ^ coupled the texts repeat lib/autoupdate/autoupdate_report.sh:autoupdate_report_age, the rule doctor's timer-inactive problem uses
+ar_age_case() {
+    local at unit see="; see: journalctl --user -u $UPD_SERVICE" span="more than 3 x 1h + 1h ago"
+    unit="$(unit_dir)/$UPD_TIMER"
+    touch -- "$unit" && rm -f -- "$LC_STATE/update" || return 1
+    AR_ON=(ok "auto-update: on (checkout $AU_CO, every 1h)")
+    case "$1" in
+        recent)
+            at="$(ar_ago 7200)" && ar_record "$at" current "" || return 1
+            AR_LAST_LINE=(info "last check: $at current") ;;
+        none) AR_LAST_LINE=(info "last check: no update run is recorded yet") ;;
+        stale)
+            at="$(ar_ago $((4 * 3600 + 60)))" && ar_record "$at" current "" || return 1
+            AR_LAST_LINE=(WARNING "update job: the last check was at $at, $span; the job may not be running$see") ;;
+        none-old)
+            touch -d '2000-01-01 00:00:00' -- "$unit" || return 1
+            AR_LAST_LINE=(WARNING "update job: no update run is recorded, and $UPD_TIMER was written $span; the job may not be running$see") ;;
+        unreadable)
+            ar_filler $'\n' 21 >"$LC_STATE/update" || return 1
+            AR_LAST_LINE=(WARNING "update job: the update record $LC_STATE/update cannot be read; whether the job runs is not known$see") ;;
+        not-utc)
+            ar_record "next year" current "" || return 1
+            AR_LAST_LINE=(WARNING "update job: checked_at [next year] in $LC_STATE/update is not a UTC time; whether the job runs is not known$see") ;;
+        *) return 1 ;;
+    esac
+    if [ "${AR_LAST_LINE[0]}" = WARNING ]; then AR_ON=(info "auto-update: installed (checkout $AU_CO, every 1h)"); fi
+}
+
+test_status_judges_the_update_job_by_the_age_rule_doctor_uses() {
+    local c
+    local -a AR_ON AR_LAST_LINE
+    ar_begin --auto-update || return 1
+    for c in recent none stale none-old unreadable not-utc; do
+        ar_age_case "$c" || return 1
+        gsg status
+        assert_rc 0 "$c: the age of the last check never changes the exit status of status"
+        assert_contains "$OUT" "$(ar_line "${AR_ON[@]}")"$'\n' "$c: the auto-update line"
+        assert_contains "$OUT" "$(ar_line "${AR_LAST_LINE[@]}")"$'\n' "$c: the line about the last check"
+        if [ "${AR_ON[0]}" = ok ]; then assert_not_contains "$OUT" "update job:" "$c: a recent check gives no warning"; fi
+    done
+    ar_no_tool_calls
 }
 
 arm_plist() { printf '%s' "$LC_HOME/Library/LaunchAgents/com.lightspeeddms.git-secret-guard.update.plist"; }
@@ -132,10 +176,10 @@ arm_begin() {
 test_status_on_macos_reads_the_interval_from_the_update_plist() {
     local AR_TEST_INTERVAL=""
     arm_begin --auto-update || return 1
-    ar_record 2026-11-15T17:00:04Z skipped dirty
+    ar_record "$AR_NOW" skipped dirty
     gsg status
     assert_contains "$OUT" "auto-update: on (checkout $AU_CO, every 1h)" "the plist says 3600 seconds"
-    ar_has_line "last check: 2026-11-15T17:00:04Z skipped dirty" "the last check line comes from the record"
+    ar_has_line "last check: $AR_NOW skipped dirty" "the last check line comes from the record"
     printf '<!-- edited -->\n' >>"$(arm_plist)" || return 1
     gsg status
     assert_contains "$OUT" "every 1h" "an edited plist of ours still reads"
@@ -372,10 +416,15 @@ AR_BIG_VERSION_BYTES=2097152
 AR_PATH_CUT=200
 AR_LONG_PATH_LEN=600
 
-ar_doctor_bounded() {
-    run_cap timeout -k "$AR_DOCTOR_KILL_GRACE" "$AR_DOCTOR_LIMIT" env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$GSG_PROJECT/bin/git-secret-guard" doctor --roots "$SANDBOX/roots"
-    if [ "$RC" -eq 124 ] || [ "$RC" -eq 137 ]; then fail "${1:-doctor}: doctor did not finish within $AR_DOCTOR_LIMIT seconds"; fi
+# ^ invariant ar_bounded LABEL ARG... runs the CLI with ARG... under the AR_DOCTOR_LIMIT bound; a hanging run fails with LABEL
+ar_bounded() {
+    local label="$1"
+    shift
+    run_cap timeout -k "$AR_DOCTOR_KILL_GRACE" "$AR_DOCTOR_LIMIT" env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$GSG_PROJECT/bin/git-secret-guard" "$@"
+    if [ "$RC" -eq 124 ] || [ "$RC" -eq 137 ]; then fail "$label: $1 did not finish within $AR_DOCTOR_LIMIT seconds"; fi
 }
+
+ar_doctor_bounded() { ar_bounded "${1:-doctor}" doctor --roots "$SANDBOX/roots"; }
 
 # ^ invariant ar_filler CHAR COUNT prints COUNT copies of CHAR, no newline; rc 1 when COUNT is not a positive number
 ar_filler() {
@@ -409,6 +458,25 @@ test_a_big_checkout_version_file_is_judged_by_its_first_line() {
     assert_contains "$OUT" "is older than $AU_CO/VERSION (99.0.0)" "only the first line is read"
 }
 
+# ^ why a FIFO with one writer, not a record swapped between reads; a second read of it blocks => a status reading twice never finishes
+test_status_reads_the_update_record_once() {
+    local fifo writer
+    ar_begin --auto-update || return 1
+    fifo="$LC_STATE/update"
+    rm -f -- "$fifo" && mkfifo -- "$fifo" || return 1
+    # ^ invariant the writer has its own deadline outside this shell => a cancelled test never leaves it blocked on the open
+    printf 'checked_at=%s\nrole=owner\nresult=current\nreason=\ndetail=\nfrom=\nto=\n' "$AR_NOW" >"$SANDBOX/record.once" || return 1
+    timeout -k "$AR_DOCTOR_KILL_GRACE" "$AR_DOCTOR_LIMIT" tee -- "$fifo" <"$SANDBOX/record.once" >/dev/null &
+    writer=$!
+    ar_bounded "a record that can be read once" status
+    kill "$writer" 2>/dev/null
+    wait "$writer" 2>/dev/null
+    assert_rc 0 "status reads the record once"
+    assert_contains "$OUT" "$(ar_line ok "auto-update: on (checkout $AU_CO, every 1h)")"$'\n' "the age is judged on that read"
+    assert_contains "$OUT" "$(ar_line info "last check: $AR_NOW current")"$'\n' "the last check line comes from the same read"
+    rm -f -- "$fifo"
+}
+
 test_a_long_checkout_path_is_cut_in_status_and_doctor() {
     local long
     ar_begin --auto-update || return 1
@@ -428,14 +496,14 @@ test_status_last_check_shows_the_recorded_reason_and_detail_and_a_failed_check_i
     local from
     ar_begin --auto-update || return 1
     from="$(<"$AU_CO/VERSION")" || return 1
-    printf 'checked_at=2026-11-15T17:00:04Z\nrole=owner\nresult=skipped\nreason=locked\ndetail=process 4242 holds %s/update.lock\nfrom=%s\nto=\n' "$LC_STATE" "$from" >"$LC_STATE/update" || return 1
+    printf 'checked_at=%s\nrole=owner\nresult=skipped\nreason=locked\ndetail=process 4242 holds %s/update.lock\nfrom=%s\nto=\n' "$AR_NOW" "$LC_STATE" "$from" >"$LC_STATE/update" || return 1
     gsg status
     assert_rc 0 "status"
-    assert_contains "$OUT" "  info     last check: 2026-11-15T17:00:04Z skipped locked: process 4242 holds $LC_STATE/update.lock" "reason and detail, an info line"
-    printf 'checked_at=2026-11-15T17:00:04Z\nrole=owner\nresult=failed\nreason=\ndetail=the install step exited 3\nfrom=%s\nto=\n' "$from" >"$LC_STATE/update" || return 1
+    assert_contains "$OUT" "  info     last check: $AR_NOW skipped locked: process 4242 holds $LC_STATE/update.lock" "reason and detail, an info line"
+    printf 'checked_at=%s\nrole=owner\nresult=failed\nreason=\ndetail=the install step exited 3\nfrom=%s\nto=\n' "$AR_NOW" "$from" >"$LC_STATE/update" || return 1
     gsg status
     assert_rc 0 "a failed last check never changes the exit status"
-    assert_contains "$OUT" "  WARNING  last check: 2026-11-15T17:00:04Z failed: the install step exited 3" "a warning line"
+    assert_contains "$OUT" "  WARNING  last check: $AR_NOW failed: the install step exited 3" "a warning line"
     assert_contains "$OUT" "summary: 0 problems, 1 warning" "counted in the summary"
     ar_doctor
     assert_not_contains "$OUT" "the install step exited 3" "doctor's text carries no detail"

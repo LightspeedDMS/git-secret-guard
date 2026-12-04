@@ -140,6 +140,21 @@ refusal named.
 | State | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/state` (mode 600 in a 700 directory): version, the previous `core.hooksPath` (or `unset`), which tools install itself downloaded, the backup path, the originals it moved aside (`tools_replaced`), the SHA-256 of every file it placed (`tools_placed`), `timer_installed` (`yes` or `no`), `auto_update` (`yes` or `no`), `source_checkout` (the real path of the git checkout install last ran from, empty when it never ran from one) and `cli_path` (what install added to `PATH`: empty, `macos-block <created 0|1> <no final newline 0|1> <file>` or `windows-user-path <text>`; see the CLI row and [the maintainer notes](#maintainer-notes)). |
 | Last | The summary (`installed git-secret-guard <x.y.z>`, the hook command, one line per tool: downloaded or kept), the `CLI:` and `PATH:` lines (and the WSL notice, see [WSL](platforms.md#wsl-windows-subsystem-for-linux)), then the timer, auto-update, [SmartGit](#smartgit---dont-configure-smartgit-and-restore-smartgit) and [GitHub Desktop](#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git) steps. All four run even when one fails, and any failure makes the exit status 1; the hook is installed by then. A SmartGit or Desktop refusal in a plain install is a notice, not a failure ([exit status per mode](#exit-status-of-the-smartgit-and-github-desktop-steps)). |
 
+**Where install runs downloaded files from.** Every file git-secret-guard writes and then runs goes in a private folder
+(mode 700) under `${XDG_CACHE_HOME:-~/.cache}/git-secret-guard/tmp`, not in `TMPDIR` or `/tmp`: the downloaded scanners for
+their `--version` check, the probe hook of the takeover check, the git source build and the repository hooks of the
+GitHub Desktop check. A hardened host mounts `/tmp` `noexec`, and a program there cannot run (#101). Each
+folder is removed when its step ends, and the `git-secret-guard/tmp` folders are removed again when they were made by that
+run and are empty. Files that are only read (the status work dir, a kept `make.log` of a failed build) still go to `TMPDIR`. **Known
+limit:** doctor still runs its git wrapper from its work dir in `TMPDIR`, because doctor promises to create nothing outside
+its record; on a `noexec` `/tmp` set `TMPDIR` to a folder where programs can run before `doctor`.
+
+When the cache folder cannot be used (it cannot be created, or `git-secret-guard` or `tmp` in it is a link or belongs to
+another user), a note says why and the files go to `TMPDIR` as before. A relative `XDG_CACHE_HOME` is ignored, as the XDG
+specification says. When a downloaded scanner cannot be executed from its folder (exit 126), install refuses with `the
+extracted <tool> cannot be executed from <folder>: the folder is on a filesystem mounted noexec, or the binary is not for
+this machine`: set `XDG_CACHE_HOME` to an absolute folder where programs can run.
+
 Install is idempotent. A second run replaces the files, keeps the config single-valued, downloads nothing that is
 already at the pin, and **never overwrites a recorded previous `core.hooksPath`** or forgets which tools it downloaded.
 Running it from the installed copy (`git-secret-guard install`) re-installs that copy; on Windows and in WSL 1, where a
@@ -1079,7 +1094,7 @@ Internals only here.
   `GITUP_KNOWN` (every listed path), `GITUP_DONE` (paths of finished MANIFESTs) and `GITUP_PARTIALS` (the `.partial` files); the
   "partly copied" clause enters `GITUP_CHANGED` before the `cp` (an interrupt ends the shell) and `gitup_changed_drop` removes it
   after. The `make` words are one array, `gitup_source_make_words` (`sysconfdir=$GITUP_SYSCONFDIR`), for the plan line and both
-  runs. A failed build keeps `make.log` as `$TMPDIR/gsg-git-build-failed.*.log`.
+  runs. The build directory is `gsg-git-build.*` under `gsg_exec_scratch_base` (`lib/core/common.sh`), not `TMPDIR` (#101); a failed build keeps `make.log` as `$TMPDIR/gsg-git-build-failed.*.log`.
 - **Ctrl-C.** A bash script without a trap ignores SIGINT when the child it waits for survives it (`sudo`, `cp` finishing normally),
   so `install` and `restore-system-git` trap INT/TERM/HUP (`gitup_tk_restore_stopped`: state, next command, work dir removed).
   Interrupt tests: `gu_interrupt_run` (the `sudo.stall` knob; signals only the group it started with `setsid`, never `pkill -f`).

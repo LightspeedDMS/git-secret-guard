@@ -324,7 +324,8 @@ Both run the whole suite and the install E2E as a non-root user, in a podman-mac
 ## A temp folder mounted noexec
 
 Hardened Linux hosts mount `/tmp` with `noexec`, and hardened Windows hosts block programs started from `%TEMP%` (AppLocker, SRP). Install must
-not run anything it put in `$TMPDIR` or `/tmp` ([#101](https://github.com/LightspeedDMS/git-secret-guard/issues/101)). Each scenario runs at three levels:
+not run anything it put in `$TMPDIR` or `/tmp` ([#101](https://github.com/LightspeedDMS/git-secret-guard/issues/101)); it uses `${XDG_CACHE_HOME:-~/.cache}/git-secret-guard/tmp`
+instead ([install.md](install.md#what-install-does)). Each scenario runs at three levels:
 
 | Scenario | Unit test (`tests/run.sh`) | CI job |
 |---|---|---|

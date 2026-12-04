@@ -5,7 +5,8 @@
 
 NOEXEC_DIR="" NOEXEC_ACL=""
 
-# ^ invariant rc 0 when a copy of a harmless system program refuses to run from the folder ($1); the copy is always removed
+# ^ invariant rc 0 when a copy of a harmless system program fails to exec from the folder ($1) with 126; the copy is always removed
+# ^ why 126 only, not any failure; a multi-call true (busybox, coreutils-single) renamed exits 1 and would pass an exec-capable folder
 noexec_refuses_exec() {
     local src probe rc=0
     if [ "$TEST_IS_WINDOWS" -eq 1 ]; then
@@ -16,7 +17,7 @@ noexec_refuses_exec() {
     [ -n "$src" ] && cp -- "$src" "$probe" && chmod 755 "$probe" || return 2
     "$probe" >/dev/null 2>&1 || rc=$?
     rm -f -- "$probe" || return 2
-    [ "$rc" -ne 0 ]
+    [ "$rc" -eq 126 ]
 }
 
 # ^ invariant prints the first writable mount point marked noexec, from /proc/self/mountinfo (field 5 the mount point, field 6 its options)

@@ -370,3 +370,67 @@ state_dir_path() {
         return 1
     fi
 }
+
+# ^ invariant the folders gsg_exec_scratch_base made in this process, outermost first; gsg_exec_scratch_prune removes each one left empty
+GSG_EXEC_MADE=()
+
+# ^ invariant sets REPLY to the folder for files install runs (XDG_CACHE_HOME or ~/.cache, plus git-secret-guard/tmp), mode 700; rc 1 sets REPLY to the reason
+# ^ why the user's cache folder, not TMPDIR; a hardened host mounts /tmp noexec and a program staged there cannot run (#101)
+# ^ security a relative XDG_CACHE_HOME is ignored as the XDG spec says; a link or a folder of another owner is refused => no other user can swap a staged file
+gsg_exec_scratch_base() {
+    local cache="" d
+    REPLY=""
+    if [ -n "${XDG_CACHE_HOME:-}" ]; then cache="$(gsg_posix_path "$XDG_CACHE_HOME")"; fi
+    if [ "${cache#/}" = "$cache" ]; then
+        if [ -z "${HOME:-}" ] || [ "${HOME#/}" = "$HOME" ]; then
+            REPLY="HOME is not an absolute path"
+            return 1
+        fi
+        cache="$HOME/.cache"
+    fi
+    for d in "$cache" "$cache/git-secret-guard" "$cache/git-secret-guard/tmp"; do
+        if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+            mkdir -p -- "$d" 2>/dev/null || {
+                REPLY="cannot create ${d//[[:cntrl:]]/?}"
+                return 1
+            }
+            GSG_EXEC_MADE+=("$d")
+        fi
+    done
+    for d in "$cache/git-secret-guard" "$cache/git-secret-guard/tmp"; do
+        if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ]; then
+            REPLY="${d//[[:cntrl:]]/?} is a link, not a folder, or not owned by this user"
+            return 1
+        fi
+    done
+    chmod 700 -- "$d" 2>/dev/null || {
+        REPLY="cannot make ${d//[[:cntrl:]]/?} private"
+        return 1
+    }
+    REPLY="$d"
+}
+
+# ^ invariant sets REPLY to a new private folder PREFIX.XXXXXX for files install runs; the caller removes it and calls gsg_exec_scratch_prune after
+# ^ why fall back to TMPDIR with a note, not refuse; a root-owned ~/.cache or a read-only HOME worked before #101 and a writable /tmp may run programs
+# ^ why REPLY, not stdout; a command substitution would lose GSG_EXEC_MADE and the prune would leave the folders install made
+gsg_exec_scratch_dir() {
+    if gsg_exec_scratch_base; then
+        REPLY="$(mktemp -d "$REPLY/$1.XXXXXX")" && return 0
+        REPLY="mktemp failed in the cache folder"
+    fi
+    printf '%s: note: %s; the files git-secret-guard runs go to %s instead\n' "$GSG_NAME" "$REPLY" "${TMPDIR:-/tmp}" >&2
+    REPLY="$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX")" || {
+        REPLY=""
+        return 1
+    }
+}
+
+# ^ invariant removes the folders of GSG_EXEC_MADE innermost first up to the first one not empty; the folder not empty and those above it stay recorded
+# ^ why keep the rest recorded, not clear the list; a stage folder still in use stops the prune of the takeover check, install_cleanup prunes again
+gsg_exec_scratch_prune() {
+    local i
+    for ((i = ${#GSG_EXEC_MADE[@]} - 1; i >= 0; i--)); do
+        rmdir -- "${GSG_EXEC_MADE[i]}" 2>/dev/null || break
+    done
+    GSG_EXEC_MADE=("${GSG_EXEC_MADE[@]:0:i+1}")
+}

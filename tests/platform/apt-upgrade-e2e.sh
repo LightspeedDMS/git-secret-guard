@@ -125,7 +125,7 @@ ubuntu_ppa() {
     check "apt-cache policy names the PPA" bash -c 'LC_ALL=C apt-cache policy git | grep -q ppa.launchpadcontent.net'
     check "nothing was built into /usr/local" test ! -e /usr/local/bin/git
     check "no warning about another old git" not has "ignores config-based hooks"
-    check "no build directory is left in /tmp" test -z "$(find /tmp -maxdepth 1 -name 'gsg-git-build.*' | head -n 1)"
+    check "no build directory is left in /tmp or the cache" test -z "$(find /tmp "${XDG_CACHE_HOME:-$HOME/.cache}/git-secret-guard/tmp" -maxdepth 1 -name 'gsg-git-build.*' 2>/dev/null | head -n 1)"
     check "a commit with a fake key is blocked and a clean one passes" blocked_commit git
     run "$GSG" install --upgrade-git </dev/null
     check "a rerun exits 0" rc_is 0
@@ -152,7 +152,7 @@ debian_source() {
     check "it comes first on PATH" test "$(command -v git)" = /usr/local/bin/git
     check "the built git reads the system config from /etc" test "$(/usr/local/bin/git var GIT_CONFIG_SYSTEM)" = /etc/gitconfig
     check "the distribution package is untouched" test "$(git_pkg_version)" = "$git_pkg_version_before"
-    check "no build directory is left in /tmp" test -z "$(find /tmp -maxdepth 1 -name 'gsg-git-build.*' | head -n 1)"
+    check "no build directory is left in /tmp or the cache" test -z "$(find /tmp "${XDG_CACHE_HOME:-$HOME/.cache}/git-secret-guard/tmp" -maxdepth 1 -name 'gsg-git-build.*' 2>/dev/null | head -n 1)"
     check "a commit with a fake key is blocked and a clean one passes" blocked_commit git
     run "$GSG" install --upgrade-git </dev/null
     check "a rerun exits 0" rc_is 0

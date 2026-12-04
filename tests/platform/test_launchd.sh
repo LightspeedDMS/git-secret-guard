@@ -239,6 +239,11 @@ test_install_with_timer_refuses_before_any_change_when_the_gui_domain_is_unreach
 test_install_with_timer_names_the_flag_when_the_user_id_cannot_be_read() {
     launchd_begin || return 1
     printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/pathbin/id" && chmod 755 "$SANDBOX/pathbin/id" || return 1
+    # ^ external on a Mac the CLI has the gnubin of the brew prefix first on PATH, GNU coreutils' id included => the stand-in goes there too
+    # ^ hazard rm before cp; cp through the link => overwrites the real GNU id; see tests/install/test_install_path.sh:ip_fail_the_second_state_write
+    if [ -n "$TEST_GNUBIN" ]; then
+        rm -f -- "$SANDBOX/brewprefix/opt/coreutils/libexec/gnubin/id" && cp -- "$SANDBOX/pathbin/id" "$SANDBOX/brewprefix/opt/coreutils/libexec/gnubin/id" || return 1
+    fi
     gsg install --with-timer
     assert_rc 1 "id -u fails"
     assert_contains "$ERR" "--with-timer needs the launchd domain gui/<uid> of a login to this Mac's desktop, and the user id cannot be read (id -u failed); nothing was changed" "names the flag and the cause"

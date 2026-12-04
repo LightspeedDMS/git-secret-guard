@@ -275,8 +275,9 @@ Behaviour: [Auto-update](install.md#auto-update---auto-update-and-update). Inter
   Report library (`tests/autoupdate/test_autoupdate_report.sh`, the `*_on_macos_*` tests): `autoupdate_report_job` is the one table of the
   job files, schedule key, marker, reader and output hint per platform; `autoupdate_report_is_ours` and the two readers
   (`autoupdate_report_unit_seconds`, `autoupdate_report_plist_seconds`, both set `REPLY` to seconds) are the only other
-  platform spots; `autoupdate_report_interval`, `autoupdate_doctor_units`, `autoupdate_doctor_age` and the status lines are one
-  path for both. The timers.target.wants link check and the linger warning are Linux-only. 3600 seconds shows as `1h` on both
+  platform spots; `autoupdate_report_interval`, `autoupdate_doctor_units`, `autoupdate_report_age` and the status lines are one
+  path for both. `autoupdate_report_age` is the one staleness rule (#94): `autoupdate_doctor_age` prints its text as the `timer inactive`
+  PROBLEM, `autoupdate_status_lines` as `auto-update: installed` plus an `update job:` WARNING; neither runs a manager. The timers.target.wants link check and the linger warning are Linux-only. 3600 seconds shows as `1h` on both
   platforms, so a Linux `OnUnitActiveSec=3600s` (only the test knob writes it) now shows `every 1h` as well.
 - **Update job PATH, both platforms.** The child install of an update run starts from a tag export, which has no settings
   file, and finds `jq`, `setsid` and `timeout` (and on macOS `bash` through `env`, `brew` through `PATH`) by `type -P`

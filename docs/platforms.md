@@ -816,12 +816,19 @@ Result: not yet recorded.
   `install_resolve_hooks_dir` (`--type=path` output called relative, so `--replace-hooks-path` refused every value) and
   `doctor_resolves_here`. `cygpath -m -l` gives git's long form; plain `-m` keeps `ADMINI~1`.
 - **Windows: an inherited `MSYS_NO_PATHCONV` or `MSYS2_ARG_CONV_EXCL`.** Either one, exported by the user, stops the path conversion
-  native programs need: `curl.exe` got `/tmp/...` as its output file and every download of `install` exited 23 (#91), and native git
-  finds no repository. `tools_native_path_conv` (`lib/install/tools.sh`) unsets both, on every OS (they mean nothing outside MSYS);
-  `main` of `bin/git-secret-guard` calls it for every command (install, status, doctor, uninstall, the restore commands),
-  `winupdate_run` again after its re-exec; nothing else holds a copy of the rule. A native call that needs no conversion sets
-  `MSYS_NO_PATHCONV=1` on its own command line (`schtasks`, `taskkill`). Test: `test_an_exported_no_path_conversion_reaches_neither_the_downloads_nor_the_git_of_status`
-  (install, then `status` with a recording `git` first on `PATH`).
+  native programs need: `curl.exe` got `/tmp/...` as its output file and every download of `install` exited 23 (#91), native git
+  finds no repository, and the hook handed `/c/...` paths to the native scanner `.exe` files, which blocked every commit, clean ones
+  included ("a scanner did not complete", #96). `gsg_native_path_conv` (`lib/core/common.sh`, the shared kernel, since the hook loads
+  nothing from `lib/install/`) unsets both, on every OS (they mean nothing outside MSYS); `main` of `bin/git-secret-guard` calls it for
+  every command (install, status, doctor, uninstall, the restore commands), `winupdate_run` again after its re-exec, and
+  `hooks/secret-scan` right after it loads `common.sh`, in the supervisor (the worker inherits the cleared environment) and again in the
+  worker (for the fall-through when no supervisor starts); nothing else holds a copy of the rule. A native call that needs no
+  conversion sets `MSYS_NO_PATHCONV=1` on its own command line (`schtasks`, `taskkill`). Tests:
+  `test_an_exported_no_path_conversion_reaches_neither_the_downloads_nor_the_git_of_status` (install, then `status` with a recording
+  `git` first on `PATH`), `test_an_exported_no_path_conversion_reaches_neither_scanner_and_a_clean_commit_passes` (the stand-ins record
+  each variable's value, or `unset`, and the test expects `unset|unset`), `test_the_worker_alone_clears_the_two_before_the_scanners`
+  (the same with `GSG_SCAN_WORKER=1`, the worker without a supervisor) and `test_real_a_clean_commit_passes_with_no_path_conversion_exported` (the real scanners; on Windows the
+  failure of #96).
 - **Windows: stopping processes.** No process groups, and MSYS `exec` keeps the MSYS pid while replacing the Windows process
   (details in docs/scan.md#maintainer-notes). Tests: `test_windows_only_an_interrupted_scan_leaves_no_native_process_and_no_work_dir`
   proves it with `PING.EXE`.

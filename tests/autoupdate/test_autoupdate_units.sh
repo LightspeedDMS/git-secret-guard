@@ -50,6 +50,7 @@ test_both_flags_install_both_unit_pairs() {
     assert_eq "$(state_value auto_update)" yes "auto-update is recorded"
     assert_contains "$(systemctl_log)" "--user enable --now $TIMER" "the doctor timer is enabled"
     assert_contains "$(systemctl_log)" "--user enable --now $UPD_TIMER" "the update timer is enabled"
+    assert_eq "$(systemctl_log | grep -cxF -- "$PROBE_CALL")" 1 "the manager is probed once for both flags"
 }
 
 test_the_update_units_pass_systemd_analyze_verify() {
@@ -174,6 +175,33 @@ test_an_unreachable_user_manager_is_refused_before_any_change() {
     assert_eq "$(systemctl_log)" "$PROBE_CALL" "only the probe ran"
     assert_nothing_installed "unreachable manager"
     assert_no_file "$(unit_dir)" "no unit directory"
+}
+
+# ^ invariant both flags => one probe, made by --with-timer, and its refusal names --with-timer (#95; docs/install.md refusals)
+test_both_flags_with_an_unreachable_user_manager_are_refused_naming_with_timer_before_any_change() {
+    au_begin || return 1
+    au_fail_systemctl show || return 1
+    gsg_from co install --with-timer --auto-update
+    assert_rc 1 "systemctl --user cannot reach the manager"
+    assert_contains "$ERR" "--with-timer needs your systemd user manager, and it cannot be reached" "the --with-timer probe refuses"
+    assert_contains "$ERR" "then run install --with-timer again; nothing was changed" "and says nothing was changed"
+    assert_not_contains "$ERR" "--auto-update needs your systemd user manager" "the --auto-update probe never runs"
+    assert_eq "$(systemctl_log)" "$PROBE_CALL" "exactly one probe, nothing else"
+    assert_nothing_installed "both flags, unreachable manager"
+    assert_no_file "$(unit_dir)" "no unit directory"
+}
+
+# ^ invariant a probe made by an earlier install_run in the same shell, or a value in the environment, never stands for this run's probe; each call gets its own stale 1
+# ^ why paths_init as the observation point, not a full second install; it is install_run's first step, and returning 1 there stops the run
+# shellcheck disable=SC2016 # the single-quoted code runs in au_lib's bash, which expands it
+test_every_install_run_starts_with_no_manager_probe_made() {
+    au_lib 'INSTALL_MANAGER_PROBED=1
+export INSTALL_MANAGER_PROBED
+paths_init() { echo "probed=$INSTALL_MANAGER_PROBED"; return 1; }
+install_run 0 1
+INSTALL_MANAGER_PROBED=1
+install_run 0 1'
+    assert_eq "$OUT" $'probed=0\nprobed=0' "each install_run starts unprobed, whatever was set before it"
 }
 
 test_an_install_from_another_checkout_says_which_one_auto_update_now_follows() {
@@ -513,7 +541,7 @@ WantedBy=timers.target'
 
 test_with_timer_alone_writes_no_update_unit_and_makes_no_extra_systemctl_call() {
     au_install --with-timer || return 1
-    assert_eq "$(systemctl_log)" "--user enable --now $TIMER" "exactly the one call it always made"
+    assert_eq "$(systemctl_log)" "$PROBE_CALL"$'\n'"--user enable --now $TIMER" "its own manager probe (#95) and its enable, nothing of auto-update"
     assert_no_file "$(unit_dir)/$UPD_SERVICE" "no update service"
     assert_no_file "$(unit_dir)/$UPD_TIMER" "no update timer"
     assert_eq "$(state_value auto_update)" no "auto-update is off"

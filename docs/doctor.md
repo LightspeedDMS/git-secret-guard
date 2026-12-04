@@ -300,6 +300,9 @@ the machine has a finding, which is what a timer can act on.
 - `systemctl` is looked up on `PATH` at install time, and its absolute path is written to the settings file as
   `SYSTEMCTL_BIN`, like `jq`, `setsid` and `timeout`. Uninstall and doctor use that path and never search `PATH`
   (`test_systemctl_is_looked_up_only_in_lib_install_sh`). A missing `systemctl` refuses the install before anything changes.
+- Before any change `install --with-timer` asks your systemd user manager a read-only `systemctl --user show --property=Version`;
+  without an answer (no session bus, no linger) it refuses with `--with-timer needs your systemd user manager, and it cannot be
+  reached`, the probe `--auto-update` makes too, run once when both flags are given ([install.md](install.md#auto-update---auto-update-and-update)).
 - The state records `timer_installed=yes` before the units are written, so an interrupted install can still be uninstalled.
   A plain `install` over an installed timer **keeps it recorded and leaves its enablement alone**: a timer you disabled
   stays disabled, `systemctl` is never called and is not needed (a machine that lost it can still upgrade the hook; the
@@ -358,10 +361,15 @@ was powered off, so unlike `Persistent=true` on Linux a week can pass without a 
 `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL` that was set when you ran install (a LaunchAgent
 starts with a bare environment). Stdout and stderr go to `doctor.log` in the state directory, which uninstall removes.
 
-- **Without `--with-timer` nothing is installed**, no `LaunchAgents` directory is created and `launchctl` is never called.
-- `launchctl` is looked up on `PATH` once, at install time, and its absolute path is written to the settings file as
+- **Without `--with-timer` no doctor plist is installed**, and `launchctl` is called only for `--auto-update` (its own
+  LaunchAgent, [auto-update](install.md#auto-update---auto-update-and-update)).
+- `launchctl` is looked up on `PATH` only by install, and its absolute path is written to the settings file as
   `LAUNCHCTL_BIN`, like `SYSTEMCTL_BIN` on Linux. Uninstall and doctor use that path and never search `PATH`
   (`test_launchctl_is_looked_up_only_in_lib_install_sh`). A missing `launchctl` refuses the install before anything changes.
+- Before any change `install --with-timer` runs a read-only `launchctl print gui/<uid>`; an account with no login to the Mac's
+  desktop (SSH only) has no such domain, and install refuses with `--with-timer needs the launchd domain gui/<uid> of a login to
+  this Mac's desktop, and it cannot be reached` instead of failing at `bootstrap` after every change (#95), the probe
+  `--auto-update` makes too, run once when both flags are given.
 - The state records `timer_installed=yes` before the plist is written, so an interrupted install can still be uninstalled.
   The plist is written atomically. It starts with the xml declaration and the DOCTYPE; the marker is an XML comment on line 3
   (Python's `plistlib` rejects a comment ahead of the DOCTYPE and launchd's libxpc parser is not CoreFoundation, so

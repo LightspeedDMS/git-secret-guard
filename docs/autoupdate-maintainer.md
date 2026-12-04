@@ -158,8 +158,9 @@ Behaviour: [Auto-update](install.md#auto-update---auto-update-and-update). Inter
     `stopped by` line of `autoupdate_stop` is stamped by the parent itself, as the start line is stamped by the filter.
 - **Install side.** `install_prepare_update pre` runs before `gitup_offers` (a refusal after an accepted git upgrade would
   not be "before any change") and again without `pre` after `install_prepare_timer`, with the final git directory. The
-  manager check (`install_update_manager_reachable`, a read-only `systemctl --user show --property=Version`) comes last in
-  the precheck, after every check that starts no process. `INSTALL_TIMER_BIN` is set when a timer **or** auto-update is
+  manager check (`install_manager_reachable`, a read-only `systemctl --user show --property=Version`) comes last in
+  the precheck, after every check that starts no process. It runs through `install_manager_probe`, once per install run:
+  `install_precheck_timer` makes the same probe for `--with-timer` first (#95), and its refusal names the flag that asked. `INSTALL_TIMER_BIN` is set when a timer **or** auto-update is
   wanted or recorded, so the one `SYSTEMCTL_BIN` settings key serves both; a plain install over a recorded auto-update needs
   no `systemctl` (`test_a_plain_install_over_auto_update_does_not_need_systemctl`). The state is written with
   `auto_update=yes` before the units exist, so an interrupted install can be uninstalled. The flag travels as the global
@@ -267,7 +268,8 @@ Behaviour: [Auto-update](install.md#auto-update---auto-update-and-update). Inter
   step on macOS is `launchd_domain_reachable` of `lib/platform/launchd.sh`, a read-only `launchctl print gui/<uid>` run without a
   timeout, since Homebrew's coreutils may be installed only after the checks: an SSH-only account has no such domain and its
   `bootstrap` failed after every change, #89; the lifecycle stand-in answers a bare-domain `print` and fails it with exit 113
-  while `launchctl.nodomain` exists, `test_install_auto_update_refuses_before_any_change_when_the_gui_domain_is_unreachable`) and one
+  while `launchctl.nodomain` exists, `test_install_auto_update_refuses_before_any_change_when_the_gui_domain_is_unreachable`;
+  `--with-timer` makes the same probe, #95, `test_install_with_timer_refuses_before_any_change_when_the_gui_domain_is_unreachable`) and one
   `install_update_check_target`, used by the precheck and again by `install_prepare_update`; `install_enable_update` calls
   `launchd_enable update <enable flag>` on macOS. The messages have the Linux shape (`LJ_VERB` gives `could not enable`, the update
   success line is `auto-update timer enabled (<plist>); read its output with: cat <log>`); only the doctor agent keeps its own words.

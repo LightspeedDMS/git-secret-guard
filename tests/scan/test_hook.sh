@@ -55,6 +55,27 @@ test_private_work_dir_is_mode_700_during_the_scan() {
     assert_contains "$(<"$CALLS")" "workdir-mode=700" "work dir is private"
 }
 
+# ^ external exported, either one stops MSYS converting /c/... for the native scanner .exe files => every commit blocked on Windows (#96)
+# ^ invariant pathconv_commit NAME [VAR=VALUE...] commits a clean file with both exported, both events; the extra variables reach the hook too
+pathconv_commit() {
+    begin "$1" || return 1
+    enable_message_hook
+    # ^ hazard the two stop MSYS converting GIT_CONFIG_GLOBAL for native git => no identity, exit 128 before the hook; git_path gives git's form
+    set_env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "GIT_CONFIG_GLOBAL=$(git_path "$SANDBOX/gitconfig")" "${@:2}"
+    stage_file src/app.txt one two
+    commit_cap "clean"
+    assert_rc 0 "a clean commit passes with both variables exported"
+    [[ $ERR =~ $PASS_LINE_RE ]] || fail "stderr is not exactly the pass line: [$ERR]"
+    assert_eq "$(grep -c '^pathconv=' "$CALLS")" 4 "both scanners recorded it, for the staged lines and for the message"
+    assert_eq "$(grep '^pathconv=' "$CALLS" | sort -u)" "pathconv=unset|unset" "neither variable reached a scanner"
+    has_head || fail "commit was not created"
+}
+
+test_an_exported_no_path_conversion_reaches_neither_scanner_and_a_clean_commit_passes() { pathconv_commit pathconv; }
+
+# ^ invariant GSG_SCAN_WORKER=1 skips the supervisor => only the worker's own gsg_native_path_conv can clear the two (#96)
+test_the_worker_alone_clears_the_two_before_the_scanners() { pathconv_commit pathconvw GSG_SCAN_WORKER=1; }
+
 test_trufflehog_match_blocks_and_names_everything_but_the_value() {
     begin tfv || return 1
     stage_file src/app.txt one two three

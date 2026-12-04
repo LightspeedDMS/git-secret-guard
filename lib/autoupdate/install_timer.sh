@@ -157,10 +157,10 @@ INSTALL_UPDATE_PROBE_KILL_SECONDS=5
 INSTALL_UPDATE_RC_TIMEOUT=124
 INSTALL_UPDATE_RC_KILLED=137
 
-# ^ invariant $1 = systemctl; rc 0 = the user's systemd manager answered a read-only query; rc 1 = refused, with the first line systemctl printed
+# ^ invariant $1 = systemctl, $2 = the flag the refusal names; rc 0 = the user's systemd manager answered a read-only query; rc 1 = refused
 # ^ external without a session bus systemctl --user fails with "Failed to connect to user scope bus"; enabling the timer would fail the same way later
 # ^ invariant the probe runs under the timeout install_check_prerequisites found (INSTALL_TIMEOUT_BIN); no answer within the limit = not reachable
-install_update_manager_reachable() {
+install_manager_reachable() {
     local err rc why
     # ^ why --foreground, not a plain timeout; install runs at a terminal and Ctrl-C must reach systemctl, the probe starts no child of its own
     err="$("$INSTALL_TIMEOUT_BIN" --foreground -k "$INSTALL_UPDATE_PROBE_KILL_SECONDS" "$INSTALL_UPDATE_PROBE_SECONDS" "$1" --user show --property=Version 2>&1 >/dev/null)"
@@ -173,9 +173,23 @@ install_update_manager_reachable() {
         trunc_text "${err//[[:cntrl:]]/?}" "$INSTALL_UPDATE_TEXT_MAX"
         why="systemctl --user exit $rc: $REPLY"
     fi
-    printf '%s: --auto-update needs your systemd user manager, and it cannot be reached (%s); log in with a full session, or have loginctl enable-linger run for your user, then run install --auto-update again; %s\n' \
-        "$GSG_NAME" "$why" "$(brew_unchanged_text)" >&2
+    printf '%s: %s needs your systemd user manager, and it cannot be reached (%s); log in with a full session, or have loginctl enable-linger run for your user, then run install %s again; %s\n' \
+        "$GSG_NAME" "$2" "$why" "$2" "$(brew_unchanged_text)" >&2
     return 1
+}
+
+# ^ security install_run calls this first => no earlier run in the same shell and no inherited value stands for this run's probe
+install_manager_probe_reset() { INSTALL_MANAGER_PROBED=0; }
+# ^ invariant $1 = systemctl or launchctl, $2 = the flag; one probe per install run, --with-timer asks first, a refusal names the asking flag (#95)
+# ^ coupled install_run (lib/install/install.sh) calls install_manager_probe_reset first => INSTALL_MANAGER_PROBED starts at 0 per run
+install_manager_probe() {
+    if [ "$INSTALL_MANAGER_PROBED" -eq 1 ]; then return 0; fi
+    if brew_is_macos; then
+        launchd_domain_reachable "$1" "$2" || return 1
+    else
+        install_manager_reachable "$1" "$2" || return 1
+    fi
+    INSTALL_MANAGER_PROBED=1
 }
 
 # ^ invariant $1 = the directory of the git the job would name, $2 = the schtasks path; refuses a foreign file at a job path (plist, wrapper, systemd units)
@@ -206,11 +220,7 @@ install_update_precheck() {
     bin="$REPLY"
     install_update_interval || return 1
     install_update_check_target "$1" "$bin" || return 1
-    if brew_is_macos; then
-        launchd_domain_reachable "$bin"
-        return
-    fi
-    install_update_manager_reachable "$bin"
+    install_manager_probe "$bin" --auto-update
 }
 
 # ^ invariant always returns 1; the updater follows a git checkout, and neither the state nor this copy of the installer names one

@@ -819,18 +819,23 @@ INSTALL_HP_MIN_GIT=2.26
 
 # ^ order the timer or agent checks run before the git offers; the git directory is the only value an upgrade changes (it installs under /usr/local/bin)
 # ^ invariant $1 = 1 when --with-timer was given; the later install_prepare_timer repeats the check with the final git directory
+# ^ order manager probe after the target checks, before the --auto-update precheck; with both flags it runs once, here (#95)
 install_precheck_timer() {
     local dir="/usr/local/bin"
     if [ "$1" -ne 1 ]; then return 0; fi
     wsl_check_timer "$1" || return 1
     if [ -n "$GSG_GIT" ]; then dir="${GSG_GIT%/*}"; fi
-    if brew_is_macos; then launchd_check_target "$dir"; else timer_check_target "$dir"; fi
+    if brew_is_macos; then launchd_check_target "$dir" || return 1; else timer_check_target "$dir" || return 1; fi
+    install_find_timer_bin || return 1
+    install_manager_probe "$REPLY" --with-timer
 }
 
 # ^ order the git offers run after every refusable check a git can run; a missing git, or one too old for --show-scope, runs them after the offers
 # ^ invariant install_run returns 3 when a git upgrade module hands off to finish outside this process
 install_run() {
     local replace="$1" timer="$2" upgrade="${3:-0}" takeover="${4:-0}" smartgit="${5:-0}" early=0 ver
+    # ^ order the probe flag is reset before any check => each install run makes its own manager probe (#95)
+    install_manager_probe_reset
     # ^ invariant the flags of this run besides --upgrade-git, as text for the next step a module prints; the new git makes --upgrade-git unnecessary
     GSG_INSTALL_FLAGS=""
     if [ "$replace" -eq 1 ]; then GSG_INSTALL_FLAGS+=" --replace-hooks-path"; fi

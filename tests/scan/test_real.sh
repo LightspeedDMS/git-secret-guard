@@ -71,6 +71,19 @@ test_real_trufflehog_match_blocks_without_the_value() {
     no_leak "${token:4}"
 }
 
+# ^ external on Windows the native .exe scanners got unconverted /c/... paths and every commit was blocked (#96); elsewhere the two mean nothing
+test_real_a_clean_commit_passes_with_no_path_conversion_exported() {
+    need_real_tools
+    new_repo realpathconv || return 1
+    enable_message_hook
+    # ^ hazard the two stop MSYS converting GIT_CONFIG_GLOBAL for native git => no identity, exit 128 before the hook; git_path gives git's form
+    set_env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "GIT_CONFIG_GLOBAL=$(git_path "$SANDBOX/gitconfig")"
+    stage_file f.txt one two
+    commit_cap "clean"
+    assert_rc 0 "both real scanners ran and passed"
+    [[ $ERR =~ $PASS_LINE_RE ]] || fail "stderr is not exactly the pass line: [$ERR]"
+}
+
 test_real_line_numbers_survive_a_20000_line_sparse_file() {
     need_real_tools
     new_repo realbig || return 1

@@ -92,6 +92,18 @@ cmd_notes() {
     write_notes "$out"
 }
 
+# ^ why our own `<hash>  <name>` lines, not sha256sum's; Git for Windows writes `<hash> *name`, the asset must not depend on the host
+# ^ invariant a SHA-256 is 64 lowercase hex digits; anything else from sha256sum fails the step
+asset_sums() {
+    local f line
+    for f in "${ASSET_FILES[@]}"; do
+        line="$(sha256sum <"$f")" || return 1
+        line="${line%% *}"
+        [[ "$line" =~ ^[0-9a-f]{64}$ ]] || return 1
+        printf '%s  %s\n' "$line" "$f" || return 1
+    done
+}
+
 # ^ invariant both one-line installers must be there and non-empty before anything is written; SHA256SUMS is written last, by a rename
 cmd_assets() {
     local src="$1" out="$2" f
@@ -100,7 +112,7 @@ cmd_assets() {
     done
     mkdir -p -- "$out" || refuse "cannot create $out"
     for f in "${ASSET_FILES[@]}"; do cp -- "$src/$f" "$out/$f" || refuse "cannot copy $f"; done
-    if ! (cd -- "$out" && sha256sum -- "${ASSET_FILES[@]}" >SHA256SUMS.tmp && mv -- SHA256SUMS.tmp SHA256SUMS); then
+    if ! (cd -- "$out" && asset_sums >SHA256SUMS.tmp && mv -- SHA256SUMS.tmp SHA256SUMS); then
         rm -f -- "$out/SHA256SUMS.tmp"
         refuse "cannot write SHA256SUMS"
     fi

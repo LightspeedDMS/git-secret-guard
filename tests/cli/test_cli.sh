@@ -253,9 +253,11 @@ test_the_checkout_cmd_started_from_cmd_exe_prints_version_and_help() {
         for cmd in version help; do
             entry=git-secret-guard.cmd
             if [ "$how" = absolute ]; then entry="$cmdf"; fi
+            # ^ external env -i drops ComSpec and PATHEXT; a real cmd window always has both; Server 2019 cmd re-creates them, the CI image's cmd not
+            # ^ why no ProgramFiles; the where git.exe lookup on PATH must be what finds bash, not the fallback
             # shellcheck disable=SC2016 # literal code for bash -c, expanded by that bash
             run_cap "$TEST_TIMEOUT" "$CLI_LINK_WALK_TIMEOUT_S" env -i SystemRoot="$(cygpath -w "$(dirname "$TEST_SYSTEM32")")" PATH="${root%\\}\\cmd;$w32" \
-                HOME="$(cygpath -w "$SANDBOX/home")" "${TEST_BASH:-$BASH}" -c 'cd -- "$1" || exit 9; shift; exec "$@"' _ "$GSG_PROJECT/bin" \
+                ComSpec="$w32\\cmd.exe" PATHEXT='.COM;.EXE;.BAT;.CMD' HOME="$(cygpath -w "$SANDBOX/home")" "${TEST_BASH:-$BASH}" -c 'cd -- "$1" || exit 9; shift; exec "$@"' _ "$GSG_PROJECT/bin" \
                 "$TEST_SYSTEM32/cmd.exe" //c "$entry" "$cmd" </dev/null
             OUT="${OUT//$'\r'/}" ERR="${ERR//$'\r'/}"
             assert_rc 0 "$how $cmd"

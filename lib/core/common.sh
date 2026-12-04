@@ -271,6 +271,11 @@ gsg_proc_tool_name() {
     if gsg_is_windows; then printf 'taskkill\n'; else printf 'setsid\n'; fi
 }
 
+# ^ external either variable, inherited, stops the path conversion native programs need; curl exit 23 (#91), git finds no repository, scanners block (#96)
+# ^ invariant the one rule; main of bin/git-secret-guard, winupdate_run after its re-exec, hooks/secret-scan in supervisor and worker
+# ^ why every OS, not only Windows; the two mean nothing outside MSYS, and one rule for every host is testable on every host
+gsg_native_path_conv() { unset MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL; }
+
 # ^ invariant shebang_path PATH prints PATH as a shebang can hold it, the POSIX form on Git for Windows (cygpath -u), unchanged elsewhere; rc 1 = cygpath failed
 # ^ external after the hook's exec of a mixed path, $BASH on Windows is C:/Program Files/Git/usr/bin/bash.exe; its POSIX form is /usr/bin/bash.exe, no space
 shebang_path() {

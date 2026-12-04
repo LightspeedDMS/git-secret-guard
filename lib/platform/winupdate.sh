@@ -96,8 +96,8 @@ winupdate_drop_copy() {
 # ^ why GCM_INTERACTIVE=never here, not in the re-exec only; a run by hand makes no copy and Git Credential Manager waits for an unseen window
 winupdate_run() {
     local rc=0
-    # ^ see tools_native_path_conv of lib/install/tools.sh, the one rule for install and update; inherited, native git finds no repository
-    tools_native_path_conv
+    # ^ see gsg_native_path_conv of lib/core/common.sh, the one rule for the CLI and the hook; inherited, native git finds no repository
+    gsg_native_path_conv
     if tools_is_windows; then export GCM_INTERACTIVE=never; fi
     winupdate_reexec || return 1
     autoupdate_run || rc=$?

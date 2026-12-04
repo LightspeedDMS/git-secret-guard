@@ -26,6 +26,8 @@ if [ -n "${STUB_LOG:-}" ]; then
     # ^ invariant logs the network-related environment the scanner got => test:test_the_scanner_runs_with_a_dead_proxy_and_no_proxy_exemption
     printf 'proxyenv=%s|%s|%s|%s|%s|%s|%s|%s\n' "${HTTP_PROXY-unset}" "${HTTPS_PROXY-unset}" "${ALL_PROXY-unset}" \
         "${http_proxy-unset}" "${https_proxy-unset}" "${all_proxy-unset}" "${NO_PROXY-unset}" "${no_proxy-unset}" >>"$STUB_LOG"
+    # ^ invariant logs these two names only, never the environment (#96); see tests/scan/test_hook.sh pathconv
+    printf 'pathconv=%s|%s\n' "${MSYS_NO_PATHCONV-unset}" "${MSYS2_ARG_CONV_EXCL-unset}" >>"$STUB_LOG"
 fi
 # ^ external the pre-flight (no --report-path) scans a probe holding a built-in-rule secret => exit --exit-code if the config keeps built-in rules, else 0
 # ^ why sense a "useDefault = true" line, not parse the TOML; only the real-betterleaks tests settle what a config means

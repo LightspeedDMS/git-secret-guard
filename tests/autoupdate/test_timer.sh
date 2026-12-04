@@ -37,7 +37,7 @@ test_install_with_timer_writes_the_units_and_enables_the_timer_through_the_recor
     timer_begin || return 1
     gsg install --with-timer
     assert_rc 0 "install --with-timer"
-    assert_eq "$(systemctl_log)" "--user enable --now $TIMER" "exactly one systemctl call, the timer enable"
+    assert_eq "$(systemctl_log)" "--user show --property=Version"$'\n'"--user enable --now $TIMER" "the manager probe, then the timer enable"
     assert_eq "$(sed -n 1p "$(unit_dir)/$SERVICE")" "$MARKER_LINE" "the service carries the marker"
     assert_contains "$(<"$(unit_dir)/$SERVICE")" 'Type=oneshot' "a one-shot service"
     assert_contains "$(<"$(unit_dir)/$SERVICE")" "ExecStart=\"$LC_DATA/bin/git-secret-guard\" doctor" "it runs doctor from the installed copy"
@@ -148,6 +148,22 @@ test_a_relative_global_config_path_is_refused_with_the_timer_before_any_change()
     assert_no_file "$LC_STATE" "no state"
     assert_no_file "$(unit_dir)" "no unit"
     assert_eq "$(systemctl_log)" "" "systemctl was not called"
+}
+
+# ^ external without a session bus systemctl --user enable fails after every change of install (#95), as --auto-update did before its probe
+test_install_with_timer_refuses_before_any_change_when_the_user_manager_is_unreachable() {
+    timer_begin || return 1
+    printf 'show' >"$SANDBOX/systemctl.fail" || return 1
+    gsg install --with-timer
+    assert_rc 1 "systemctl --user cannot reach the manager"
+    assert_contains "$ERR" "--with-timer needs your systemd user manager, and it cannot be reached" "names the flag and what cannot be reached"
+    assert_contains "$ERR" "Failed: injected systemctl failure" "with systemctl's own first line"
+    assert_contains "$ERR" "then run install --with-timer again; nothing was changed" "says what to do and that nothing changed"
+    assert_eq "$(systemctl_log)" "--user show --property=Version" "only the read-only probe ran"
+    assert_no_file "$LC_STATE" "no state"
+    assert_no_file "$LC_DATA" "no share dir"
+    assert_no_file "$(unit_dir)" "no unit"
+    assert_eq "$(gitx config --global --get-regexp '^hook\.git-secret-guard\.')" "" "no hook config"
 }
 
 test_a_relative_global_config_path_does_not_stop_a_plain_install() {

@@ -10,6 +10,8 @@ scan_dir="${2:-}"
 # ^ invariant logs the network-related environment the scanner got => test:test_the_scanner_runs_with_a_dead_proxy_and_no_proxy_exemption
 [ -n "${STUB_LOG:-}" ] && printf 'proxyenv=%s|%s|%s|%s|%s|%s|%s|%s\n' "${HTTP_PROXY-unset}" "${HTTPS_PROXY-unset}" "${ALL_PROXY-unset}" \
     "${http_proxy-unset}" "${https_proxy-unset}" "${all_proxy-unset}" "${NO_PROXY-unset}" "${no_proxy-unset}" >>"$STUB_LOG"
+# ^ invariant logs these two names only, never the environment; see test:test_an_exported_no_path_conversion_reaches_neither_scanner_and_a_clean_commit_passes
+[ -n "${STUB_LOG:-}" ] && printf 'pathconv=%s|%s\n' "${MSYS_NO_PATHCONV-unset}" "${MSYS2_ARG_CONV_EXCL-unset}" >>"$STUB_LOG"
 if [ -n "${STUB_RECORD:-}" ] && [ -d "$scan_dir" ]; then
     while IFS= read -r f; do
         printf '== %s\n' "${f#"$scan_dir"/}" >>"$STUB_RECORD.trufflehog"

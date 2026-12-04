@@ -191,7 +191,7 @@ test_a_failing_bootstrap_keeps_the_hook_and_a_rerun_loads_the_agent_over_a_loade
     : >"$SANDBOX/launchctl.log"
     gsg install --with-timer
     assert_rc 0 "install --with-timer over a loaded agent"
-    assert_eq "$(launchctl_log)" "print gui/$uid/$LABEL"$'\n'"bootout gui/$uid/$LABEL"$'\n'"bootstrap gui/$uid $(plist_path)" "it is booted out first, a reload reads the new plist"
+    assert_eq "$(launchctl_log)" "print gui/$uid"$'\n'"print gui/$uid/$LABEL"$'\n'"bootout gui/$uid/$LABEL"$'\n'"bootstrap gui/$uid $(plist_path)" "the domain probe, then a bootout first, a reload reads the new plist"
 }
 
 test_a_plain_install_rewrites_a_changed_plist_of_ours_without_loading_it_or_needing_launchctl() {
@@ -214,6 +214,44 @@ test_a_plain_install_rewrites_a_changed_plist_of_ours_without_loading_it_or_need
     assert_contains "$OUT" "launchctl bootout gui/$(id -u)/$LABEL" "the output says how to make launchd read it"
     assert_eq "$(state_value timer_installed)" yes "the timer stays recorded"
     assert_eq "$(grep '^LAUNCHCTL_BIN=' "$LC_DATA/settings")" "$recorded" "the recorded launchctl stays in the settings for uninstall"
+}
+
+# ^ external an SSH-only account has no gui/<uid> domain; bootstrap into it failed after every change (#95), as for --auto-update (#89)
+test_install_with_timer_refuses_before_any_change_when_the_gui_domain_is_unreachable() {
+    local uid
+    launchd_begin || return 1
+    uid="$(id -u)"
+    : >"$SANDBOX/launchctl.nodomain" || return 1
+    gsg install --with-timer
+    assert_rc 1 "no gui domain for this user"
+    assert_contains "$ERR" "--with-timer needs the launchd domain gui/$uid of a login to this Mac's desktop, and it cannot be reached" "names the flag and the domain"
+    assert_contains "$ERR" "(launchctl print gui/$uid exit 113: Bad request. Could not find domain for port identifier)" "and what launchctl said, on one line"
+    assert_contains "$ERR" "log in to the desktop as this user, then run install --with-timer again; nothing was changed" "says what to do and that nothing changed"
+    assert_no_file "$LC_STATE" "no state"
+    assert_no_file "$LC_DATA" "no share dir"
+    assert_no_file "$LC_BIN" "no tools"
+    assert_no_file "$(plist_path)" "no plist"
+    assert_eq "$(gitx config --global --get-regexp '^hook\.git-secret-guard\.')" "" "no hook config"
+    assert_eq "$(launchctl_log)" "print gui/$uid" "the read-only probe is the only launchctl call"
+}
+
+# ^ invariant the domain probe's id -u failure names the flag too, and nothing is changed (docs/install.md refusals)
+test_install_with_timer_names_the_flag_when_the_user_id_cannot_be_read() {
+    launchd_begin || return 1
+    printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/pathbin/id" && chmod 755 "$SANDBOX/pathbin/id" || return 1
+    # ^ external on a Mac the CLI has the gnubin of the brew prefix first on PATH, GNU coreutils' id included => the stand-in goes there too
+    # ^ hazard rm before cp; cp through the link => overwrites the real GNU id; see tests/install/test_install_path.sh:ip_fail_the_second_state_write
+    if [ -n "$TEST_GNUBIN" ]; then
+        rm -f -- "$SANDBOX/brewprefix/opt/coreutils/libexec/gnubin/id" && cp -- "$SANDBOX/pathbin/id" "$SANDBOX/brewprefix/opt/coreutils/libexec/gnubin/id" || return 1
+    fi
+    gsg install --with-timer
+    assert_rc 1 "id -u fails"
+    assert_contains "$ERR" "--with-timer needs the launchd domain gui/<uid> of a login to this Mac's desktop, and the user id cannot be read (id -u failed); nothing was changed" "names the flag and the cause"
+    assert_no_file "$LC_STATE" "no state"
+    assert_no_file "$LC_DATA" "no share dir"
+    assert_no_file "$(plist_path)" "no plist"
+    assert_eq "$(gitx config --global --get-regexp '^hook\.git-secret-guard\.')" "" "no hook config"
+    assert_eq "$(launchctl_log)" "" "launchctl was not called"
 }
 
 test_a_plain_install_leaves_a_foreign_plist_at_our_label_alone() {
@@ -370,8 +408,8 @@ test_a_bootstrap_that_fails_once_is_retried_once_after_a_bootout() {
     printf 'bootstrap' >"$SANDBOX/launchctl.failonce" || return 1
     gsg install --with-timer
     assert_rc 0 "install --with-timer when the first bootstrap fails"
-    assert_eq "$(launchctl_log)" "print $(agent_target)"$'\n'"bootstrap gui/$(id -u) $(plist_path)"$'\n'"bootout $(agent_target)"$'\n'"bootstrap gui/$(id -u) $(plist_path)" \
-        "one bootout and exactly one more bootstrap"
+    assert_eq "$(launchctl_log)" "print gui/$(id -u)"$'\n'"print $(agent_target)"$'\n'"bootstrap gui/$(id -u) $(plist_path)"$'\n'"bootout $(agent_target)"$'\n'"bootstrap gui/$(id -u) $(plist_path)" \
+        "the domain probe, one bootout and exactly one more bootstrap"
 }
 
 test_uninstall_boots_out_a_loaded_agent_even_when_its_plist_is_gone() {

@@ -176,13 +176,33 @@ test_install_auto_update_refuses_before_any_change_when_the_gui_domain_is_unreac
     assert_eq "$(launchctl_log)" "print gui/$uid" "the read-only probe is the only launchctl call"
 }
 
-test_only_install_auto_update_probes_the_gui_domain() {
-    local probe
+# ^ invariant both flags => one probe, made by --with-timer, and its refusal names --with-timer (#95; docs/install.md refusals)
+test_both_flags_with_an_unreachable_gui_domain_are_refused_naming_with_timer_before_any_change() {
+    local uid
+    lau_begin || return 1
+    uid="$(id -u)"
+    : >"$SANDBOX/launchctl.nodomain" || return 1
+    gsg_from co install --with-timer --auto-update
+    assert_rc 1 "no gui domain for this user"
+    assert_contains "$ERR" "--with-timer needs the launchd domain gui/$uid of a login to this Mac's desktop, and it cannot be reached" "the --with-timer probe refuses"
+    assert_contains "$ERR" "then run install --with-timer again; nothing was changed" "and says nothing was changed"
+    assert_not_contains "$ERR" "--auto-update needs the launchd domain" "the --auto-update probe never runs"
+    assert_eq "$(launchctl_log)" "print gui/$uid" "exactly one probe, nothing else"
+    assert_no_file "$LC_STATE" "no state"
+    assert_no_file "$LC_DATA" "no share dir"
+    assert_no_file "$LC_BIN" "no tools"
+    assert_no_file "$(doc_plist)" "no doctor plist"
+    assert_no_file "$(upd_plist)" "no update plist"
+    assert_eq "$(gitx config --global --get-regexp '^hook\.git-secret-guard\.')" "" "no hook config"
+}
+
+test_with_timer_and_auto_update_probe_the_gui_domain_and_a_plain_install_does_not() {
     lau_install --with-timer || return 1
-    probe=$'\n'"print gui/$(id -u)"$'\n'
-    assert_not_contains $'\n'"$(launchctl_log)"$'\n' "$probe" "--with-timer alone does not probe, like the Linux systemd check"
+    assert_eq "$(launchctl_log | grep -cxF -- "print gui/$(id -u)")" 1 "--with-timer alone probes the domain once, like the Linux systemd check (#95)"
+    : >"$SANDBOX/launchctl.log" || return 1
     gsg_from co install --auto-update
     assert_rc 0 "install --auto-update"
+    assert_eq "$(launchctl_log | grep -cxF -- "print gui/$(id -u)")" 1 "--auto-update over a recorded timer probes the domain once too"
     : >"$SANDBOX/launchctl.log" || return 1
     : >"$SANDBOX/launchctl.nodomain" || return 1
     gsg_from co install

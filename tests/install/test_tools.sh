@@ -179,6 +179,19 @@ test_a_version_matches_only_as_a_whole_word_of_the_tool_output() {
     done
 }
 
+# ^ invariant the cut and the words share one separator set => a word the 4096-character limit cuts in two never matches, on every platform
+test_a_word_cut_by_the_output_limit_never_matches() {
+    local pad
+    printf -v pad '%4090s' '' || return 1
+    pad="${pad// /x} "
+    tl tools_version_matches "${pad}1.9.07" 1.9.0
+    assert_rc 1 "1.9.07 cut to 1.9.0"
+    tl tools_version_matches "${pad}1.9.0"$'\v'"7" 1.9.0
+    assert_rc 1 "a vertical tab separates no words, so it marks no word end at the cut"
+    tl tools_version_matches "${pad}1.9.0 7" 1.9.0
+    assert_rc 0 "a whole word ending at the limit matches"
+}
+
 # ^ hazard Git for Windows bash 5.3 does not return on a here-string of 65,537 to 65,664 bytes; a wrong binary can print as much
 # ^ invariant 18 bytes of version line + 65,581 filler = 65,599, 65,600 with the newline a here-string adds; 124 = it hung
 test_a_64_kib_version_output_is_judged_without_hanging() {

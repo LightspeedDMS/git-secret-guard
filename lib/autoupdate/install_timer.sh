@@ -231,8 +231,8 @@ install_update_no_checkout() {
 }
 
 # ^ why only with a state dir, not always; the lock lives there, and with no state dir no update run of this user can exist to collide with
-# ^ coupled lib/autoupdate/autoupdate.sh owns the lock; install_cleanup of lib/install/install_tools.sh stays first in the trap, it reads the exit status
-# ^ invariant the lock is released on every exit of install, also a refusal or a signal; the child install of an update run is let in by the lock
+# ^ coupled lib/autoupdate/autoupdate.sh owns the lock; lib/install/install_tools.sh:install_exit (install's one EXIT trap) releases a lock reading $$
+# ^ order released on every exit, also a TERM inside the take, gsg_exec_prune only after a good release (#101); an update child leaves its parent's lock
 install_update_lock() {
     if [ ! -d "$GSG_STATE_DIR" ]; then return 0; fi
     # ^ invariant autoupdate_lock_take names the cause on stderr (a live run, a directory in the way, no lock made); install stops
@@ -241,7 +241,6 @@ install_update_lock() {
             "$GSG_NAME" "$GSG_UPDATE_LOCK" "$(brew_unchanged_text)" >&2
         return 1
     fi
-    trap 'install_cleanup; autoupdate_lock_release' EXIT
 }
 
 # ^ invariant sets INSTALL_AUTO_UPDATE (yes|no, for the state), INSTALL_UPDATE_ENABLE (1 = write and enable), INSTALL_SOURCE_CHECKOUT and INSTALL_UPDATE_FOLLOWS

@@ -194,4 +194,228 @@ test_state_records_what_install_created() {
     done
 }
 
+# ^ invariant st_exec_dir runs gsg_exec_dir t in the st shell, its folders removed on exit as install does; prints the folder it got
+# shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+st_exec_dir() { st eval 'trap gsg_exec_cleanup EXIT; gsg_exec_dir t && printf "%s" "$REPLY"'; }
+
+# ^ invariant a state dir inside TMPDIR or /tmp is never run from (#101); the noted TMPDIR fallback is used and the state dir is not made
+test_a_state_dir_inside_the_temp_folder_is_not_used_for_programs() {
+    local probe="/tmp/gsg-test-state-$$-$RANDOM"
+    state_dir_env || return 1
+    set_env XDG_STATE_HOME="$SANDBOX/tmp/st"
+    st_exec_dir
+    assert_rc 0 "the TMPDIR fallback"
+    assert_contains "$ERR" "note: the state dir $SANDBOX/tmp/st/git-secret-guard is inside the temp folder" "a note says why"
+    assert_contains "$OUT" "$SANDBOX/tmp/t." "the folder is in TMPDIR"
+    assert_no_file "$SANDBOX/tmp/st" "the state dir was not made for it"
+    set_env XDG_STATE_HOME="$probe"
+    st_exec_dir
+    assert_rc 0 "a state dir in /tmp"
+    assert_contains "$ERR" "note: the state dir $probe/git-secret-guard is inside the temp folder" "is not used either"
+    assert_contains "$OUT" "$SANDBOX/tmp/t." "the folder is in TMPDIR"
+    assert_no_file "$probe" "and nothing was made in /tmp"
+}
+
+# ^ invariant locations are compared resolved => a link to TMPDIR, or a TMPDIR given through a link, still counts as inside it
+test_a_state_dir_inside_the_temp_folder_through_a_link_is_not_used_for_programs() {
+    state_dir_env || return 1
+    ln -s -- "$SANDBOX/tmp" "$SANDBOX/tmp-alias" || return 1
+    set_env XDG_STATE_HOME="$SANDBOX/tmp-alias/st"
+    st_exec_dir
+    assert_rc 0 "a state dir under a link to TMPDIR"
+    assert_contains "$ERR" "is inside the temp folder" "is not used"
+    assert_contains "$OUT" "$SANDBOX/tmp/t." "the folder is in TMPDIR"
+    assert_no_file "$SANDBOX/tmp/st" "and was not made"
+    set_env XDG_STATE_HOME="$SANDBOX/tmp/st2" TMPDIR="$SANDBOX/tmp-alias"
+    st_exec_dir
+    assert_rc 0 "a TMPDIR given through a link"
+    assert_contains "$ERR" "is inside the temp folder" "still holds the state dir"
+    assert_contains "$OUT" "$SANDBOX/tmp-alias/t." "the folder is in TMPDIR as given"
+    assert_no_file "$SANDBOX/tmp/st2" "which was not made"
+}
+
+# ^ invariant a failed removal keeps the folder recorded; gsg_exec_drop names it with rc 1, the EXIT cleanup removes it once rm works
+test_a_folder_that_cannot_be_removed_stays_recorded_for_the_exit_cleanup() {
+    if [ "$(id -u)" -eq 0 ]; then skip_test "root removes a read-only folder, so the failed removal cannot be made"; fi
+    local dir
+    state_dir_env || return 1
+    set_env ST_DIR_FILE="$SANDBOX/st.dir"
+    # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+    st eval 'trap gsg_exec_cleanup EXIT; gsg_exec_dir t || exit 1; d="$REPLY"; printf "%s" "$d" >"$ST_DIR_FILE" || exit 1
+        mkdir -- "$d/sub" && : >"$d/sub/f" && chmod 500 -- "$d/sub" || exit 1
+        rc=0; gsg_exec_drop "$d" || rc=$?; printf "drop=%s" "$rc"
+        chmod 700 -- "$d/sub" || exit 3'
+    assert_rc 0 "the run, the folder writable again before the exit"
+    dir="$(<"$SANDBOX/st.dir")" && [ -n "$dir" ] || { fail "the run did not record its folder"; return 1; }
+    assert_eq "$OUT" "drop=1" "the first removal failed with status 1"
+    assert_contains "$ERR" "could not remove the folder $dir" "and said so"
+    assert_no_file "$dir" "the EXIT cleanup removed it"
+}
+
+# ^ invariant only the recorded missing folders are made => a state dir with more than GSG_EXEC_MAX_PARENTS missing ones is refused, nothing made
+test_a_state_dir_deeper_than_the_bound_is_refused_and_nothing_is_made() {
+    local deep="$SANDBOX/deep" bound i
+    state_dir_env || return 1
+    # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+    st eval 'printf "%s" "$GSG_EXEC_MAX_PARENTS"'
+    assert_rc 0 "the bound is read" || return 1
+    bound="$OUT"
+    if [[ ! $bound =~ ^[1-9][0-9]*$ ]]; then
+        fail "GSG_EXEC_MAX_PARENTS is not a number: [$bound]"
+        return 1
+    fi
+    for ((i = 0; i < bound; i++)); do deep+="/d"; done
+    set_env XDG_STATE_HOME="$deep"
+    st_exec_dir
+    assert_rc 0 "the TMPDIR fallback"
+    assert_contains "$ERR" "has more than $bound missing folders above it" "a note says why"
+    assert_contains "$OUT" "$SANDBOX/tmp/t." "the folder is in TMPDIR"
+    assert_no_file "$SANDBOX/deep" "no folder of that path was made"
+}
+
+# ^ invariant both paths are compared with trailing slashes cut, also on their missing part => TMPDIR "<state dir>/" still holds the state dir
+test_an_absent_temp_folder_with_a_trailing_slash_that_names_the_state_dir_is_not_used() {
+    state_dir_env || return 1
+    set_env XDG_STATE_HOME="$SANDBOX/fresh" TMPDIR="$SANDBOX/fresh/git-secret-guard/"
+    st_exec_dir
+    assert_rc 1 "neither folder can be used"
+    assert_contains "$ERR" "note: the state dir $SANDBOX/fresh/git-secret-guard is inside the temp folder" "the state dir is not used"
+    assert_no_file "$SANDBOX/fresh" "nothing of that path was made"
+}
+
+# ^ invariant a . or empty component is the folder before it => it is never made, recorded or pruned; the folders made are pruned, the one there stays
+test_dot_components_below_a_missing_folder_are_made_once_and_pruned() {
+    state_dir_env || return 1
+    mkdir -- "$SANDBOX/have" || return 1
+    set_env XDG_STATE_HOME="$SANDBOX/have/./missing/." TMPDIR="$SANDBOX/no-tmp"
+    # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+    st eval 'trap "gsg_exec_cleanup; gsg_exec_prune" EXIT; gsg_exec_dir t && printf "%s" "$REPLY"'
+    assert_rc 0 "the state dir is used"
+    assert_not_contains "$ERR" "note:" "no fallback to the missing TMPDIR"
+    assert_contains "$OUT" "$SANDBOX/have/./missing/./git-secret-guard/t." "the folder is in the state dir"
+    assert_no_file "$SANDBOX/have/missing" "the folders made for it are pruned"
+    assert_file "$SANDBOX/have" "the folder that was there stays"
+}
+
+# ^ invariant a check folder left behind stops the allocation => no second folder in TMPDIR beside it
+test_a_check_folder_that_cannot_be_removed_refuses_before_the_temp_folder() {
+    local left
+    state_dir_env || return 1
+    standin_fail_on_name chmod 'gsg-exec-probe*' && standin_fail_on_name cp 'gsg-exec-probe*' && standin_fail_on_name rm 't.*' || return 1
+    set_env PATH="$SANDBOX/pathbin:$TEST_BASE_PATH"
+    st eval 'gsg_exec_dir t'
+    assert_rc 1 "the allocation refuses"
+    assert_contains "$ERR" "could not remove the folder $SANDBOX/st-state/git-secret-guard/t." "the folder left is named"
+    assert_not_contains "$ERR" "instead" "no fallback to TMPDIR"
+    left="$(compgen -G "$SANDBOX/tmp/t.*")" || left=""
+    assert_empty "$left" "no folder was made in TMPDIR"
+}
+
+# ^ invariant a control character in either path makes the comparison doubtful ($(...) cuts a final newline) => the state dir is skipped with a note
+test_a_temp_folder_with_a_control_character_takes_the_announced_fallback() {
+    local t="$SANDBOX/temp"$'\n'
+    state_dir_env || return 1
+    mkdir -p -- "$t/state" || return 1
+    set_env TMPDIR="$t" XDG_STATE_HOME="$t/state"
+    st_exec_dir
+    assert_rc 0 "the TMPDIR fallback"
+    assert_contains "$ERR" "control character" "a note says why"
+    [[ $OUT == "$t/t."* ]] || fail "the folder is not in TMPDIR: [$OUT]"
+    assert_no_file "$t/state/git-secret-guard" "the state dir was not made"
+    assert_contains "$ERR" "go to $SANDBOX/temp? instead" "the note prints the control character as ?, on one line"
+}
+
+# ^ invariant a state dir equal to a bind mount of TMPDIR is never run from => the device and inode check sees what a path check cannot
+# ^ see doc:install.md known limits; a state dir below a bind of TMPDIR (or of a folder in it) is not detected, no test asserts it
+test_a_state_dir_that_is_a_bind_mount_of_the_temp_folder_takes_the_announced_fallback() {
+    local alias="$SANDBOX/bind-alias/st/git-secret-guard"
+    if ! unshare -rm true </dev/null >/dev/null 2>&1; then skip_test "needs unshare -rm for a private bind mount"; fi
+    state_dir_env && mkdir -p -- "$alias" || return 1
+    set_env XDG_STATE_HOME="$SANDBOX/bind-alias/st"
+    # shellcheck disable=SC2016 # the namespace shell and the inner bash expand their own "$1", "$2", "$@" and $REPLY
+    run_cap unshare -rm bash -c 'mount --bind "$1" "$2" || exit 9; shift 2; exec "$@"' _ "$SANDBOX/tmp" "$alias" \
+        env -i "${GSG_ENV[@]}" "${EXTRA_ENV[@]}" bash -c 'set -u; source "$1/lib/core/common.sh" && source "$1/lib/core/state.sh" &&
+            paths_init && trap gsg_exec_cleanup EXIT && gsg_exec_dir t && printf "%s" "$REPLY"' _ "$GSG_PROJECT"
+    assert_rc 0 "the TMPDIR fallback"
+    assert_contains "$ERR" "is inside the temp folder" "a note says why"
+    assert_contains "$OUT" "$SANDBOX/tmp/t." "the folder is in TMPDIR"
+}
+
+# ^ invariant only the resolved state dir counts => a link inside TMPDIR to a folder outside it leads to a usable state dir
+test_a_state_dir_through_a_link_in_the_temp_folder_to_a_folder_outside_is_used() {
+    state_dir_env && mkdir -p -- "$SANDBOX/outside" || return 1
+    ln -s -- "$SANDBOX/outside" "$SANDBOX/tmp/out-link" || return 1
+    set_env XDG_STATE_HOME="$SANDBOX/tmp/out-link"
+    st_exec_dir
+    assert_rc 0 "a folder for programs"
+    assert_not_contains "$ERR" "note:" "no fallback note"
+    assert_contains "$OUT" "$SANDBOX/tmp/out-link/git-secret-guard/t." "the folder is in the state dir"
+    assert_file "$SANDBOX/outside/git-secret-guard" "the state dir was made outside TMPDIR"
+}
+
+# ^ invariant a linked state dir counts as its resolved folder => used outside TMPDIR, refused with a note when it leads into TMPDIR
+test_a_state_dir_that_is_a_link_is_used_unless_it_leads_into_the_temp_folder() {
+    state_dir_env && mkdir -p -- "$SANDBOX/st-state" "$SANDBOX/real-state" "$SANDBOX/tmp/in-tmp" || return 1
+    ln -s -- "$SANDBOX/real-state" "$SANDBOX/st-state/git-secret-guard" || return 1
+    st_exec_dir
+    assert_rc 0 "a folder for programs"
+    assert_not_contains "$ERR" "note:" "no fallback note"
+    assert_contains "$OUT" "$SANDBOX/st-state/git-secret-guard/t." "the folder is in the linked state dir"
+    rm -f -- "$SANDBOX/st-state/git-secret-guard" && ln -s -- "$SANDBOX/tmp/in-tmp" "$SANDBOX/st-state/git-secret-guard" || return 1
+    st_exec_dir
+    assert_rc 0 "the TMPDIR fallback"
+    assert_contains "$ERR" "note: the state dir $SANDBOX/st-state/git-secret-guard is inside the temp folder" "a link into TMPDIR is not used"
+    assert_contains "$OUT" "$SANDBOX/tmp/t." "the folder is in TMPDIR"
+}
+
+# ^ external Git for Windows mkdir -m makes the folder and fails its chmod ("cannot change permissions"); the stand-in does the same
+# ^ invariant the Windows branch of gsg_exec_mkdir (forced here) never passes mkdir -m => rc 0, mode 700, the caller's umask back (#114 CI)
+test_the_windows_mkdir_route_makes_folders_without_mkdir_mode_option() {
+    local real
+    real="$(standin_real_path mkdir)" || return 1
+    mkdir -p -- "$SANDBOX/mkdir-bin" || return 1
+    # shellcheck disable=SC2016 # the stand-in expands its own "$@" and $a
+    printf '#!/bin/sh\nfor a; do case "$a" in -m) %q "$@" 2>/dev/null; exit 1 ;; esac; done\nexec %q "$@"\n' "$real" "$real" \
+        >"$SANDBOX/mkdir-bin/mkdir" && chmod 755 -- "$SANDBOX/mkdir-bin/mkdir" || return 1
+    set_env PATH="$SANDBOX/mkdir-bin:$TEST_BASE_PATH" MK_DIR="$SANDBOX/mk-made"
+    # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+    st eval 'gsg_is_windows() { return 0; }; umask 022 || exit 1; gsg_exec_mkdir "$MK_DIR" && gsg_exec_mkdir "$MK_DIR/b" || exit 1; umask'
+    assert_rc 0 "both folders made"
+    assert_eq "$OUT" 0022 "the caller's umask is back"
+    assert_eq "$([ -d "$SANDBOX/mk-made/b" ] && echo yes)" yes "the folder exists"
+    # ^ external NTFS ignores modes under Git for Windows (stat shows 755) => modes are checked off Windows only
+    if [ "$TEST_IS_WINDOWS" -eq 0 ]; then
+        assert_eq "$(stat -c %a -- "$SANDBOX/mk-made" "$SANDBOX/mk-made/b")" $'700\n700' "both folders are private"
+    fi
+}
+
+# ^ external a default ACL on the parent replaces the umask on Linux; mkdir -m 700 masks it, umask 077 alone gave 770 (#114 review)
+# ^ invariant the parent made, the state dir and the per-run folder are mode 700 under a parent whose default ACL grants the group rwx
+test_folders_stay_private_under_a_parent_with_a_default_acl() {
+    local acl="$SANDBOX/acl" got
+    [ "$TEST_OS" = Linux ] || skip_test "default POSIX ACLs are tested on Linux only"
+    command -v setfacl >/dev/null 2>&1 || skip_test "setfacl is not available"
+    rm -rf -- "$acl" && mkdir -p -- "$acl" "$SANDBOX/st-home" || return 1
+    setfacl -d -m g::rwx -- "$acl" 2>/dev/null || skip_test "the sandbox filesystem has no ACL support (setfacl -d failed)"
+    set_env HOME="$SANDBOX/st-home" XDG_STATE_HOME="$acl/state" XDG_DATA_HOME="$SANDBOX/st-data" ST_DIR_FILE="$SANDBOX/st.dir"
+    # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+    st eval 'trap gsg_exec_cleanup EXIT; gsg_exec_dir t || exit 1; printf "%s" "$REPLY" >"$ST_DIR_FILE" && stat -c %a -- "$REPLY"'
+    assert_rc 0 "a folder for programs"
+    assert_not_contains "$ERR" "note:" "no fallback note"
+    got="$(<"$SANDBOX/st.dir")" || got=""
+    assert_contains "$got" "$acl/state/git-secret-guard/t." "the folder is in the state dir"
+    assert_eq "$OUT" 700 "the per-run folder is private"
+    assert_eq "$(stat -c %a -- "$acl/state" "$acl/state/git-secret-guard")" $'700\n700' "the parent made and the state dir are private"
+}
+
+# ^ invariant no state dir set (no paths_init) => the announced TMPDIR fallback, never an unbound-variable abort under set -u
+test_an_unset_state_dir_takes_the_announced_fallback() {
+    state_dir_env || return 1
+    st eval "unset GSG_STATE_DIR; trap gsg_exec_cleanup EXIT; gsg_exec_dir t && printf '%s' \"\$REPLY\""
+    assert_rc 0 "a folder for programs"
+    assert_not_contains "$ERR" "unbound variable" "no abort"
+    assert_contains "$ERR" "note: the state dir is not set; the files git-secret-guard runs go to $SANDBOX/tmp instead" "a note says why"
+    assert_contains "$OUT" "$SANDBOX/tmp/t." "the folder is in TMPDIR"
+}
+
 run_file_tests

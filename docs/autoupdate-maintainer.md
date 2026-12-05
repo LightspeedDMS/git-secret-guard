@@ -87,7 +87,11 @@ Behaviour: [Auto-update](install.md#auto-update---auto-update-and-update). Inter
   Where `ps -o ppid= -p` does not work nobody is let in. `install` takes the lock only when the state dir exists
   (`install_update_lock`): `autoupdate_lock_take` creates that directory, which on a first install would be a lasting change
   before the last refusable step, and without it no update run of that user can exist. Its EXIT trap is
-  `install_cleanup; autoupdate_lock_release`, `install_cleanup` first because it reads the exit status. `uninstall_run` takes
+  `install_exit` (`lib/install/install_tools.sh`, install's one EXIT trap, set before any check): `install_cleanup` first because
+  it reads the exit status, then `install_lock_drop`, which reads the lock link with its status checked before and after
+  `autoupdate_lock_release`: `$$` is released (also after a TERM inside the take), another pid is left (a child let in leaves its
+  parent's lock), an unreadable link or one still reading `$$` is named; `gsg_exec_prune` runs only after that succeeds so the lock
+  never keeps a state dir this run made, and a failure turns exit status 0 into 1 (#101). `uninstall_run` takes
   the update lock, then the findings lock, and releases both on every return path
   (`test_install_takes_the_update_lock_and_refuses_while_another_run_holds_it`,
   `test_uninstall_refuses_while_the_update_lock_is_held`).

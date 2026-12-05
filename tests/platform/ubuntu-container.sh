@@ -56,10 +56,11 @@ os_field() {
 }
 
 usage() {
-    printf 'usage: ubuntu-container.sh [--git ppa|source|auto] [--phase prepare|e2e|suite|upgrade]... [--suite-file DIR/test_x.sh]... [--host-ns NAME=ID]... [--image REF] [--expect-os ID:VERSION]\n'
+    printf 'usage: ubuntu-container.sh [--git ppa|source|auto] [--phase prepare|e2e|suite|upgrade]... [--suite-file DIR/test_x.sh]... [--host-ns NAME=ID]... [--image REF] [--expect-os ID:VERSION] [--expect-noexec-tmp]\n'
     printf 'Runs as root inside ubuntu:24.04, or the image --expect-os names (ubuntu:22.04, debian:13). Default phases: prepare e2e suite; upgrade is the real install --upgrade-git\n'
     printf 'E2E on a stock git and replaces them. Started by tests/platform/ubuntu.sh, which passes --host-ns (the ids of its own\n'
     printf 'cgroup, ipc, net, pid and uts namespaces; the isolation check fails without them) and --image (the pinned reference, shown in the summary).\n'
+    printf -- '--expect-noexec-tmp comes from a --noexec-tmp launcher: the isolation check then accepts one tmpfs /tmp mounted rw,nosuid,nodev,noexec, nothing else.\n'
 }
 
 parse_args() {
@@ -99,6 +100,12 @@ parse_args() {
                 local skip_re='^[A-Za-z0-9._ ,:;/()-]{10,200}$'
                 [[ ${1:-} =~ $skip_re ]] || { usage >&2; exit 2; }
                 ISOLATION_SKIP_REASON="$1"
+                ;;
+            --expect-noexec-tmp)
+                if [ "$ISOLATION_NOEXEC_TMP" -eq 0 ]; then
+                    ISOLATION_NOEXEC_TMP=1
+                    ISOLATION_MOUNT_RULES+="/tmp=tmpfs "
+                fi
                 ;;
             -h | --help)
                 usage
@@ -184,6 +191,17 @@ ISOLATION_MOUNT_RULES+=" /src=* /sys=sysfs /sys/firmware=tmpfs /sys/fs/cgroup=cg
 # ^ external podman 6.1.3 (crun 1.30.1) masks cpu<N>/thermal_throttle of every CPU under /sys/devices/system/cpu with a read-only tmpfs (maskedPaths)
 # ^ external podman 6.1.3 names /sys/devices/virtual/powercap twice in maskedPaths => a second tmpfs mask sits on the first (parent id = first id)
 ISOLATION_MOUNT_STACKABLE=" /sys/devices/virtual/powercap "
+
+# ^ invariant 1 only after parse_args --expect-noexec-tmp (a --noexec-tmp launcher); it adds /tmp=tmpfs to the allow-list, held to isolation_noexec_tmp_opts
+ISOLATION_NOEXEC_TMP=0
+
+# ^ invariant isolation_noexec_tmp_opts OPTS = rc 0 when the per-mount options OPTS hold rw, nosuid, nodev and noexec, the /tmp the launchers request (#101)
+isolation_noexec_tmp_opts() {
+    local o
+    for o in rw nosuid nodev noexec; do
+        if [[ ,$1, != *",$o,"* ]]; then return 1; fi
+    done
+}
 
 ISOLATION_CPU_MASK_RE='^/sys/devices/system/cpu/cpu(0|[1-9][0-9]*)/thermal_throttle$'
 
@@ -273,6 +291,11 @@ isolation_stray_mounts() {
             first_id[$mp]="$id"
             first_fs[$mp]="$fs"
             if [ "$want" = "*" ] || [ "$want" = "$fs" ]; then
+                if [ "$mp" = /tmp ] && ! isolation_noexec_tmp_opts "$opts"; then
+                    printf '/tmp (not mounted rw,nosuid,nodev,noexec)\n'
+                    stray=1
+                    continue
+                fi
                 isolation_mask_gate first "$mp" "$dev" "$mroot" "$opts" "$fs" "$ref" || stray=1
                 continue
             fi
@@ -283,6 +306,11 @@ isolation_stray_mounts() {
         printf '%s\n' "${mp//[^A-Za-z0-9_\/.-]/?}"
         stray=1
     done <"$1"
+    # ^ invariant a --noexec-tmp run needs its /tmp line => a container without the tmpfs cannot pass with an executable /tmp
+    if [ "$ISOLATION_NOEXEC_TMP" -eq 1 ] && [[ $seen != *" /tmp "* ]]; then
+        printf '/tmp (missing: --expect-noexec-tmp needs one tmpfs /tmp mounted rw,nosuid,nodev,noexec)\n'
+        stray=1
+    fi
     if [ "$root" -eq 0 ]; then
         printf 'isolation_stray_mounts: the mount table has no root mount\n' >&2
         return 2

@@ -6,7 +6,8 @@ GSG_EXTRACT_AWK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/extract.
 # ^ external info/attributes and the system attributes file still apply under --attr-source; test:test_local_attribute_files_still_hide_text_a_documented_limit
 # ^ security -c core.attributesFile=/dev/null => the user's attributes file and the XDG default cannot mark files -diff or binary
 _staged_git_diff() {
-    local empty_tree threshold=100g
+    local filter="$1" empty_tree threshold=100g
+    shift
     # ^ external Git for Windows keeps core.bigFileThreshold in 32 bits => 100g is out of range (probed), 4095m is the largest value it takes
     if gsg_is_windows; then threshold=4095m; fi
     # ^ hazard core.bigFileThreshold below the file size => git treats the file as binary, shows no + lines, the commit passes unscanned
@@ -15,7 +16,7 @@ _staged_git_diff() {
     # ^ why explicit prefixes/context/no-ext-diff/no-textconv, not the user's diff config; noprefix, interHunkContext and external diff would change the parse
     # ^ why ACMRT, not ACMR, with -M and -r spelled out; a symlink->file type change adds content, plumbing skips diff.renames and recursion
     # ^ hazard adding --text => binary content reaches the scanners; test:test_binary_content_is_not_extracted
-    local -a diff_flags=(-r -M --no-color --no-ext-diff --no-textconv --inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/ --diff-filter=ACMRT)
+    local -a diff_flags=(-r -M --no-color --no-ext-diff --no-textconv --inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/ "--diff-filter=$filter")
     # ^ invariant staged_trees_init ran first => no tree id means no diff, never a diff of the wrong trees
     if [ -z "${GSG_STAGED_TREE:-}" ] || [ -z "${GSG_BASE_TREE:-}" ] || [ -z "${GSG_NO_INDEX:-}" ]; then
         printf '%s: internal error: the staged tree was not written before the diff; nothing was scanned.\n' "$GSG_NAME" >&2
@@ -52,12 +53,17 @@ staged_trees_init() {
 
 # ^ order callers pass "-- <pathspec>..." as arguments; nothing else may be added after the pathspecs
 staged_diff() {
-    _staged_git_diff -U0 --full-index "$@"
+    _staged_git_diff ACMRT -U0 --full-index "$@"
 }
 
 # ^ why numstat's first column, not the file list; binary shows "-" and a deletion-only change shows 0, neither adds scannable lines
 staged_added_file_count() {
-    _staged_git_diff --numstat "$@" | awk -F'\t' '$1 ~ /^[0-9]+$/ && $1 > 0 { n++ } END { print n + 0 }'
+    _staged_git_diff ACMRT --numstat "$@" | awk -F'\t' '$1 ~ /^[0-9]+$/ && $1 > 0 { n++ } END { print n + 0 }'
+}
+
+# ^ external name-only with -z emits only the destination for renames and copies
+staged_new_paths() {
+    _staged_git_diff ACR --name-only -z --ignore-submodules=none "$@"
 }
 
 # ^ external git-lfs lists and pushes only blobs under 1024 bytes as pointers (measured 1023 yes, 1024 and 1025 no) => 1023 is the largest
@@ -157,7 +163,7 @@ _lfs_storage_dir() {
 _lfs_added_lines() {
     local rec path tab=$'\t' file="$1"
     declare -gA LFS_ADDED=()
-    _staged_git_diff --numstat -z >"$file" || return 1
+    _staged_git_diff ACMRT --numstat -z >"$file" || return 1
     while IFS= read -r -d '' rec; do
         [[ $rec =~ ^([0-9]+|-)$tab([0-9]+|-)$tab(.*)$ ]] || return 1
         path="${BASH_REMATCH[3]}"
@@ -221,7 +227,7 @@ _lfs_fetch_object() {
 _lfs_staged_blobs() {
     local dir="$1" raw="$1.lfs-raw" meta path mode sha status
     LFS_B_PATHS=() LFS_B_SHAS=()
-    _staged_git_diff --raw -z --no-abbrev >"$raw" || return 1
+    _staged_git_diff ACMRT --raw -z --no-abbrev >"$raw" || return 1
     while IFS= read -r -d '' meta; do
         IFS=' ' read -r _ mode _ sha status <<<"${meta#:}"
         IFS= read -r -d '' path || return 1

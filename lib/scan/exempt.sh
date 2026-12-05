@@ -237,6 +237,35 @@ _extract_add_counts() {
     GSG_EXTRACT_LINES=$((GSG_EXTRACT_LINES + l))
 }
 
+# ^ invariant apply the same HEAD exclusions and forced ignore-file inclusion as for content
+# ^ security one record per path, including names with LF; a private unique scan name cannot overwrite staged content
+exempt_extract_paths() {
+    local LC_ALL=C dir="$1" records="$1.paths" path="" file i
+    shift
+    GSG_PATH_SCAN_FILE=""
+    if [ "$#" -eq 0 ]; then
+        staged_new_paths >"$records" 2>/dev/null || return 1
+    else
+        staged_new_paths -- "$GSG_IGNORE_LEFT_OUT" "$@" >"$records" 2>/dev/null || return 1
+        staged_new_paths -- "$GSG_IGNORE_ONLY" >>"$records" 2>/dev/null || return 1
+    fi
+    if [ ! -s "$records" ]; then return 0; fi
+    local -a occupied=("$dir"/gsg-commit-paths.*)
+    for ((i = 0; i <= ${#occupied[@]}; i++)); do
+        file="$dir/gsg-commit-paths.$i"
+        if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+            GSG_PATH_SCAN_FILE="$file"
+            break
+        fi
+    done
+    [ -n "$GSG_PATH_SCAN_FILE" ] || return 1
+    while IFS= read -r -d '' path; do
+        [ -n "$path" ] || return 1
+        printf '%s\n' "${path//[[:cntrl:]]/?}" || return 1
+    done <"$records" >"$GSG_PATH_SCAN_FILE" || return 1
+    [ -z "$path" ] && [ -s "$GSG_PATH_SCAN_FILE" ]
+}
+
 # ^ security fragments, never one literal => no credential-looking value in the tree; test:test_the_project_tree_holds_no_credential_looking_literals
 # ^ external only betterleaks' built-in github-pat rule detects this shape (1.9.0); a bare token is enough and no generic-api-key line context fires
 # ^ why a GitHub token, not an AWS key ID; aws-access-token needs the secret within 5 lines, and our own rule hides configs dropping built-ins
@@ -306,7 +335,9 @@ exempt_report_exclusions() {
     GSG_EXEMPTED=$((all - kept))
     printf '%s: %s staged file(s) excluded by %s\n' "$GSG_NAME" "$((all - kept))" "$GSG_IGNORE_FILE" >&2
     if [ "$kept" -eq 0 ]; then
-        printf '%s: WARNING: every staged file with added lines is excluded by %s; nothing else in this commit was scanned\n' "$GSG_NAME" "$GSG_IGNORE_FILE" >&2
+        local detail="nothing else in this commit was scanned"
+        if [ -n "${GSG_PATH_SCAN_FILE:-}" ]; then detail="eligible staged paths are still scanned"; fi
+        printf '%s: WARNING: every staged file with added lines is excluded by %s; %s\n' "$GSG_NAME" "$GSG_IGNORE_FILE" "$detail" >&2
     fi
 }
 

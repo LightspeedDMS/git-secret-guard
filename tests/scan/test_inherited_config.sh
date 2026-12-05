@@ -33,11 +33,11 @@ fixture() {
     stage_file new/moved.txt "moved one" "moved two $MARKER" "moved three" "moved four" "moved five" || return 1
 }
 
-# ^ invariant expected_scan prints what the scanner receives whatever the settings are, only the added lines at their own line numbers
+# ^ invariant expected_scan prints the path input and added lines at their own line numbers under any settings
 # ^ external git pairs same-basename files first and skips rename detection once the remaining pairs pass diff.renameLimit squared (more lines, never fewer)
 # ^ why the fixture creates only the renamed file, not a second one; a second created file with another basename can trip diff.renameLimit=1
 expected_scan() {
-    printf '== caf\xc3\xa9/u.txt\n\nuni two %s\n== new/moved.txt\n\nmoved two %s\n== src/app.txt\n\n\n\nchanged four %s\n\nchanged six %s\n' "$MARKER" "$MARKER" "$MARKER" "$MARKER"
+    printf '== caf\xc3\xa9/u.txt\n\nuni two %s\n== gsg-commit-paths.0\nnew/moved.txt\n== new/moved.txt\n\nmoved two %s\n== src/app.txt\n\n\n\nchanged four %s\n\nchanged six %s\n' "$MARKER" "$MARKER" "$MARKER" "$MARKER"
 }
 
 apply_config() {

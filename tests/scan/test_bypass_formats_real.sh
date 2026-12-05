@@ -592,4 +592,46 @@ test_real_a_public_certificate_body_inside_its_frame_passes() {
     assert_passes_scanned certificate-body
 }
 
+test_real_credentials_in_added_and_renamed_paths_are_redacted() {
+    need_real_tools
+    new_repo secret_paths || return 1
+    local key token empty_blob path='a-safe-name'
+    key="$(fake_aws_key)" && token="$(fake_github_token)" || return 1
+    if [ "$TEST_IS_WINDOWS" -eq 0 ]; then path=$'a-safe\nname'; fi
+    empty_blob="$(gitx hash-object -w --stdin </dev/null)" || return 1
+    gitx update-index --add --cacheinfo "100644,$empty_blob,$path" || return 1
+    stage_file "keys/aws_access_key_id=$key" "token = \"$token\"" || return 1
+    commit_cap add
+    no_leak "$key"
+    no_leak "$token"
+    assert_rc 1 "the added path contains a key"
+    assert_row betterleaks aws-access-key-id "paths of this commit" "second added path" 2
+    assert_row betterleaks github-pat "content of a flagged path" "content finding also redacts its filename"
+    gitx reset -q || return 1
+    stage_file plain.txt harmless || return 1
+    gitx commit -q --no-verify -m plain || return 1
+    gitx mv plain.txt "token_$token.txt" || return 1
+    commit_cap rename
+    no_leak "$token"
+    assert_rc 1 "the renamed path contains a token"
+    assert_row betterleaks github-pat "paths of this commit" "rename destination" 1
+}
+
+test_real_exempt_paths_are_omitted_and_clean_renames_are_scanned() {
+    need_real_tools
+    new_repo exempt_paths || return 1
+    local token
+    token="$(fake_github_token)" || return 1
+    stage_file .secret-scan-ignore 'fixture/** # synthetic test data' || return 1
+    stage_file plain.txt harmless || return 1
+    gitx commit -q --no-verify -m setup || return 1
+    gitx mv plain.txt renamed.txt || return 1
+    commit_cap rename
+    assert_passes_scanned rename
+    stage_file "fixture/$token.txt" harmless || return 1
+    commit_cap exempt
+    no_leak "$token"
+    assert_rc 0 "the reviewed path exemption applies to the filename too"
+}
+
 run_file_tests

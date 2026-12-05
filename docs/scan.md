@@ -35,8 +35,8 @@ how to run the tests, and the limits of the scan. Exemptions have their own page
    (on Windows a `TMPDIR` outside your home is ignored and `~/.tmp` is used, because NTFS ignores `chmod` and only your
    profile's permissions keep the staged lines private) (mode 700, removed on exit and on HUP/INT/TERM): each touched file at its real relative path, each **added** line
    at its real line number. A matching private-key frame is restored around added lines inside it. Other unchanged
-   lines stay blank. Nothing added (empty commit, deletions only, binary only) means no
-   scan is started and the commit proceeds, but only when the extraction also counted no added line: a scan tree with no file
+   lines stay blank. The names of added files and the destinations of renames go in one additional input.
+   With neither eligible content nor paths (for example, an empty commit or deletions only), no scan starts. A content tree with no file
    after the extraction counted lines blocks with `the extraction counted N added lines in M files but the scan tree holds no
    file; nothing was scanned.` The exemptions are loaded before that point, so a repository with a
    `.gitleaks.toml` at HEAD still gets its betterleaks pre-flight ([Exemptions](exemptions.md)), and a config that
@@ -112,12 +112,15 @@ To bypass this check for one commit: git commit --no-verify
    `N staged file(s) excluded ...`) come before it and [the coverage reminder](#the-coverage-reminder) after it, when
    they apply:
    - **Scanned:** `git-secret-guard: scanned 3 files, 214 added lines (trufflehog 3.99.2, betterleaks 1.9.0): no findings, 1s`.
-   - **Nothing to scan** (only deletions, binary files, mode changes, an empty commit): `git-secret-guard: no added lines to scan`.
+   - **Paths only** (for example, a pure rename or an added binary file): `git-secret-guard: scanned 1 file, 0 added lines (...): no findings, 1s`.
+     A path finding appears as `paths of this commit:<line>`. Each listed path occupies one line, starting at 1.
+   - **Nothing to scan** (only deletions, mode changes, modifications to existing binary files, or an empty commit): `git-secret-guard: no added lines to scan`.
    - **Exemptions:** when `.secret-scan-ignore` at HEAD excluded staged files with added lines, the scanned line adds
      `, 2 files exempted` before the time, and a commit whose files are all exempted says
      `git-secret-guard: no added lines to scan (2 files exempted)`. The existing `N staged file(s) excluded` line stays.
 
-   The file and line counts come from the extraction (the scan tree), never from scanner output. The versions are the pinned
+   The file and line counts describe the extracted content. When only paths are scanned, the single path input is counted as one file.
+   The versions are the pinned
    ones `install` verified and recorded in the settings file; the hook never runs `--version`, and a settings file from an older
    install (or a value that is not digits and dots) prints the tool names without versions. The time is whole seconds
    (`$SECONDS`, because bash 4.4 and BSD `date` have no sub-second clock), so it can be off by one. The line holds no path, no
@@ -127,6 +130,11 @@ To bypass this check for one commit: git commit --no-verify
    (the lines passed, the message did not), and in a repository with a `.gitleaks.toml` at HEAD its `using .gitleaks.toml from
    HEAD ...` line is printed again after the pass line. There is no switch
    to silence it: `settings` is rewritten by every install, so a hand edit would be lost.
+
+| Input | What the hook scans |
+|---|---|
+| Private-key frames (#106) | When a commit adds a line inside a staged private-key block, the hook includes its matching BEGIN and END lines at their original positions. This includes PGP `PRIVATE KEY BLOCK` armor. An addition in the private section of a PuTTY key brings in its staged header. |
+| Staged paths (#108) | Added names and rename destinations are scanned, including when there is no content diff. Git lists copied files as additions because the hook enables rename detection with `-M`. Credential and PII rules apply. A finding shows `paths of this commit:<line>`. |
 
 ## The commit message
 
@@ -428,11 +436,11 @@ PII detection together with its own config can put the same rules into that conf
   against `HEAD` or `HEAD^` ([The cut line](#the-commit-message)): hidden text is only a real diff between `HEAD` or `HEAD^` and
   the staged tree, and a secret it contains is already in history. A copied, edited or forged block, and the work tree part of
   `commit -v -v`, are scanned, so a secret-looking removed line there can block (a false block, the hook fails safe).
-- **About 2 seconds per commit for the lines, about 2 more for the message.** Both scanners start on every commit that adds
-  lines (measured 1.8 s per commit on this machine, git 2.56, the pinned scanners) and on every commit message (measured
+- **About 2 seconds per commit for content and paths, about 2 more for the message.** Both scanners start when a commit has
+  eligible added lines or paths (measured 1.8 s per scan on this machine, git 2.56, the pinned scanners) and on every commit message (measured
   1.7 s more, 3.5 s per commit in all). The cost is trufflehog's start-up (1.6 s on a one-line directory; betterleaks
   needs 0.05 s and the hook itself 0.1 s), so a short message costs as much as a long one. Commits that add nothing
-  (deletions only, empty) start no lines scan (only the betterleaks pre-flight, when there is a `.gitleaks.toml` at HEAD).
+  (deletions only, empty) start no pre-commit scan (only the betterleaks pre-flight, when there is a `.gitleaks.toml` at HEAD).
 - **The repository's own hooks still run when the scan blocks.** git runs every hook configured for `pre-commit`, the
   config hook and the repository's hookdir hook (`.git/hooks`, husky, the pre-commit framework); a blocked scan does not
   stop the repository's hook from running (probed: its marker file was written while the commit exited 1).
@@ -440,16 +448,17 @@ PII detection together with its own config can put the same rules into that conf
   runs the scan on its own test commits (probed: a fake key in a copied-config sandbox was blocked). Such a harness should
   set `hook.git-secret-guard.enabled=false` in its copy, or pass `-c hook.git-secret-guard.enabled=false`, or set
   `GIT_CONFIG_PARAMETERS="'hook.git-secret-guard.enabled'='false'"`.
-- **Only added lines of text files.** Anything git treats as binary is not scanned, because git shows no content for
-  it. That includes **UTF-16 text** (with or without a BOM, e.g. a file saved by Windows tools) and any file that
-  contains a NUL byte: a UTF-16LE file holding a credential commits unscanned (the hook says `no added lines to scan`, because git treats the file as binary)
+- **Content normally comes from added lines of text files.** Git supplies no diff content for files it treats as binary, so their content is not scanned.
+  That includes **UTF-16 text** (with or without a BOM, e.g. a file saved by Windows tools) and any file that
+  contains a NUL byte. A UTF-16LE file can therefore carry a credential in its contents past the hook
   (`test_real_utf16_and_nul_byte_files_commit_unscanned_a_documented_limit`). Convert such files to UTF-8 first. Pure
-  renames and mode changes add no lines. Other unchanged text lines are blank in the scan input outside
+  renames leave the existing contents unscanned. Other unchanged text lines are blank in the scan input outside
   recovered key delimiters. Partial changes to a key body may still leave the scanner without enough material to
-  recognise it. A symlink's blob is its target path, scanned as a one-line file, so a token
+  recognise it. Ordinary base64 data has no dedicated rule. A symlink's blob is its target path, scanned as a one-line file, so a token
   written as a link target is blocked. A submodule is its own repository: commits made in it run this hook there
   (`test_real_catalog_d18_d19_d20_worktrees_submodules_and_new_repositories_are_covered`), and in the superproject the
   gitlink adds one line, `Subproject commit <id>`.
+
 - **Files tracked by Git LFS: the object is scanned, or the commit is blocked.** git commits the 3-line pointer of an
   LFS-tracked file; the content sits in the LFS storage and goes to the server on push.
   The hook never runs `git-lfs`. A staged blob is a
@@ -665,6 +674,11 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   alongside their ranges. Only a file receiving a frame is rewritten, by merging its extracted text and frame
   records one line at a time. Frame lines keep their staged positions and are excluded from the added-line count.
   New files already include their full contents in the diff and do not use frame scratch files.
+- **Staged paths (#108).** `staged_new_paths` selects destinations with `--name-only -z --diff-filter=ACR` from the
+  same tree pair. With `-M`, Git reports copies as additions. `exempt_extract_paths` applies the HEAD pathspec exclusions and writes each path on one line in a
+  private, uniquely named scan file. ASCII control characters become `?`, so a newline in a name keeps its place in
+  the list. The hook validates the content tree before adding this input. `_report_path_rows` substitutes the public
+  label and redacts matching content-row filenames before printing findings or guidance.
 - **The staged tree.** Every diff of the hook (`_staged_git_diff`: the extraction, the exemption second pass,
   `staged_added_file_count`, and the `--raw -z` and `--numstat -z` of the LFS code) is
   `GIT_INDEX_FILE=<work dir>/no-index git --attr-source=<empty tree> ... diff-tree -r -M <HEAD tree> <staged tree>`, where
@@ -703,8 +717,7 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   only consider blobs under 1024 bytes (probed: 1023 is listed and pushed, 1024, 1025 and 1036 are not; `test_only_blobs_under_1024_bytes_are_pointers`),
   while `git lfs pointer --check` reads the first 1024 bytes only, so it is the wrong oracle above 1023 and a pointer padded
   past that size passes `--check` but is neither pushed nor followed. A pure rename of an LFS file changes no pointer and
-  prints exactly `no added lines to scan` (it showed 1 file, 6 lines while git read the work tree file,
-  see "The staged tree" above; the test sets an old mtime). `_lfs_storage_dir` takes `git config --type=path --get lfs.storage` (any scope, last wins),
+  scans the new path only. `_lfs_storage_dir` takes `git config --type=path --get lfs.storage` (any scope, last wins),
   `_lfs_fetch_object` copies the object into the work dir and checks size and SHA-256 **on the copy**, then `mv` replaces
   the pointer's scan file. Counts: the pointer's added lines come from `diff-tree --numstat -z` (`_lfs_added_lines`), so
   `GSG_EXTRACT_LINES` stays exact for renames; a binary object removes its file and one from the file count. The hook prints

@@ -322,7 +322,7 @@ test_binary_content_is_never_passed_to_the_scanners() {
     local tool
     for tool in trufflehog betterleaks; do
         assert_not_contains "$(<"$SANDBOX/record-bin.$tool")" "$MARKER" "$tool: binary payload"
-        assert_not_contains "$(<"$SANDBOX/record-bin.$tool")" "blob.bin" "$tool: binary file name"
+        assert_eq "$(<"$SANDBOX/record-bin.$tool")" $'== gsg-commit-paths.0\nblob.bin\ntext.txt\n== text.txt\nplain' "$tool: both paths and only text content"
         assert_contains "$(<"$SANDBOX/record-bin.$tool")" "text.txt" "$tool: text file still scanned"
     done
 }
@@ -405,14 +405,17 @@ test_a_missing_or_garbage_counts_file_blocks_and_never_reports_zero() {
     assert_no_commit
 }
 
-test_binary_only_commit_starts_no_scanner() {
+test_binary_only_commit_scans_only_its_path() {
     begin binonly || return 1
+    set_env STUB_RECORD="$SANDBOX/record-binonly"
     printf '\000\001%s\000\377' "$MARKER" >blob.bin
     gitx add blob.bin
     commit_cap "bin"
     assert_rc 0 commit
-    assert_eq "$ERR" "git-secret-guard: no added lines to scan" "one line says nothing was there to scan"
-    assert_eq "$(tf_runs)$(gl_runs)" 00 "nothing textual to scan"
+    assert_path_only_pass_line "$ERR"
+    assert_eq "$(tf_runs)$(gl_runs)" 11 "both scanners run once"
+    assert_eq "$(<"$SANDBOX/record-binonly.trufflehog")" $'== gsg-commit-paths.0\nblob.bin' "trufflehog scans only the path"
+    assert_eq "$(<"$SANDBOX/record-binonly.betterleaks")" $'== gsg-commit-paths.0\nblob.bin' "betterleaks scans only the path"
 }
 
 test_no_verify_skips_the_scan_even_with_a_finding() {

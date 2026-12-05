@@ -2,8 +2,8 @@
 
 [![tests](https://github.com/LightspeedDMS/git-secret-guard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/LightspeedDMS/git-secret-guard/actions/workflows/tests.yml?query=branch%3Amain)
 
-A machine-wide git hook that blocks commits containing secrets. Every commit made on the machine has its added lines
-and its message scanned by [trufflehog](https://github.com/trufflesecurity/trufflehog) and
+A machine-wide git hook that blocks commits containing secrets. It scans the lines, file paths and message a commit adds
+with [trufflehog](https://github.com/trufflesecurity/trufflehog) and
 [betterleaks](https://github.com/betterleaks/betterleaks) before it is created; any finding blocks the commit.
 
 - **Global and additive.** It is a git config-based hook (git 2.54+), so it covers every repository, including ones cloned

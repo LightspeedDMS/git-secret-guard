@@ -134,7 +134,9 @@ test_a_binary_object_is_verified_but_adds_no_lines_to_scan() {
     lfs_stage data/blob.bin "$SANDBOX/obj9" || return 1
     commit_cap "lfs"
     assert_rc 0 commit
-    assert_eq "$ERR" "git-secret-guard: no added lines to scan" "git shows no lines of a binary file, nor does the hook"
+    assert_path_only_pass_line "$ERR"
+    assert_eq "$(<"$SANDBOX/record-lfs9.trufflehog")" $'== gsg-commit-paths.0\ndata/blob.bin' "trufflehog scans only the path"
+    assert_eq "$(<"$SANDBOX/record-lfs9.betterleaks")" $'== gsg-commit-paths.0\ndata/blob.bin' "betterleaks scans only the path"
 }
 
 test_a_symlink_object_blocks() {
@@ -487,8 +489,7 @@ test_real_git_lfs_rename_with_change_is_followed_and_a_pure_rename_adds_nothing(
     gitx mv old.dat same.dat || return 1
     commit_cap "pure rename"
     assert_rc 0 "a pure rename"
-    # ^ why exactly this line, not a pass line; the diff is between two trees, the rename leaves the pointer unchanged and adds nothing
-    assert_eq "$ERR" "git-secret-guard: no added lines to scan" "a pure rename of an LFS file adds nothing"
+    assert_path_only_pass_line "$ERR" "pure LFS rename"
     gitx mv same.dat moved.dat && printf 'one\ntwo\nthree\naws_key = %s\n' "$key" >moved.dat && gitx add -- moved.dat || return 1
     commit_cap "rename with change"
     assert_rc 1 "a rename that adds a key to the object"

@@ -100,10 +100,11 @@ GSG_REPORT_MAX_FINGERPRINTS=10
 # ^ why skip, not guess, the fingerprint when the line is "?", the path has "?" or "\", or it is a root ignore file; the row may not match betterleaks
 _report_guidance() {
     awk -F'\t' -v mode="${2:-}" -v max_fp="$GSG_REPORT_MAX_FINGERPRINTS" '
+        $6 == "path" { paths = 1; next }
         $1 == "trufflehog" { tf = 1 }
         $1 == "betterleaks" {
             bl = 1
-            if ($5 == "?" || index($4, "?") || index($4, "\\") || $4 == ".gitleaksignore" || $4 == ".betterleaksignore") next
+            if ($6 == "redacted" || $5 == "?" || index($4, "?") || index($4, "\\") || $4 == ".gitleaksignore" || $4 == ".betterleaksignore") next
             if (listed < max_fp) { listed++; fp[listed] = $4 ":" $2 ":" $5 } else { more++ }
         }
         END {
@@ -112,7 +113,7 @@ _report_guidance() {
                 print "  1. Write the message again without the value, and rotate a real credential."
                 print "  2. A false positive that must stay in the message: put the marker of every scanner that reports the line on that same line"
                 print "     (trufflehog: trufflehog:ignore, betterleaks: betterleaks:allow). The marker stays in the commit message."
-            } else {
+            } else if (tf || bl || !paths) {
                 print "  1. A real credential: remove it from the change and rotate it. Nothing below is for a real credential."
                 print "  2. A false positive or a test value, one line: put the marker of every scanner that reports the line on that same line."
                 if (tf && bl) print "       trufflehog: trufflehog:ignore    betterleaks: betterleaks:allow    both: trufflehog:ignore betterleaks:allow"
@@ -132,6 +133,7 @@ _report_guidance() {
                 else print "  .secret-scan-ignore is read from the last commit, never from the commit being made:"
                 print "  commit the entry by itself first (git add <file> && git commit -m \"<message>\" <file>), then commit this change."
             }
+            if (paths) print "  For a path finding, rename the file or directory to remove the value, and rotate a real credential."
             print "An automated agent asks its user before adding an exemption or using --no-verify."
         }' "$1" >&2
 }
@@ -166,6 +168,33 @@ _report_cross_check() {
     [ "$lost" -eq 0 ]
 }
 
+# ^ security alias the synthetic file and mask matching content-row paths before both display and fingerprint guidance
+_report_path_rows() {
+    LC_ALL=C awk -F'\t' -v scan="${1##*/}" '
+        BEGIN { OFS = FS }
+        phase == "paths" {
+            name = ""
+            for (i = 1; i <= length($0); i++) {
+                c = substr($0, i, 1)
+                if (c == "\\") name = name c
+                name = name c
+            }
+            names[FNR] = name
+            next
+        }
+        phase == "match" {
+            if ($4 == scan) {
+                if ($5 in names) masked[names[$5]] = 1
+                else for (line in names) masked[names[line]] = 1
+            }
+            next
+        }
+        $4 == scan { $4 = "paths of this commit"; $6 = "path"; print; next }
+        $4 in masked { $4 = "content of a flagged path"; $6 = "redacted" }
+        { print }
+    ' phase=paths "$1" phase=match "$2" phase=show "$2"
+}
+
 report_results() {
     local work="${1:-}" rows errs n heading="in lines this commit adds" shown=""
     case "${2:-}" in
@@ -197,6 +226,11 @@ report_results() {
         sed 's/^/  /' "$errs" >&2
     fi
     if [ -s "$rows" ]; then
+        if [ -n "${3:-}" ]; then
+            _report_path_rows "$3" "$rows" >"$work/display.rows" || return 1
+            rows="$work/display.rows"
+            [ -s "$rows" ] || return 1
+        fi
         n="$(wc -l <"$rows")" || return 1
         # ^ external BSD wc pads the count with spaces and GNU wc does not; the printed line is the same on both
         n="${n//[[:space:]]/}"

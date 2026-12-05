@@ -48,10 +48,10 @@ What one `git commit` runs; the step-by-step page is [scan.md#how-it-works](scan
    path, and makes a private work dir. Any failure blocks with "nothing was scanned".
 5. **The message** (`commit-msg`): the message file is prepared (`lib/core/message.sh`) and scanned with HEAD's betterleaks files;
    no path exemption, no reminder ([scan.md#the-commit-message](scan.md#the-commit-message)).
-6. **The added lines** (`pre-commit`): exemptions are read from HEAD, the index is written as a tree and diffed against HEAD's,
-   and each added line and any recovered private-key frame line is put at its own line number in a scan tree
-   (`lib/scan/extract.sh`, `extract.awk`). Git LFS pointers are
-   replaced by their objects. The tree is read with bash globs, never `find`.
+6. **Content and paths** (`pre-commit`). Exemptions come from HEAD. The index is written as a tree and diffed against HEAD's,
+   and each added line and any recovered private-key frame lines keep their own line numbers in a scan tree
+   (`lib/scan/extract.sh`, `extract.awk`). Git LFS pointers are replaced by their objects. Added names and rename
+   destinations go in one additional scan input. The hook reads the scan tree with bash globs.
 7. **Both scanners** run in parallel, each through `lib/scan/run-scanner.sh` in its own process group and under `timeout`, with
    no verification and a dead proxy ([scan.md#limits](scan.md#limits)).
 8. **The verdict.** `report_results` (`lib/scan/report.sh`) cross-checks each scanner's exit status against the rows that reached
@@ -65,7 +65,7 @@ What one `git commit` runs; the step-by-step page is [scan.md#how-it-works](scan
 flowchart TD
     G["git commit"] --> C["hook command: recorded bash"]
     C --> S["supervisor"] --> W["worker: settings, tools"]
-    W -->|pre-commit| X["extract added lines"]
+    W -->|pre-commit| X["extract content and paths"]
     W -->|commit-msg| M["message file"]
     X --> R["trufflehog + betterleaks"]
     M --> R

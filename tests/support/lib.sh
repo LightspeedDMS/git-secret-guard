@@ -463,6 +463,10 @@ fi
 assert_empty() { [ -z "$1" ] || fail "${2:-assert_empty}: got [$(detail_text "$1")]"; }
 PASS_LINE_RE='^git-secret-guard: scanned ([0-9]+) files?, ([0-9]+) added lines? \(([^)]*)\): no findings(, [0-9]+ files? exempted)?, [0-9]+s$'
 assert_pass_line_only() { [[ $1 =~ $PASS_LINE_RE ]] || fail "${2:-assert_pass_line_only}: expected exactly the pass line, got [$(detail_text "$1")]"; }
+assert_path_only_pass_line() {
+    [[ $1 =~ $PASS_LINE_RE && ${BASH_REMATCH[1]} == 1 && ${BASH_REMATCH[2]} == 0 ]] ||
+        fail "${2:-assert_path_only_pass_line}: expected exactly the path-only pass line, got [$(detail_text "$1")]"
+}
 assert_file() { [ -e "$1" ] || fail "${2:-assert_file}: missing $1"; }
 assert_no_file() { [ ! -e "$1" ] || fail "${2:-assert_no_file}: unexpected $1"; }
 

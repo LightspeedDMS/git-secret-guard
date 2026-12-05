@@ -55,9 +55,41 @@ function check_path(p,    n, parts, i) {
     }
 }
 
+# ^ invariant the blob list uses full object IDs, not shell arguments derived from file names
+# ^ perf at most 64 blob IDs per grep; cat-file opens only blobs with a private-key header
+function flush_files(    slot, sha, args, cmd, rc, requested, framed) {
+    args = ""
+    for (slot = 1; slot <= queued; slot++) {
+        sha = blobs[slot]
+        if (sha == "" || sha in requested) continue
+        requested[sha] = 1
+        args = args " " sha
+    }
+    if (args != "") {
+        cmd = "git grep --threads=1 --no-color --no-textconv -l -E -e " shq("^[[:blank:]]*" substr(key_begin, 2)) \
+              " -e " shq(putty_begin) args " -- 2>/dev/null || test \"$?\" -eq 1"
+        while ((rc = (cmd | getline sha)) > 0) {
+            if (!(sha in requested)) die("unexpected staged key blob")
+            framed[sha] = 1
+        }
+        if (close(cmd) != 0 || rc < 0) die("cannot look for staged private key frames")
+    }
+    for (slot = 1; slot <= queued; slot++)
+        if (blobs[slot] in framed) restore_key_frames(slot, blobs[slot])
+    queued = 0
+}
+
 function finish_file() {
-    if (out != "" && close(out) != 0) die("write error on " clean(path))
+    if (out == "") return
+    if (close(out) != 0) die("write error on " clean(path))
     out = ""
+    if (ranges != "") {
+        print range_start, outline > ranges
+        if (close(ranges) != 0) die("cannot write the added key ranges")
+        ranges = ""
+        last[queued] = outline
+        if (queued == 64) flush_files()
+    }
 }
 
 function start_file(    slash, d) {
@@ -65,7 +97,15 @@ function start_file(    slash, d) {
     seen[path] = 1
     nfiles++
     out = root "/" path
-    outline = 0
+    outline = range_start = 0
+    if (scratch != "" && !new_file && blob != "") {
+        if (!scratch_ready && system("mkdir -- " shq(scratch)) != 0) die("cannot create the frame scratch directory")
+        scratch_ready = 1
+        queued++
+        paths[queued] = path
+        blobs[queued] = blob
+        ranges = scratch "/" queued ".ranges"
+    }
     slash = match(path, /\/[^\/]*$/)
     if (slash > 0) {
         d = substr(path, 1, slash - 1)
@@ -80,14 +120,92 @@ function add_line(text) {
     if (path == "") die("added line outside any file")
     if (out == "") start_file()
     if (lineno <= outline) die("non-increasing line numbers in " clean(path))
+    if (ranges != "") {
+        if (!range_start) range_start = lineno
+        else if (lineno > outline + 1) {
+            print range_start, outline > ranges
+            range_start = lineno
+        }
+    }
     while (outline < lineno - 1) { print "" > out; outline++ }
     print text > out
-    outline++
+    outline = lineno
     nlines++
+}
+
+# ^ invariant only original additions count; framing lines occupy their own staged line numbers
+# ^ security cat-file reads the staged blob by object ID; git stderr stays private
+function restore_key_frames(slot, sha,    cmd, rc, raw, line, n, begin, kind, first, touched, ppk, header, private_start, private_end,
+                            frames, added_ranges, range, bounds, in_range, range_rc, last_frame) {
+    frames = scratch "/frames"
+    added_ranges = scratch "/" slot ".ranges"
+    printf "%s", "" > frames
+    range_rc = 1
+    cmd = "git cat-file blob " sha " 2>/dev/null"
+    while ((rc = (cmd | getline raw)) > 0) {
+        n++
+        if (range_rc > 0 && n > bounds[2]) {
+            range_rc = (getline range < added_ranges)
+            if (range_rc < 0) die("cannot read the added key ranges")
+            if (range_rc > 0) split(range, bounds, " ")
+        }
+        in_range = (n >= bounds[1] && n <= bounds[2])
+        line = raw
+        sub(/^[ \t]+/, "", line)
+        sub(/[ \t\r]+$/, "", line)
+        if (n == 1 && raw ~ putty_begin) ppk = raw
+        if (ppk != "" && !private_start && raw ~ /^Private-Lines: [0-9]+\r?$/) {
+            private_start = n
+            private_end = n + substr(raw, 16) + 1
+        }
+        if (private_start && n <= private_end && in_range) header = ppk
+        if (line ~ (key_begin "$")) {
+            begin = n
+            kind = substr(line, 12)
+            first = raw
+        } else if (begin && line == "-----END " kind) {
+            if (touched > begin) {
+                printf "%d\t%s\n%d\t%s\n", begin, first, n, raw > frames
+                last_frame = n
+            }
+            begin = 0
+        }
+        if (in_range) touched = n
+    }
+    if (close(cmd) != 0 || rc < 0 || n < last[slot]) die("cannot read a staged blob for private key framing")
+    if (close(added_ranges) != 0 || close(frames) != 0) die("cannot close the staged key metadata")
+    if (last_frame || header != "") merge_key_frames(root "/" paths[slot], last[slot], last_frame, frames, header)
+}
+
+# ^ invariant merge one row at a time; only files receiving a frame are rewritten
+function merge_key_frames(file, last_added, last_frame, frames, header,    dest, line, record, next_frame, tab, n) {
+    dest = scratch "/merged"
+    for (n = 1; n <= last_added || n <= last_frame; n++) {
+        line = ""
+        if (n <= last_added && (getline line < file) != 1) die("cannot read the extracted file for private key framing")
+        if (n == 1 && header != "") line = header
+        if (n <= last_frame && !next_frame) {
+            if ((getline record < frames) != 1) die("cannot read the staged key frame")
+            tab = index(record, "\t")
+            next_frame = substr(record, 1, tab - 1) + 0
+        }
+        if (n == next_frame) {
+            line = substr(record, tab + 1)
+            next_frame = 0
+        }
+        print line > dest
+    }
+    if (close(file) != 0 || close(dest) != 0) die("cannot close the framed scan file")
+    if (last_frame && close(frames) != 0) die("cannot close the staged key frame")
+    if (system("mv -f -- " shq(dest) " " shq(file) " 2>/dev/null && test ! -e " shq(dest)) != 0)
+        die("cannot replace the framed scan file")
 }
 
 BEGIN {
     root = ENVIRON["GSG_SCAN_DIR"]
+    scratch = ENVIRON["GSG_EXTRACT_SCRATCH"]
+    key_begin = "^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----"
+    putty_begin = "^PuTTY-User-Key-File-[23]: "
     if (root == "") die("GSG_SCAN_DIR is not set")
 }
 
@@ -97,6 +215,28 @@ BEGIN {
     else if (c == "-") { old-- }
     else if (c == " ") { lineno++; old--; new-- }
     else if (c != "\\") die("unexpected line inside a hunk")
+    next
+}
+
+/^diff --git / {
+    finish_file()
+    path = blob = ""
+    new_file = 0
+    next
+}
+
+/^index [0-9a-f]+\.\.[0-9a-f]+( [0-7]+)?$/ {
+    split($2, ids, /\.\./)
+    if ($3 == "" || $3 ~ /^100[0-7]+$/) {
+        blob = ids[2]
+        if (scratch != "" && length(blob) != 40 && length(blob) != 64) die("abbreviated staged blob ID")
+    }
+    next
+}
+
+/^--- / {
+    finish_file()
+    new_file = ($0 == "--- /dev/null")
     next
 }
 
@@ -130,7 +270,10 @@ BEGIN {
 
 END {
     if (!failed && (old > 0 || new > 0)) die("diff ended inside a hunk")
-    if (!failed) finish_file()
+    if (!failed) {
+        finish_file()
+        flush_files()
+    }
     # ^ coupled lib/scan/extract.sh:extract_added_lines reads this file; written only after every scan file closed cleanly
     counts = ENVIRON["GSG_EXTRACT_COUNTS"]
     if (!failed && counts != "") {

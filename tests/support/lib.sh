@@ -421,6 +421,14 @@ fake_aws_key() { printf '%s%s' "AKI""A" "Q7XK2MWB4HZ5NR3T"; }
 # ^ why || true, not a bare pipe; head closes it, tr gets SIGPIPE, pipefail would fail the call
 fake_aws_secret() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40 || true; }
 fake_github_token() { printf '%s%s' "ghp""_" "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6"; }
+# ^ invariant ssh_key_parts NAME writes a throwaway ed25519 key to SANDBOX/NAME and sets KEY_BEGIN, KEY_END and KEY_BODY; rc 1 = no key
+ssh_key_parts() {
+    case "$1" in "" | */*) return 1 ;; esac
+    local key="$SANDBOX/$1"
+    ssh-keygen -q -t ed25519 -N '' -C '' -f "$key" >/dev/null 2>&1 || return 1
+    # shellcheck disable=SC2034 # KEY_* globals are read by the calling test
+    KEY_BEGIN="$(head -n 1 "$key")" && KEY_END="$(tail -n 1 "$key")" && KEY_BODY="$(sed '1d;$d' "$key")"
+}
 new_marker() { printf 'LEAKMARKER%s%s' "$$" "$RANDOM$RANDOM"; }
 # ^ coupled lib/scan/exempt.sh:betterleaks_probe_secret is the pre-flight probe value; the hook must never print it
 probe_secret() { (source "$GSG_PROJECT/lib/core/common.sh" && source "$GSG_PROJECT/lib/scan/exempt.sh" && betterleaks_probe_secret); }

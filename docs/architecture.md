@@ -49,7 +49,8 @@ What one `git commit` runs; the step-by-step page is [scan.md#how-it-works](scan
 5. **The message** (`commit-msg`): the message file is prepared (`lib/core/message.sh`) and scanned with HEAD's betterleaks files;
    no path exemption, no reminder ([scan.md#the-commit-message](scan.md#the-commit-message)).
 6. **The added lines** (`pre-commit`): exemptions are read from HEAD, the index is written as a tree and diffed against HEAD's,
-   and each added line is put at its own line number in a scan tree (`lib/scan/extract.sh`, `extract.awk`). Git LFS pointers are
+   and each added line and any recovered private-key frame line is put at its own line number in a scan tree
+   (`lib/scan/extract.sh`, `extract.awk`). Git LFS pointers are
    replaced by their objects. The tree is read with bash globs, never `find`.
 7. **Both scanners** run in parallel, each through `lib/scan/run-scanner.sh` in its own process group and under `timeout`, with
    no verification and a dead proxy ([scan.md#limits](scan.md#limits)).

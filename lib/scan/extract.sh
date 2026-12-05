@@ -52,7 +52,7 @@ staged_trees_init() {
 
 # ^ order callers pass "-- <pathspec>..." as arguments; nothing else may be added after the pathspecs
 staged_diff() {
-    _staged_git_diff -U0 "$@"
+    _staged_git_diff -U0 --full-index "$@"
 }
 
 # ^ why numstat's first column, not the file list; binary shows "-" and a deletion-only change shows 0, neither adds scannable lines
@@ -396,9 +396,16 @@ _extract_clean_stderr() {
 # ^ why env, not awk -v; -v would interpret backslash escapes in the path
 # ^ invariant lib/scan/extract.awk prints only to files and /dev/stderr => 2>&1 into the sanitizer loses nothing; the status returned is awk's own
 extract_added_lines() {
-    local dir="$1" counts="${2:-}" rc
+    local dir="$1" counts="${2:-}" scratch="" rc
     mkdir -p -- "$dir" || return 2
-    GSG_SCAN_DIR="$dir" GSG_EXTRACT_COUNTS="$counts" LC_ALL=C awk -f "$GSG_EXTRACT_AWK" 2>&1 | _extract_clean_stderr
+    if [ -n "${GSG_STAGED_TREE:-}" ]; then
+        scratch="$dir.frames"
+        if [ -e "$scratch" ] || [ -L "$scratch" ]; then return 2; fi
+    fi
+    GSG_SCAN_DIR="$dir" GSG_EXTRACT_COUNTS="$counts" GSG_EXTRACT_SCRATCH="$scratch" LC_ALL=C awk -f "$GSG_EXTRACT_AWK" 2>&1 | _extract_clean_stderr
     rc="${PIPESTATUS[0]}"
+    if [ -d "$scratch" ]; then
+        rm -rf -- "$scratch" && [ ! -e "$scratch" ] || return 2
+    fi
     return "$rc"
 }

@@ -34,7 +34,8 @@ how to run the tests, and the limits of the scan. Exemptions have their own page
 3. The staged content (the index written as a tree, diffed against HEAD's tree; fixed flags, `-U0`) is turned into a private scan tree under `${TMPDIR:-$HOME/.tmp}`
    (on Windows a `TMPDIR` outside your home is ignored and `~/.tmp` is used, because NTFS ignores `chmod` and only your
    profile's permissions keep the staged lines private) (mode 700, removed on exit and on HUP/INT/TERM): each touched file at its real relative path, each **added** line
-   at its real line number, every other line blank. Nothing added (empty commit, deletions only, binary only) means no
+   at its real line number. A matching private-key frame is restored around added lines inside it. Other unchanged
+   lines stay blank. Nothing added (empty commit, deletions only, binary only) means no
    scan is started and the commit proceeds, but only when the extraction also counted no added line: a scan tree with no file
    after the extraction counted lines blocks with `the extraction counted N added lines in M files but the scan tree holds no
    file; nothing was scanned.` The exemptions are loaded before that point, so a repository with a
@@ -443,7 +444,9 @@ PII detection together with its own config can put the same rules into that conf
   it. That includes **UTF-16 text** (with or without a BOM, e.g. a file saved by Windows tools) and any file that
   contains a NUL byte: a UTF-16LE file holding a credential commits unscanned (the hook says `no added lines to scan`, because git treats the file as binary)
   (`test_real_utf16_and_nul_byte_files_commit_unscanned_a_documented_limit`). Convert such files to UTF-8 first. Pure
-  renames and mode changes add no lines. A symlink's blob is its target path, scanned as a one-line file, so a token
+  renames and mode changes add no lines. Other unchanged text lines are blank in the scan input outside
+  recovered key delimiters. Partial changes to a key body may still leave the scanner without enough material to
+  recognise it. A symlink's blob is its target path, scanned as a one-line file, so a token
   written as a link target is blocked. A submodule is its own repository: commits made in it run this hook there
   (`test_real_catalog_d18_d19_d20_worktrees_submodules_and_new_repositories_are_covered`), and in the superproject the
   gitlink adds one line, `Subproject commit <id>`.
@@ -649,12 +652,19 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   `fake_aws_secret` is random per call. The pre-flight probe `betterleaks_probe_secret` is a bare fake GitHub token, where
   `github-pat` fires alone (a `token = "..."` line would also fire `generic-api-key`; an AWS ID is no use because of the
   composite rule and our own rule). A `..._KEY=<40 hex>` literal trips betterleaks' `generic-api-key` in `tests/project/test_quality.sh`, which scans the tree.
-- **Extraction.** Added line N sits at line N, the rest blank: never count scan-tree lines. The counts come from
+- **Extraction.** Added line N sits at line N. Except for recovered key frames, the rest are blank. Never count
+  scan-tree lines. The counts come from
   `lib/scan/extract.awk` through `GSG_EXTRACT_COUNTS` (written in `END` only on success), and `exempt_extract_tree` sums both
   passes into `GSG_EXTRACT_FILES`/`GSG_EXTRACT_LINES` (`test_a_missing_or_garbage_counts_file_blocks_and_never_reports_zero`).
   The awk unquotes C-quoted names, refuses `..`, `.`, empty components and absolute paths (exit 2), and dies on a hunk
   line that is not `+ - space \` or a diff that ends early. Its stderr goes through `_extract_clean_stderr` and its status
   comes from `PIPESTATUS` (`test_an_extraction_write_failure_blocks_with_a_message_about_extraction_and_keeps_the_awk_line`).
+- **Private-key frames (#106).** `staged_diff` requests full object IDs. `extract.awk:flush_files` uses `git grep`
+  on batches of up to 64 staged blob IDs for edited text files. The extractor streams added text to disk and records
+  added line ranges for edited files in private scratch files. `restore_key_frames` reads matching staged blobs
+  alongside their ranges. Only a file receiving a frame is rewritten, by merging its extracted text and frame
+  records one line at a time. Frame lines keep their staged positions and are excluded from the added-line count.
+  New files already include their full contents in the diff and do not use frame scratch files.
 - **The staged tree.** Every diff of the hook (`_staged_git_diff`: the extraction, the exemption second pass,
   `staged_added_file_count`, and the `--raw -z` and `--numstat -z` of the LFS code) is
   `GIT_INDEX_FILE=<work dir>/no-index git --attr-source=<empty tree> ... diff-tree -r -M <HEAD tree> <staged tree>`, where

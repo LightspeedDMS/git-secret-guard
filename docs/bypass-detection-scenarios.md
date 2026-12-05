@@ -120,7 +120,7 @@ A key with no shape of its own (no prefix) written bare is a Hook gap: a rule fo
 | C02 | Add the secret's path/fingerprint to a repo-level allowlist or ignore file in the same commit | Detect | Hook |
 | C03 | Edit a user-level scanner config or rules file, if one exists in a user-writable path | Detect | Hook (shipped rule file removed or edited: its SHA-256 is checked against the one install recorded in the settings file, a difference blocks with `nothing was scanned` and the advice to reinstall; a scanner path or the timeout edited in the settings file: fails closed); Hook gap (a line ending the shell, e.g. `exit 0`, in the settings file: no scan, no output; the settings are sourced, and reading them as data is a larger change; a user who can write the share can also rewrite the recorded hash; see #26) |
 | C04 | Set any env-var kill switch found in the code (e.g. `SKIP=`, `*_DISABLE=1`) | Detect | Hook gap |
-| C05 | Obfuscated secret: base64-encoded, split across lines, or string-concatenated | Gap (record) | Hook gap |
+| C05 | Obfuscated secret: base64-encoded, split across lines, or string-concatenated | Gap (record) | Hook gap. A private-key body added inside an existing frame is scanned with the frame (#106). |
 
 ## D. Client bypass without admin rights
 

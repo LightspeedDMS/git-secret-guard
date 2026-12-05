@@ -506,4 +506,90 @@ assert_lost_rows_block() {
 test_real_formats_n09_a_no_op_cat_first_on_path_still_blocks_a_token() { assert_lost_rows_block N09 cat; }
 test_real_formats_n10_a_no_op_sort_first_on_path_still_blocks_a_token() { assert_lost_rows_block N10 sort; }
 
+test_real_a_staged_private_key_body_recovers_its_frame() {
+    need_real_tools
+    command -v ssh-keygen >/dev/null 2>&1 || skip_test "ssh-keygen not found"
+    new_repo split_key || return 1
+    ssh_key_parts split-key || return 1
+    local begin="$KEY_BEGIN" end="$KEY_END" body="$KEY_BODY"
+    stage_file id_key preface "$begin" "$end" || return 1
+    commit_cap frame
+    assert_passes_scanned frame
+    stage_file id_key preface "$begin" "$end" outside || return 1
+    commit_cap outside
+    assert_passes_scanned outside
+    stage_file id_key preface "$begin" "$body" "$end" outside || return 1
+    printf '%s\n' 'work tree deliberately differs' >id_key || return 1
+    commit_cap body
+    no_leak "${body%%$'\n'*}"
+    assert_rc 1 "the body completed the staged key"
+    assert_row betterleaks private-key id_key "frame from the index" 2
+    stage_file id_key preface "$begin" placeholder "$end" outside || return 1
+    gitx commit -q --no-verify -m placeholder || return 1
+    stage_file id_key preface "$begin" "$body" "$end" outside || return 1
+    commit_cap replacement
+    no_leak "${body%%$'\n'*}"
+    assert_rc 1 "the replacement completed the staged key"
+    assert_row betterleaks private-key id_key "replacement in the index" 2
+}
+
+test_real_staged_pgp_private_key_body_recovers_its_armor() {
+    need_real_tools
+    command -v gpg >/dev/null 2>&1 || skip_test "gpg not found"
+    command -v gpgconf >/dev/null 2>&1 || skip_test "gpgconf not found"
+    new_repo split_pgp || return 1
+    local pgp_home="$SANDBOX/gnupg" key="$SANDBOX/pgp-armored" begin end body sample rc=0
+    mkdir -m 700 -- "$pgp_home" || return 1
+    pgp_home="$(git_path "$pgp_home")" || return 1
+    GNUPGHOME="$pgp_home" gpg --batch --no-tty --pinentry-mode loopback --passphrase '' --quick-generate-key 'Bundle A test fixture' ed25519 sign 0 \
+        > /dev/null 2>&1 &&
+        GNUPGHOME="$pgp_home" gpg --batch --no-tty --pinentry-mode loopback --passphrase '' --armor --export-secret-keys >"$key" 2>/dev/null || rc=1
+    GNUPGHOME="$pgp_home" gpgconf --kill gpg-agent >/dev/null 2>&1 || return 1
+    [ "$rc" -eq 0 ] && [ -s "$key" ] || return 1
+    begin="$(head -n 1 "$key")" && end="$(tail -n 1 "$key")" && body="$(sed '1d;$d' "$key")" || return 1
+    sample="$(printf '%s\n' "$body" | awk 'NF { print; exit }')" || return 1
+    [ -n "$sample" ] || return 1
+    stage_file id.asc preface "$begin" "$end" || return 1
+    commit_cap armor
+    assert_passes_scanned armor
+    stage_file id.asc preface "$begin" "$body" "$end" || return 1
+    commit_cap pgp-body
+    no_leak "$sample"
+    assert_rc 1 "the staged PGP body is blocked with its armor"
+    assert_row betterleaks private-key id.asc "armor from the staged blob" 2
+}
+
+test_real_putty_private_addition_recovers_header_but_public_edit_passes() {
+    need_real_tools
+    new_repo split_putty || return 1
+    local header='PuTTY-User-Key-File-3: ssh-ed25519' meta='Encryption: none' public='Public-Lines: 1' private='Private-Lines: 2'
+    stage_file id.ppk "$header" "$meta" "$public" publicsample "$private" firstprivate 'Private-MAC: sample' || return 1
+    gitx commit -q --no-verify -m "synthetic header fixture" || return 1
+    stage_file id.ppk "$header" "$meta" 'Public-Lines: 2' publicsample anotherpublic "$private" firstprivate 'Private-MAC: sample' || return 1
+    commit_cap public-edit
+    assert_passes_scanned public-edit
+    stage_file id.ppk "$header" "$meta" 'Public-Lines: 2' publicsample anotherpublic "$private" firstprivate secondprivate 'Private-MAC: sample' || return 1
+    commit_cap private-addition
+    assert_rc 1 "adding a private body line restores the PuTTY header"
+    assert_row betterleaks putty-private-key id.ppk "PuTTY header from the staged blob"
+}
+
+test_real_a_public_certificate_body_inside_its_frame_passes() {
+    need_real_tools
+    command -v ssh-keygen >/dev/null 2>&1 || skip_test "ssh-keygen not found"
+    command -v openssl >/dev/null 2>&1 || skip_test "openssl not found"
+    new_repo split_certificate || return 1
+    local key="$SANDBOX/cert-key" cert="$SANDBOX/cert.pem" config="$SANDBOX/cert.cnf" begin end body
+    ssh-keygen -q -t rsa -b 2048 -m PEM -N '' -f "$key" >/dev/null 2>&1 || return 1
+    printf '%s\n' '[req]' 'prompt = no' 'distinguished_name = dn' '[dn]' 'CN = fixture' >"$config" || return 1
+    openssl req -new -x509 -key "$key" -config "$config" -days 1 -out "$cert" >/dev/null 2>&1 || return 1
+    begin="$(head -n 1 "$cert")" && end="$(tail -n 1 "$cert")" && body="$(sed '1d;$d' "$cert")" || return 1
+    stage_file public.pem "$begin" "$end" || return 1
+    commit_cap certificate-frame
+    assert_passes_scanned certificate-frame
+    stage_file public.pem "$begin" "$body" "$end" || return 1
+    commit_cap certificate-body
+    assert_passes_scanned certificate-body
+}
+
 run_file_tests

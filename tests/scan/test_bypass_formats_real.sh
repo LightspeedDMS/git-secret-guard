@@ -539,7 +539,9 @@ test_real_staged_pgp_private_key_body_recovers_its_armor() {
     command -v gpgconf >/dev/null 2>&1 || skip_test "gpgconf not found"
     new_repo split_pgp || return 1
     local pgp_home="$SANDBOX/gnupg" key="$SANDBOX/pgp-armored" begin end body sample rc=0
-    mkdir -m 700 -- "$pgp_home" || return 1
+    # ^ external NTFS refuses the mode change of mkdir -m 700 (Windows CI) => plain mkdir; gpg only warns about the permissions there
+    mkdir -- "$pgp_home" || return 1
+    chmod 700 -- "$pgp_home" || [ "$TEST_IS_WINDOWS" -eq 1 ] || return 1
     pgp_home="$(git_path "$pgp_home")" || return 1
     GNUPGHOME="$pgp_home" gpg --batch --no-tty --pinentry-mode loopback --passphrase '' --quick-generate-key 'Bundle A test fixture' ed25519 sign 0 \
         > /dev/null 2>&1 &&

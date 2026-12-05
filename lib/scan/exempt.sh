@@ -119,13 +119,13 @@ _head_file() {
 # ^ invariant exempt_load fills GSG_EXCLUDES and the work dir copies of HEAD's betterleaks files; rc 1 = block, message already printed
 exempt_load() {
     local work="$1"
-    GSG_EXCLUDES=()
-    _load_ignore_file "$work" || return 1
+    exempt_load_paths_only "$work" || return 1
     _load_gitleaks_files "$work"
 }
 
-_load_ignore_file() {
+exempt_load_paths_only() {
     local work="$1" blob="$1/ignore-head" rows rc
+    GSG_EXCLUDES=()
     _head_file "$GSG_IGNORE_FILE" "$blob"
     rc=$?
     if [ "$rc" -ge 2 ]; then return 1; fi
@@ -250,9 +250,9 @@ exempt_extract_paths() {
         staged_new_paths -- "$GSG_IGNORE_ONLY" >>"$records" 2>/dev/null || return 1
     fi
     if [ ! -s "$records" ]; then return 0; fi
-    local -a occupied=("$dir"/gsg-commit-paths.*)
+    local -a occupied=("$dir/$GSG_PATHS_SCAN_NAME".*)
     for ((i = 0; i <= ${#occupied[@]}; i++)); do
-        file="$dir/gsg-commit-paths.$i"
+        file="$dir/$GSG_PATHS_SCAN_NAME.$i"
         if [ ! -e "$file" ] && [ ! -L "$file" ]; then
             GSG_PATH_SCAN_FILE="$file"
             break
@@ -335,7 +335,7 @@ exempt_report_exclusions() {
     GSG_EXEMPTED=$((all - kept))
     printf '%s: %s staged file(s) excluded by %s\n' "$GSG_NAME" "$((all - kept))" "$GSG_IGNORE_FILE" >&2
     if [ "$kept" -eq 0 ]; then
-        local detail="nothing else in this commit was scanned"
+        local detail="no other staged content or file name was scanned"
         if [ -n "${GSG_PATH_SCAN_FILE:-}" ]; then detail="eligible staged paths are still scanned"; fi
         printf '%s: WARNING: every staged file with added lines is excluded by %s; %s\n' "$GSG_NAME" "$GSG_IGNORE_FILE" "$detail" >&2
     fi

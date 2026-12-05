@@ -95,11 +95,11 @@ report_reminder_failed() {
 
 GSG_REPORT_MAX_FINGERPRINTS=10
 
-# ^ invariant $1 = the sorted rows file, $2 = "" or message; prints fixed words and the scanner, rule, file and line fields of the rows, never a value
+# ^ invariant $1 = the sorted rows file, $2 = "", staged, message or identity; prints fixed words and fields of the rows, never a value
 # ^ invariant at most GSG_REPORT_MAX_FINGERPRINTS fingerprint lines and one "... and N more" line; no icon, no escape sequence; --no-verify is printed after
 # ^ why skip, not guess, the fingerprint when the line is "?", the path has "?" or "\", or it is a root ignore file; the row may not match betterleaks
 _report_guidance() {
-    awk -F'\t' -v mode="${2:-}" -v max_fp="$GSG_REPORT_MAX_FINGERPRINTS" '
+    awk -F'\t' -v mode="${2:-}" -v identity_mode="$GSG_IDENTITY_SCOPE" -v max_fp="$GSG_REPORT_MAX_FINGERPRINTS" '
         $6 == "path" { paths = 1; next }
         $1 == "trufflehog" { tf = 1 }
         $1 == "betterleaks" {
@@ -113,6 +113,8 @@ _report_guidance() {
                 print "  1. Write the message again without the value, and rotate a real credential."
                 print "  2. A false positive that must stay in the message: put the marker of every scanner that reports the line on that same line"
                 print "     (trufflehog: trufflehog:ignore, betterleaks: betterleaks:allow). The marker stays in the commit message."
+            } else if (mode == identity_mode) {
+                print "  Remove the value from the author or committer identity and rotate any real credential."
             } else if (tf || bl || !paths) {
                 print "  1. A real credential: remove it from the change and rotate it. Nothing below is for a real credential."
                 print "  2. A false positive or a test value, one line: put the marker of every scanner that reports the line on that same line."
@@ -198,10 +200,14 @@ _report_path_rows() {
 report_results() {
     local work="${1:-}" rows errs n heading="in lines this commit adds" shown=""
     case "${2:-}" in
-        "") ;;
+        "" | "$GSG_STAGED_SCOPE") ;;
         message)
             heading="in the commit message"
             shown="commit message"
+            ;;
+        "$GSG_IDENTITY_SCOPE")
+            heading="in the commit identity"
+            shown="commit identity"
             ;;
         *)
             printf '%s: internal error: unknown report mode [%s]; failing closed\n' "$GSG_NAME" "${2//[^[:print:]]/?}" >&2

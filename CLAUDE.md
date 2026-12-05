@@ -1,7 +1,8 @@
 # git-secret-guard: project notes
 
 Bash only (no Python/Node). A git config hook (`hook.git-secret-guard.*`, git >= 2.54, events `pre-commit` and `commit-msg`) runs trufflehog and
-betterleaks on the lines each commit adds and on its message; `bin/git-secret-guard` installs it. Issues: GitHub LightspeedDMS/git-secret-guard.
+betterleaks on added lines, new file paths, the commit message and the author and committer identities. `bin/git-secret-guard` installs it.
+Issues are tracked in LightspeedDMS/git-secret-guard on GitHub.
 This file is an index: each topic states what must not break and links the doc holding the detail. Read that doc's
 **Maintainer notes** before changing the area, and put new internals there, not here.
 
@@ -86,7 +87,8 @@ This file is an index: each topic states what must not break and links the doc h
   rule always runs, a second `--enable-rule` run when HEAD has a config: [scan.md#limits](docs/scan.md#limits).
 - **PII rules:** `pii-*` rules in `lib/scan/betterleaks-rule.toml`, offline (Luhn and mod-97 are rule `filter` expressions, never the
   `validate` key); a HEAD `.gitleaks.toml` turns them off; samples in tests and docs are built from fragments, never written as a literal,
-  and a new rule means scanning the tree with that rule file too: [scan.md#pii-rules](docs/scan.md#pii-rules).
+  and a new rule means scanning the tree with that rule file too. Add every new `pii-*` rule ID to `GSG_BETTERLEAKS_PII_RULES`
+  to exclude it from both forms of the identity scan. [scan.md#pii-rules](docs/scan.md#pii-rules).
 - **Credential rules:** ours in `lib/scan/betterleaks-rule.toml` only for a shape a real-scanner test shows both scanners miss (ours on the
   same value can leave out a generic built-in finding), offline, tested in `tests/scan/test_bypass_formats_real.sh` with seeded `det_chars` samples (a random one
   can fall under an entropy filter): [scan.md#credential-rules](docs/scan.md#credential-rules).
@@ -94,16 +96,23 @@ This file is an index: each topic states what must not break and links the doc h
   never depends on the reminder: [scan.md#the-coverage-reminder](docs/scan.md#the-coverage-reminder),
   [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). **The `commit-msg` run** (the hook has one argument, the message file) comes
   before `run_reminder` and `REMINDER_READY`, prints nothing when clean (the pass line stays the only line; HEAD's betterleaks files are
-  announced as in the lines run), starts no reminder, applies no path exemption, and skips text below a cut line only when it equals git's own
-  `git diff --cached` against HEAD or HEAD^ byte for byte (the work tree part of `-v -v` is always scanned):
+  announced as in the lines run), and starts no reminder. It scans the final staged diff and identity only when `GIT_INDEX_FILE` is set.
+  HEAD's `.secret-scan-ignore` applies to staged paths. The message and identity are scanned independently of path exemptions.
+  The staged and identity scope directories and the path input name are shared by the hook, the Betterleaks bundle and the report
+  through `lib/core/common.sh`. In a merge, only names new to every parent are scanned; a key body the merge adds inside a frame
+  from the parents brings in those inherited delimiters at their staged line numbers.
+  The message scan skips text below a cut line only when it equals git's own `git diff --cached` against HEAD or HEAD^ byte for byte
+  (the work tree part of `-v -v` is always scanned).
   [scan.md#the-commit-message](docs/scan.md#the-commit-message),
   [scan.md#the-commit-msg-event](docs/scan.md#the-commit-msg-event).
 - **A commit cannot mute itself:** exemptions and betterleaks config come from HEAD only, root ignore files are renamed, built-in-rule status
   is judged by betterleaks' behaviour, never by parsing TOML: [exemptions.md#maintainer-notes](docs/exemptions.md#maintainer-notes).
 - **Extraction:** added line N stays at line N (never count scan-tree lines); fixed diff flags and `-c` pins (new keys into
-  `tests/scan/test_inherited_config.sh`): [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). Every diff is `diff-tree -M` of `write-tree` against
-  HEAD with `GIT_INDEX_FILE` missing (`staged_trees_init`), never `diff --cached` (git reads the work tree file); tests use `touch -d` old
-  mtimes. Pathspecs `:(exclude,top,glob)` with two diffs, `GIT_NO_REPLACE_OBJECTS=1`, the `GIT_*_PATHSPECS` unset:
+  `tests/scan/test_inherited_config.sh`). The ordinary patch is `diff-tree -M` of `write-tree` against HEAD. With `MERGE_HEAD`,
+  the patch is `git diff -c` of the staged tree against HEAD and every merge parent, with only all-plus rows scanned.
+  Both use tree objects with `GIT_INDEX_FILE` pointed at a missing file. Tests use `touch -d` old mtimes.
+  Pathspecs `:(exclude,top,glob)` with two diffs, `GIT_NO_REPLACE_OBJECTS=1`, the `GIT_*_PATHSPECS` unset:
+  [scan.md#maintainer-notes](docs/scan.md#maintainer-notes),
   [exemptions.md](docs/exemptions.md) (table and maintainer notes).
 - **Git LFS:** the hook never runs git-lfs; a pointer is known by content exactly as git-lfs decodes it, never by `.gitattributes`;
   the object comes from git config only (never `.lfsconfig`), size and SHA-256 are checked on the scanned copy, and every failure or `ext-`

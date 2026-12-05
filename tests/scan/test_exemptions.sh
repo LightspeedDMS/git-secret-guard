@@ -418,6 +418,8 @@ test_no_union_warning_while_part_of_the_tree_is_still_scanned() {
     assert_rc 0 "allowed"
     assert_not_contains "$ERR" "together exempt" "lib/ is still tracked and scanned"
     assert_contains "$ERR" "WARNING: every staged file with added lines is excluded" "but this commit scanned nothing"
+    assert_contains "$ERR" $'\n'"git-secret-guard: WARNING: every staged file with added lines is excluded by .secret-scan-ignore; no other staged content or file name was scanned"$'\n' \
+        "the warning claims only staged content and names, never the message or identity"
     stage_file lib/b.py "changed $MARKER"
     stage_file src/a.py "again $MARKER"
     commit_cap "mixed"
@@ -631,6 +633,36 @@ test_a_commit_holding_both_a_root_ignore_file_and_its_committed_name_blocks() {
         assert_contains "$ERR" "betterleaks: scan wrapper failed internally (exit 1)" "the hook names the failed wrapper"
         assert_not_contains "$ERR" "no findings" "no pass line"
         no_leak "$MARKER"
+    done
+}
+
+test_merge_exclusion_diagnostics_count_only_files_with_merge_added_lines() {
+    local scenario
+    for scenario in inherited mixed all; do
+        begin "merge-exclusions-$scenario" || return 1
+        commit_ignore_file 'fixtures/** # harmless test data' || return 1
+        gitx checkout -qb upstream && stage_file fixtures/inherited.txt upstream && stage_file incoming.txt upstream &&
+            gitx commit -q --no-verify -m upstream || return 1
+        gitx checkout -q main && stage_file local.txt local && gitx commit -q --no-verify -m local || return 1
+        gitx merge -q --no-commit upstream >/dev/null 2>&1 || return 1
+        if [ "$scenario" != inherited ]; then stage_file fixtures/new.txt added || return 1; fi
+        if [ "$scenario" = mixed ]; then stage_file ordinary.txt added || return 1; fi
+        commit_cap merge
+        assert_rc 0 "$scenario merge finishes" || return 1
+        case "$scenario" in
+            inherited)
+                assert_eq "$ERR" "git-secret-guard: no added lines to scan" "inherited exempt paths do not count"
+                ;;
+            mixed)
+                assert_contains "$ERR" "1 staged file(s) excluded by .secret-scan-ignore" "only the merge-added exempt path counts"
+                assert_not_contains "$ERR" "WARNING: every staged file with added lines" "the ordinary new path was kept"
+                ;;
+            all)
+                assert_contains "$ERR" "1 staged file(s) excluded by .secret-scan-ignore" "only the merge-added exempt path counts"
+                assert_contains "$ERR" "WARNING: every staged file with added lines" "inherited nonexempt paths do not suppress the warning"
+                assert_eq "${ERR##*$'\n'}" "git-secret-guard: no added lines to scan (1 file exempted)" "the pass line uses the same selection"
+                ;;
+        esac
     done
 }
 

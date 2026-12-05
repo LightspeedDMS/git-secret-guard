@@ -2,9 +2,9 @@
 
 [![tests](https://github.com/LightspeedDMS/git-secret-guard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/LightspeedDMS/git-secret-guard/actions/workflows/tests.yml?query=branch%3Amain)
 
-A machine-wide git hook that blocks commits containing secrets. It scans the lines, file paths and message a commit adds
-with [trufflehog](https://github.com/trufflesecurity/trufflehog) and
-[betterleaks](https://github.com/betterleaks/betterleaks) before it is created; any finding blocks the commit.
+A machine-wide git hook that scans staged changes, added file paths, commit messages, and author and committer identities
+for secrets. Findings from either scanner block the commit.
+[TruffleHog](https://github.com/trufflesecurity/trufflehog) · [Betterleaks](https://github.com/betterleaks/betterleaks) · [Scan coverage and limits](docs/scan.md#limits).
 
 - **Global and additive.** It is a git config-based hook (git 2.54+), so it covers every repository, including ones cloned
   later, and runs alongside the hooks a repository brings (husky, the pre-commit framework, `.git/hooks`).
@@ -97,8 +97,8 @@ Details: [docs/exemptions.md](docs/exemptions.md).
   ([SmartGit](docs/smartgit.md), [GitHub Desktop on Linux](docs/install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git)).
   `install` points SmartGit at a git 2.54 or newer and links GitHub Desktop on Linux by itself; `--dont-configure-smartgit`
   and `--dont-link-desktop-git` leave them as they are for one run.
-- Git runs no `pre-commit` hook for automatic merges, cherry-picks, rebases and `git am`, so their lines are not scanned, and no
-  `commit-msg` hook for reverts, cherry-picks, `git am`, `rebase -i` squash and fixup, tags and notes, so their messages are not.
+- Merge scans check added lines relative to every parent. Reverts, cherry-picks, `git am`, `rebase -i` picks, squash and fixup,
+  tags and notes fall outside these checks. [Coverage by Git command](docs/scan.md#the-commit-message).
 - Binary files, including UTF-16 text, are not scanned.
 - PII is blocked too (US SSN, credit cards, IBAN, phone numbers), with limits: cards and IBANs only when their checksum passes, bare or
   spaced SSNs and phone numbers only next to a keyword on the same line, no email addresses; a `.gitleaks.toml` at HEAD turns these

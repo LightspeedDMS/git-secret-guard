@@ -55,6 +55,18 @@ function check_path(p,    n, parts, i) {
     }
 }
 
+# ^ hazard a combined header has no mode => a gitlink's commit ID would reach git grep; only blob IDs are kept, a missing object is skipped
+function blob_ids(args,    cmd, rc, line, parts, kept) {
+    kept = ""
+    cmd = "printf '%s\\n'" args " | git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null"
+    while ((rc = (cmd | getline line)) > 0) {
+        split(line, parts, " ")
+        if (parts[2] == "blob") kept = kept " " parts[1]
+    }
+    if (close(cmd) != 0 || rc < 0) die("cannot check the staged object types for private key framing")
+    return kept
+}
+
 # ^ invariant the blob list uses full object IDs, not shell arguments derived from file names
 # ^ perf at most 64 blob IDs per grep; cat-file opens only blobs with a private-key header
 function flush_files(    slot, sha, args, cmd, rc, requested, framed) {
@@ -65,6 +77,7 @@ function flush_files(    slot, sha, args, cmd, rc, requested, framed) {
         requested[sha] = 1
         args = args " " sha
     }
+    if (args != "" && parents > 0) args = blob_ids(args)
     if (args != "") {
         cmd = "git grep --threads=1 --no-color --no-textconv -l -E -e " shq("^[[:blank:]]*" substr(key_begin, 2)) \
               " -e " shq(putty_begin) args " -- 2>/dev/null || test \"$?\" -eq 1"
@@ -79,9 +92,16 @@ function flush_files(    slot, sha, args, cmd, rc, requested, framed) {
     queued = 0
 }
 
-function finish_file() {
+function finish_file(    escaped) {
     if (out == "") return
-    if (close(out) != 0) die("write error on " clean(path))
+    if (!count_only && close(out) != 0) die("write error on " clean(path))
+    if (merge_counts != "") {
+        escaped = path
+        gsub(/%/, "%25", escaped)
+        gsub(/\n/, "%0A", escaped)
+        printf "%d\t%s\n", nlines - file_first_line, escaped > merge_counts
+        wrote_merge_counts = 1
+    }
     out = ""
     if (ranges != "") {
         print range_start, outline > ranges
@@ -96,8 +116,10 @@ function start_file(    slash, d) {
     if (path in seen) die("file appears twice in the diff: " clean(path))
     seen[path] = 1
     nfiles++
+    file_first_line = nlines
     out = root "/" path
     outline = range_start = 0
+    if (count_only) return
     if (scratch != "" && !new_file && blob != "") {
         if (!scratch_ready && system("mkdir -- " shq(scratch)) != 0) die("cannot create the frame scratch directory")
         scratch_ready = 1
@@ -127,8 +149,10 @@ function add_line(text) {
             range_start = lineno
         }
     }
-    while (outline < lineno - 1) { print "" > out; outline++ }
-    print text > out
+    if (!count_only) {
+        while (outline < lineno - 1) { print "" > out; outline++ }
+        print text > out
+    }
     outline = lineno
     nlines++
 }
@@ -201,12 +225,54 @@ function merge_key_frames(file, last_added, last_frame, frames, header,    dest,
         die("cannot replace the framed scan file")
 }
 
+function range_count(range,    parts) {
+    if (substr(range, 2) !~ /^[0-9]+(,[0-9]+)?$/) die("unparsable combined hunk range")
+    split(substr(range, 2), parts, ",")
+    return (parts[2] == "" ? 1 : parts[2] + 0)
+}
+
+# ^ invariant only all-plus result lines are new to every parent; the result range supplies the staged line number and row count
+function combined_header(    i, result) {
+    if ($1 != marks || $(parents + 3) != marks) die("unparsable combined hunk header")
+    for (i = 1; i <= parents; i++) {
+        if (substr($(i + 1), 1, 1) != "-") die("missing parent range in combined hunk")
+        range_count($(i + 1))
+    }
+    result = $(parents + 2)
+    if (substr(result, 1, 1) != "+") die("missing result range in combined hunk")
+    new = range_count(result)
+    lineno = substr(result, 2) + 0
+    combined_active = 1
+}
+
+function combined_line(row,    prefix, deleted) {
+    if (substr(row, 1, 1) == "\\") return
+    prefix = substr(row, 1, parents)
+    deleted = (prefix ~ /-/)
+    if (length(prefix) != parents || prefix ~ /[^ +-]/ || (deleted && prefix ~ /\+/)) die("unexpected line inside a combined hunk")
+    if (!deleted) {
+        if (new <= 0) die("too many result lines in a combined hunk")
+        if (prefix !~ /[^+]/) add_line(substr(row, parents + 1))
+        lineno++
+        new--
+    }
+}
+
 BEGIN {
     root = ENVIRON["GSG_SCAN_DIR"]
     scratch = ENVIRON["GSG_EXTRACT_SCRATCH"]
     key_begin = "^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----"
     putty_begin = "^PuTTY-User-Key-File-[23]: "
-    if (root == "") die("GSG_SCAN_DIR is not set")
+    if (!count_only && root == "") die("GSG_SCAN_DIR is not set")
+    parents = ENVIRON["GSG_MERGE_PARENT_COUNT"] + 0
+    merge_counts = count_only ? "" : ENVIRON["GSG_MERGE_PATH_COUNTS"]
+    for (i = 0; parents > 0 && i <= parents; i++) marks = marks "@"
+}
+
+# ^ invariant deletion rows consume no result lines; the next hunk or file may begin only after the result range ends
+combined_active {
+    if (new == 0 && (index($0, marks " ") == 1 || $0 ~ /^diff --combined /)) combined_active = 0
+    else { combined_line($0); next }
 }
 
 (old > 0 || new > 0) {
@@ -218,14 +284,15 @@ BEGIN {
     next
 }
 
-/^diff --git / {
+/^diff --(git|combined) / {
     finish_file()
     path = blob = ""
     new_file = 0
     next
 }
 
-/^index [0-9a-f]+\.\.[0-9a-f]+( [0-7]+)?$/ {
+# ^ external a combined header lists every parent's ID before ".." and carries no mode; the staged ID follows ".."
+/^index [0-9a-f]+(,[0-9a-f]+)*\.\.[0-9a-f]+( [0-7]+)?$/ {
     split($2, ids, /\.\./)
     if ($3 == "" || $3 ~ /^100[0-7]+$/) {
         blob = ids[2]
@@ -257,7 +324,14 @@ BEGIN {
     next
 }
 
+/^@@@/ {
+    if (parents < 2) die("combined hunk without merge parents")
+    combined_header()
+    next
+}
+
 /^@@ / {
+    if (parents > 0) die("ordinary hunk in a combined diff")
     if ($0 !~ /^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/) die("unparsable hunk header")
     split($0, f, " ")
     split(substr(f[2], 2), o, ",")
@@ -270,10 +344,15 @@ BEGIN {
 
 END {
     if (!failed && (old > 0 || new > 0)) die("diff ended inside a hunk")
+    if (count_only) {
+        if (!failed) print nfiles + 0
+        exit
+    }
     if (!failed) {
         finish_file()
         flush_files()
     }
+    if (!failed && wrote_merge_counts && close(merge_counts) != 0) die("write error on the merge path counts")
     # ^ coupled lib/scan/extract.sh:extract_added_lines reads this file; written only after every scan file closed cleanly
     counts = ENVIRON["GSG_EXTRACT_COUNTS"]
     if (!failed && counts != "") {

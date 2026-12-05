@@ -602,4 +602,19 @@ test_an_lfs_path_over_200_characters_is_cut_and_the_full_name_is_not_printed() {
     assert_not_contains "$ERR" "${name:0:201}" "one more character than the cut is not there"
 }
 
+test_a_replaced_lfs_pointer_counts_only_the_merge_added_lines() {
+    begin lfs-merge-counts || return 1
+    enable_message_hook
+    local path='data/merge%0A.dat'
+    stage_file base.txt base && gitx commit -q --no-verify -m base || return 1
+    gitx checkout -qb upstream && printf 'upstream\n' >"$SANDBOX/merge-old" &&
+        lfs_stage "$path" "$SANDBOX/merge-old" && gitx commit -q --no-verify -m upstream || return 1
+    gitx checkout -q main && stage_file local.txt local && gitx commit -q --no-verify -m local || return 1
+    gitx merge -q --no-commit upstream >/dev/null 2>&1 || return 1
+    printf '\0binary replacement\n' >"$SANDBOX/merge-new" && lfs_stage "$path" "$SANDBOX/merge-new" || return 1
+    commit_cap merge
+    assert_rc 0 "the verified binary object leaves no merge additions to scan" || return 1
+    assert_eq "$ERR" "git-secret-guard: no added lines to scan" "the inherited pointer version line did not affect the count"
+}
+
 run_file_tests

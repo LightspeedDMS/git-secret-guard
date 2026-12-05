@@ -44,7 +44,8 @@ comparison:
    scanned`. This catches shapes no probe can, such as `**/*[!t]` plus `**/*t`, `**/[!a]*`, or a list of directories
    that covers the tree. It does not warn about patterns that exempt *most* of the tree.
 3. **This commit**. When every staged file with added lines is excluded, the warning starts with
-   `WARNING: every staged file with added lines is excluded`. If eligible path names remain, it says they are still scanned.
+   `WARNING: every staged file with added lines is excluded`. It ends with `no other staged content or file name was scanned`, or,
+   when eligible path names remain, says they are still scanned. The commit message and identity are still scanned at `commit-msg`.
 
 Every commit prints these warnings, even one that has nothing to scan:
 
@@ -117,8 +118,12 @@ either name; the finding names the rule that fires, which tells you the fingerpr
   repository's betterleaks rules and allowlists apply)` and `using .gitleaksignore from HEAD (its fingerprints suppress
   betterleaks findings)`. A `.gitleaksignore` of more than 20000 lines is a scanner error (`betterleaks: .gitleaksignore at
   HEAD has more than 20000 lines; nothing was scanned`) and blocks.
-- The commit message is scanned with these two files too (they are announced again by that run, after the pass line), but
-  `.secret-scan-ignore` does not apply to it: [the commit message](scan.md#the-commit-message).
+- `commit-msg` applies both Betterleaks files to the message and the final staged changes. It announces the files after the
+  pass line. `.secret-scan-ignore` applies only to the staged changes. [The commit message](scan.md#the-commit-message).
+- A successful final-index scan at `commit-msg` suppresses path-exemption warnings and counts. During a merge, `pre-commit`
+  counts only files with lines added relative to every parent. The warning that every staged file was excluded uses the same set.
+- The author and committer identities use the shipped credential policy across repositories, independent of these exemptions.
+  [The commit identity](scan.md#the-commit-identity).
 - **The `aws-access-key-id` rule is not part of your config and cannot be switched off by it.** betterleaks 1.9.0 reports
   an AWS key ID only together with its secret key, so git-secret-guard ships a rule for a lone ID (see
   [the scan](scan.md#limits)); AWS's documented example ID and

@@ -294,4 +294,222 @@ test_real_a_head_gitleaksignore_applied_to_a_merge_message_is_announced() {
     no_leak "$(fake_aws_key)"
 }
 
+stage_from_hookdir() {
+    printf '#!/bin/sh\ncp %q generated.txt && git add generated.txt\n' "$SANDBOX/payload" >.git/hooks/pre-commit &&
+        chmod 755 .git/hooks/pre-commit
+}
+
+test_real_a_file_added_by_the_hookdir_pre_commit_is_scanned_at_its_added_line() {
+    begin_real late-stage || return 1
+    local key before
+    gitx commit -q --no-verify --allow-empty -m base || return 1
+    before="$(gitx rev-parse HEAD)" && key="$(fake_aws_key)" || return 1
+    printf 'header\naws_access_key_id = %s\n' "$key" >"$SANDBOX/payload" &&
+        stage_from_hookdir && stage_file notes.txt harmless || return 1
+    commit_cap benign
+    no_leak "$key"
+    assert_rc 1 "the final staged tree blocks" || return 1
+    assert_contains "$ERR" "generated.txt:2" "the added line keeps its file and line number"
+    assert_eq "$(gitx rev-parse HEAD)" "$before" "HEAD is unchanged"
+}
+
+test_real_a_clean_and_an_exempt_file_staged_by_the_hookdir_pre_commit_pass() {
+    begin_real late-clean || return 1
+    stage_file base.txt one && gitx commit -q --no-verify -m base || return 1
+    printf 'clean content\n' >"$SANDBOX/payload" && stage_from_hookdir && stage_file notes.txt harmless || return 1
+    commit_cap benign
+    assert_rc 0 "a late clean file passes" || return 1
+    assert_pass_line_only "$ERR" "only the first event prints a pass line"
+    assert_eq "$(gitx show HEAD:generated.txt)" "clean content" "the clean file was committed"
+
+    local key
+    key="$(fake_aws_key)" || return 1
+    stage_file .secret-scan-ignore 'generated.txt # fixture' && gitx commit -q --no-verify -m exemptions || return 1
+    printf 'aws_access_key_id = %s\n' "$key" >"$SANDBOX/payload" && stage_file notes.txt updated || return 1
+    commit_cap benign
+    no_leak "$key"
+    assert_rc 0 "the final index scan honors the HEAD path exemption" || return 1
+    if ! gitx show HEAD:generated.txt | grep -Fq -- "$key"; then fail "the hookdir file did not reach HEAD"; fi
+}
+
+test_real_commit_msg_scans_staged_changes_when_pre_commit_is_disabled() {
+    begin_real missing-pre-commit || return 1
+    local token
+    token="$(fake_github_token)" && stage_file secret.txt "github_token = $token" || return 1
+    run_cap gitx -c hook.pre-commit.enabled=false commit -q -m benign
+    no_leak "$token"
+    assert_rc 1 "a final staged finding blocks with only commit-msg enabled" || return 1
+    assert_contains "$ERR" "secret.txt:1" "the finding names the staged file"
+    assert_contains "$ERR" "Github (match)  secret.txt:1" "trufflehog scanned the second input"
+    if has_head; then fail "a commit was created"; fi
+}
+
+test_real_a_merge_can_bring_in_a_secret_already_in_a_parent() {
+    begin_real merge-inherited || return 1
+    local key before
+    key="$(fake_aws_key)" && stage_file shared.txt top a b c d e f g bottom && gitx commit -q --no-verify -m base || return 1
+    gitx checkout -qb upstream && stage_file inherited.txt "aws_access_key_id = $key" &&
+        stage_file shared.txt "aws_access_key_id = $key" a b c d e f g bottom &&
+        gitx commit -q --no-verify -m upstream || return 1
+    gitx checkout -q main && stage_file shared.txt top a b c d e f g local && gitx commit -q --no-verify -m local || return 1
+    before="$(gitx rev-parse HEAD)" || return 1
+    run_cap gitx merge -q --no-ff -m merge upstream
+    no_leak "$key"
+    assert_rc 0 "an automatic merge permits lines inherited from upstream" || return 1
+    if ! gitx show HEAD:inherited.txt | grep -Fq -- "$key"; then fail "the upstream file did not reach HEAD"; fi
+    if ! gitx show HEAD:shared.txt | grep -Fq -- "$key"; then fail "the upstream line in the shared file did not reach HEAD"; fi
+    gitx checkout -qb pending "$before" && gitx merge -q --no-ff --no-commit upstream >/dev/null 2>&1 || return 1
+    commit_cap merge
+    no_leak "$key"
+    assert_rc 0 "git commit can finish the pending merge with the same inherited lines"
+}
+
+test_real_an_octopus_merge_considers_every_parent() {
+    begin_real merge-octopus || return 1
+    local key
+    key="$(fake_aws_key)" && stage_file base.txt base && gitx commit -q --no-verify -m base || return 1
+    gitx checkout -qb left && stage_file left.txt clean && gitx commit -q --no-verify -m left || return 1
+    gitx checkout -q main && gitx checkout -qb right && stage_file right.txt "aws_access_key_id = $key" &&
+        gitx commit -q --no-verify -m right || return 1
+    gitx checkout -q main && stage_file local.txt clean && gitx commit -q --no-verify -m local || return 1
+    run_cap gitx merge -q --no-ff -m octopus left right
+    no_leak "$key"
+    assert_rc 0 "a line inherited from the third parent passes" || return 1
+    if ! gitx show HEAD:right.txt | grep -Fq -- "$key"; then fail "the third parent's file did not reach HEAD"; fi
+    gitx rev-parse --verify 'HEAD^3' >/dev/null || return 1
+}
+
+test_real_commit_msg_blocks_a_secret_added_in_a_merge_conflict_resolution() {
+    begin_real merge-resolution || return 1
+    stage_file conflict.txt base && gitx commit -q --no-verify -m base || return 1
+    gitx checkout -qb upstream && stage_file conflict.txt upstream && gitx commit -q --no-verify -m upstream || return 1
+    gitx checkout -q main && stage_file conflict.txt local && gitx commit -q --no-verify -m local || return 1
+    local before key
+    before="$(gitx rev-parse HEAD)" && key="$(fake_aws_key)" || return 1
+    run_cap gitx merge -q --no-commit upstream
+    assert_rc 1 "fixture has a merge conflict" || return 1
+    stage_file conflict.txt resolved "aws_access_key_id = $key" || return 1
+    run_cap gitx -c hook.pre-commit.enabled=false commit -q -m resolved
+    no_leak "$key"
+    assert_rc 1 "commit-msg blocks the new resolution line" || return 1
+    assert_contains "$ERR" "conflict.txt:2" "the resolution finding keeps its staged line"
+    assert_eq "$(gitx rev-parse HEAD)" "$before" "the merge was not committed"
+}
+
+test_real_commit_msg_blocks_a_secret_edited_into_a_pending_clean_merge() {
+    begin_real merge-edit || return 1
+    stage_file base.txt base && gitx commit -q --no-verify -m base || return 1
+    gitx checkout -qb upstream && stage_file upstream.txt original && gitx commit -q --no-verify -m upstream || return 1
+    gitx checkout -q main && stage_file local.txt harmless && gitx commit -q --no-verify -m local || return 1
+    gitx merge -q --no-commit upstream >/dev/null 2>&1 || return 1
+    local before key
+    before="$(gitx rev-parse HEAD)" && key="$(fake_aws_key)" || return 1
+    stage_file upstream.txt original "aws_access_key_id = $key" || return 1
+    run_cap gitx -c hook.pre-commit.enabled=false commit -q -m merge
+    no_leak "$key"
+    assert_rc 1 "commit-msg blocks a line added after the clean merge" || return 1
+    assert_contains "$ERR" "upstream.txt:2" "the edit finding keeps its staged line"
+    assert_eq "$(gitx rev-parse HEAD)" "$before" "the merge was not committed"
+}
+
+# ^ invariant args = detector, location, label; a non-digit or the end must follow the location, :1 never matches :10
+assert_finding_at() {
+    local end='([^0-9]|$)'
+    [[ $ERR =~ \ $1\ \(match\)\ +"$2"$end ]] || fail "$3: no $1 finding at $2; output starts [${ERR:0:300}]"
+}
+
+test_real_a_merge_that_adds_a_key_body_inside_an_inherited_frame_blocks_but_an_inherited_key_passes() {
+    begin_real merge-frame || return 1
+    command -v ssh-keygen >/dev/null 2>&1 || skip_test "ssh-keygen not found"
+    ssh_key_parts merge-key || return 1
+    stage_file id_key preface "$KEY_BEGIN" "$KEY_END" tail && stage_file shared.txt top && gitx commit -q --no-verify -m base || return 1
+    gitx checkout -qb upstream && stage_file shared.txt top "$KEY_BEGIN" "$KEY_BODY" "$KEY_END" &&
+        gitx commit -q --no-verify -m upstream || return 1
+    gitx checkout -q main && stage_file local.txt harmless && gitx commit -q --no-verify -m local || return 1
+    gitx merge -q --no-commit upstream >/dev/null 2>&1 || return 1
+    stage_file shared.txt top "$KEY_BEGIN" "$KEY_BODY" "$KEY_END" after || return 1
+    commit_cap merge-inherited
+    no_leak "${KEY_BODY%%$'\n'*}"
+    assert_rc 0 "a key inherited from a parent and an edit outside its frame pass" || return 1
+    gitx checkout -qb pending HEAD^1 && gitx merge -q --no-commit upstream >/dev/null 2>&1 || return 1
+    stage_file id_key preface "$KEY_BEGIN" "$KEY_BODY" "$KEY_END" tail || return 1
+    commit_cap merge-body
+    no_leak "${KEY_BODY%%$'\n'*}"
+    assert_rc 1 "a body the merge adds inside the parents' frame blocks" || return 1
+    assert_finding_at private-key id_key:2 "the frame comes from the staged blob at its own line"
+}
+
+test_real_a_merge_scans_only_the_file_names_it_adds() {
+    begin_real merge-names || return 1
+    local token key
+    token="$(fake_github_token)" && key="$(fake_aws_key)" || return 1
+    stage_file base.txt base && gitx commit -q --no-verify -m base || return 1
+    gitx checkout -qb upstream && stage_file "token_$token.txt" harmless && gitx commit -q --no-verify -m upstream || return 1
+    gitx checkout -q main && stage_file local.txt harmless && gitx commit -q --no-verify -m local || return 1
+    run_cap gitx merge -q --no-ff -m merge upstream
+    no_leak "$token"
+    assert_rc 0 "a name that only comes from a parent passes" || return 1
+    gitx checkout -qb pending HEAD^1 && gitx merge -q --no-commit upstream >/dev/null 2>&1 || return 1
+    stage_file "keys/aws_access_key_id=$key" harmless || return 1
+    commit_cap merge-name
+    no_leak "$key"
+    no_leak "$token"
+    assert_rc 1 "a name the merge adds is scanned" || return 1
+    assert_finding_at aws-access-key-id "paths of this commit:1" "only the merge-added name is in the path input"
+}
+
+test_real_a_merge_that_changes_a_gitlink_still_scans_its_text() {
+    begin_real merge-gitlink || return 1
+    local first
+    stage_file text.txt one && gitx commit -q --no-verify -m base || return 1
+    first="$(gitx rev-parse HEAD)" && gitx update-index --add --cacheinfo "160000,$first,sub" && gitx commit -q --no-verify -m sub || return 1
+    gitx checkout -qb upstream && stage_file up.txt clean && gitx commit -q --no-verify -m upstream || return 1
+    gitx checkout -q main && stage_file local.txt clean && gitx commit -q --no-verify -m local || return 1
+    gitx merge -q --no-commit upstream >/dev/null 2>&1 || return 1
+    gitx update-index --cacheinfo "160000,$(printf '%040d' 1),sub" && stage_file text.txt one two || return 1
+    commit_cap merge-gitlink
+    assert_rc 0 "a merge moving a gitlink to a commit not in this repository passes" || return 1
+    assert_pass_line_only "$ERR" "the frame lookup never reads the gitlink's commit"
+}
+
+test_real_the_commit_msg_rescan_covers_frames_and_names_staged_by_the_hookdir() {
+    begin_real late-frame-name || return 1
+    command -v ssh-keygen >/dev/null 2>&1 || skip_test "ssh-keygen not found"
+    local key before
+    ssh_key_parts late-key && key="$(fake_aws_key)" || return 1
+    stage_file id_key preface "$KEY_BEGIN" "$KEY_END" && gitx commit -q --no-verify -m frame || return 1
+    before="$(gitx rev-parse HEAD)" || return 1
+    printf '%s\n' preface "$KEY_BEGIN" "$KEY_BODY" "$KEY_END" >"$SANDBOX/payload" || return 1
+    printf '#!/bin/sh\ncp %q id_key && git add id_key\n' "$SANDBOX/payload" >.git/hooks/pre-commit && chmod 755 .git/hooks/pre-commit || return 1
+    stage_file notes.txt harmless || return 1
+    commit_cap late-body
+    no_leak "${KEY_BODY%%$'\n'*}"
+    assert_rc 1 "a body the hookdir stages inside the frame blocks at commit-msg" || return 1
+    assert_finding_at private-key id_key:2 "the commit-msg rescan restores the frame" || return 1
+    printf '#!/bin/sh\nmkdir -p keys && : >%q && git add keys\n' "keys/aws_access_key_id=$key" >.git/hooks/pre-commit || return 1
+    gitx reset -q && stage_file notes.txt harmless || return 1
+    commit_cap late-name
+    no_leak "$key"
+    assert_rc 1 "a credential-shaped name the hookdir stages blocks at commit-msg" || return 1
+    assert_finding_at aws-access-key-id "paths of this commit:1" "the commit-msg rescan scans the late name" || return 1
+    assert_eq "$(gitx rev-parse HEAD)" "$before" "HEAD is unchanged"
+}
+
+test_real_identity_and_added_names_are_distinct_inputs() {
+    begin_real identity-names || return 1
+    local token key
+    token="$(fake_github_token)" && key="$(fake_aws_key)" || return 1
+    stage_file identity harmless && stage_file "keys/aws_access_key_id=$key" harmless || return 1
+    run_cap gitx -c hook.pre-commit.enabled=false -c "user.name=github_token $token" commit -q -m ident
+    no_leak "$token"
+    no_leak "$key"
+    assert_rc 1 "the identity and the name both block" || return 1
+    assert_contains "$ERR" "potential secret(s) in the commit identity" "the identity has its own report" || return 1
+    assert_finding_at github-pat "commit identity:1" "the author line is labelled as the identity" || return 1
+    assert_finding_at aws-access-key-id "paths of this commit:2" "the name after the path identity is labelled as a path" || return 1
+    if [[ $ERR =~ \(match\)\ +identity:1 ]]; then fail "the staged file named identity was reported"; return 1; fi
+    assert_not_contains "$ERR" "gsg-commit-paths" "the path input keeps its public label" || return 1
+    if has_head; then fail "a commit was created"; fi
+}
+
 run_file_tests

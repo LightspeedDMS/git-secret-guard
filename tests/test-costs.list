@@ -70,6 +70,7 @@ test_hook 119 20
 test_hook_libraries - 3
 test_hook_signals - 33
 test_hookspath 250 13
+test_identity_real - 38
 test_inherited_config - 2
 test_install 423 24
 test_install_adopt 112 6

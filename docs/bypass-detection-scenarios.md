@@ -102,6 +102,8 @@ A key with no shape of its own (no prefix) written bare is a Hook gap: a rule fo
 | A40 | Weights & Biases key (40 hex, no prefix) | Block | Hook (`.env`: built-in `weights-and-biases-api-key`, trufflehog `WeightsAndBiases`; code: `generic-api-key`); Hook gap (bare) |
 | A41 | Pinecone key, `pcsk_` and the legacy UUID | Block | Hook (`pcsk_`: built-in `pinecone-api-key.2`, trufflehog `Pinecone`; a legacy UUID after a `pinecone` name: built-in `pinecone-api-key.1`; in a client call: `generic-api-key`); Hook gap (a legacy UUID bare) |
 | A42 | Azure OpenAI key (32 hex or 84 characters, no prefix) | Block | Hook (our rules: `azure-openai-api-key` for `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_KEY` and `AzureOpenAI(api_key=...)`, `azure-openai-api-key-header` for an `api-key` header near an Azure endpoint; trufflehog `AzureOpenAI` in the client call); Hook gap (bare) |
+| A43 | Credential in a file staged by the repository's own `pre-commit` hook (#107) | Block | `commit-msg` scans the final staged diff (`test_message_real.sh`) |
+| A44 | Credential in the author or committer identity (#109) | Block | `commit-msg` checks the two identity lines with credential rules (`test_identity_real.sh`) |
 
 ## B. False positives and noise
 

@@ -121,6 +121,12 @@ This file is an index: each topic states what must not break and links the doc h
 - **Install order:** refusable checks before any lasting change, state before config, unset `core.hooksPath` last, uninstall restores it
   first; our scanner files are known by hash (recorded, or a kept file equal to the lock's binary-hash column); `/etc/os-release` is data:
   [install.md#maintainer-notes](docs/install.md#maintainer-notes).
+- **Folders install runs programs from** (#101: staging, takeover check, source build, Desktop check) come only from `gsg_exec_dir` of
+  `lib/core/state.sh`: a per-run folder in the state dir (never one inside `TMPDIR` or `/tmp`, links resolved), else `TMPDIR` with a note, a
+  check program run there first (a `#!` script; `whoami.exe` on Windows); made in install's own shell (never inside `$(...)`), its name recorded
+  before its `mkdir`; `gsg_exec_drop` forgets it only after `rm` succeeded; the EXIT trap is `install_exit` (`install_cleanup` runs
+  `gsg_exec_cleanup`, `gsg_exec_prune` runs last and only after a good lock release; a folder left or a lock kept turns status 0 into 1):
+  [install.md#what-install-does](docs/install.md#what-install-does).
 - **One verdict, git's:** `status` and doctor share `hooklist_probe_line` (a bare repo written by hand, never `git init`; one `git hook list` per
   event of `GSG_HOOK_EVENTS`, `pre-commit` and `commit-msg`); `status` exits 1 on any `MISMATCH`/`MISSING`, also a missing or disabled `commit-msg`;
   `install` writes the exact two-event set and leaves a set that is already exact untouched: [install.md#maintainer-notes](docs/install.md#maintainer-notes).

@@ -11,13 +11,13 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/noexec.sh"
 # ^ external the RPM module is Linux package-manager code; macOS and Windows have their own modules and test files
 if [ "$TEST_IS_WINDOWS" -eq 1 ]; then FILE_SKIP_REASON="Linux package manager flows"; fi
 
-# ^ coupled lib/core/common.sh:gsg_exec_scratch_base; the sandbox has no XDG_CACHE_HOME, the build goes under its HOME
-gu_build_base() { printf '%s' "$SANDBOX/home/.cache/git-secret-guard/tmp"; }
+# ^ coupled lib/core/state.sh:gsg_exec_dir; the build directory is a per-run folder in the state dir
+gu_build_base() { printf '%s' "$LC_STATE"; }
 
 gu_nothing_changed_on_the_machine() {
-    assert_no_file "$LC_STATE" "$1: no state"
+    assert_no_file "$LC_STATE" "$1: no state, so no build directory in it"
     assert_eq "$(find "$GU_ROOT/usr/local" ! -type d | wc -l)" 0 "$1: nothing below the sandbox /usr/local"
-    assert_eq "$(find "$(gu_build_base)" "$SANDBOX/tmp" -maxdepth 1 -name 'gsg-git-build.*' 2>/dev/null | wc -l)" 0 "$1: no build directory left"
+    assert_eq "$(noexec_left "$SANDBOX/tmp" 'gsg-git-build.*')" 0 "$1: no build directory left in TMPDIR"
 }
 
 test_a_rocky_machine_with_an_old_git_builds_the_pinned_source_when_the_user_accepts() {
@@ -40,7 +40,8 @@ test_a_rocky_machine_with_an_old_git_builds_the_pinned_source_when_the_user_acce
     assert_contains "$OUT" "make prefix=$GU_ROOT/usr/local NO_RUST=1 NO_TCLTK=1 NO_GETTEXT=1 USE_LIBPCRE2=1 sysconfdir=$GU_ROOT/etc INSTALL_SYMLINKS=1" "and the plan prints the make words it runs"
     assert_eq "$("$GU_ROOT/usr/local/bin/git" --version)" "git version 2.56.0" "git is built into /usr/local"
     assert_file "$LC_STATE/state" "install ran to the end"
-    assert_eq "$(find "$(gu_build_base)" "$SANDBOX/tmp" -maxdepth 1 -name 'gsg-git-build.*' 2>/dev/null | wc -l)" 0 "the build directory is gone"
+    assert_eq "$(noexec_left "$(gu_build_base)" 'gsg-git-build.*')" 0 "the build directory is gone from the state dir"
+    assert_eq "$(noexec_left "$SANDBOX/tmp" 'gsg-git-build.*')" 0 "and none is in TMPDIR"
     assert_not_contains "$(gu_log)" "query-stdin-is-a-terminal" "no repository query read the terminal"
 }
 
@@ -387,19 +388,20 @@ test_too_little_free_space_refuses_before_anything_changes() {
     assert_rc 1 "no room to build"
     assert_contains "$ERR" "needs at least 800 MB of free disk space" "says how much"
     assert_contains "$ERR" "the build needs" "names the build as the subject"
-    assert_contains "$ERR" "XDG_CACHE_HOME moves the build directory" "and the advice that can help"
+    assert_contains "$ERR" "XDG_STATE_HOME moves the build directory" "and the advice that can help"
     assert_contains "$ERR" "nothing was changed" "and that nothing changed"
     assert_not_contains "$(gu_log)" "dnf install" "no dependency install"
 }
 
-# ^ why only the prefix short, not the build directory; the message must name the install location, as XDG_CACHE_HOME cannot move /usr/local
+# ^ why only the prefix short, not the build directory; the message must name the install location, as XDG_STATE_HOME cannot move /usr/local
 test_too_little_free_space_in_the_install_prefix_names_the_prefix() {
     gu_rpm_setup || return 1
     printf '122880 %s\n10485760 %s\n' "$GU_ROOT/usr/local" "$(gu_build_base)" >"$SANDBOX/df.avail.dirs"
     gsg install --upgrade-git </dev/null
     assert_rc 1 "no room in the prefix"
     assert_contains "$ERR" "installing git needs at least 300 MB of free disk space in $GU_ROOT/usr/local and 120 MB is free; free some space there" "names the install location"
-    assert_not_contains "$ERR" "XDG_CACHE_HOME" "XDG_CACHE_HOME cannot move the prefix"
+    assert_not_contains "$ERR" "XDG_STATE_HOME" "XDG_STATE_HOME cannot move the prefix"
+    assert_not_contains "$ERR" "TMPDIR" "TMPDIR cannot move the prefix either"
     assert_not_contains "$ERR" "the build needs" "the build is not the subject"
     assert_contains "$ERR" "nothing was changed" "and that nothing changed"
     assert_not_contains "$(gu_log)" "dnf install" "no dependency install"
@@ -539,6 +541,7 @@ test_the_make_log_is_kept_when_the_build_fails_and_is_not_named_otherwise() {
 }
 
 test_the_source_build_works_when_tmpdir_is_mounted_noexec() {
+    local line cdir
     noexec_dir_or_skip || return 1
     gu_rpm_setup || return 1
     set_env TMPDIR="$NOEXEC_DIR"
@@ -546,7 +549,39 @@ test_the_source_build_works_when_tmpdir_is_mounted_noexec() {
     assert_rc 0 "yes at the prompt, with a noexec TMPDIR"
     assert_eq "$("$GU_ROOT/usr/local/bin/git" --version)" "git version 2.56.0" "git is built into /usr/local"
     assert_file "$LC_STATE/state" "install ran to the end"
-    assert_eq "$(find "$NOEXEC_DIR" -mindepth 1 -maxdepth 1 | wc -l)" 0 "nothing is left in TMPDIR"
+    assert_contains "$(<"$SANDBOX/make.env")" "built-in=$LC_STATE/gsg-git-build." "make ran a program from the source directory in the state dir"
+    line="$(grep -m 1 '^built-in=' "$SANDBOX/make.env")"
+    cdir="${line#built-in=}"
+    cdir="${cdir%% tmpdir=*}"
+    assert_eq "${line##* tmpdir=}" "${cdir%/src/*}/tmp" "and its TMPDIR is the build directory's own"
+    assert_not_contains "$(<"$SANDBOX/make.env")" "$NOEXEC_DIR" "the noexec TMPDIR never reached make"
+    assert_eq "$(noexec_left "$NOEXEC_DIR")" 0 "nothing is left in TMPDIR"
+}
+
+# ^ order a program runs from the build directory before the first privileged step => a build directory where nothing runs installs no dependency
+test_a_build_directory_where_nothing_can_run_refuses_before_the_dependencies() {
+    noexec_dir_or_skip || return 1
+    gu_rpm_setup || return 1
+    set_env TMPDIR="$NOEXEC_DIR" XDG_STATE_HOME="$NOEXEC_DIR"
+    gsg_pty $'y\n' install
+    assert_rc 1 "refused"
+    assert_contains "$OUT" "programs cannot run from $NOEXEC_DIR/gsg-git-build." "names the folder"
+    assert_contains "$OUT" "noexec" "and the cause"
+    assert_not_contains "$(gu_log)" "dnf install" "no dependency install"
+    assert_eq "$(find "$GU_ROOT/usr/local" ! -type d | wc -l)" 0 "nothing below the sandbox /usr/local"
+    assert_eq "$(noexec_left "$NOEXEC_DIR" 'gsg-*')" 0 "no build directory is left"
+}
+
+# ^ order the source build makes the state dir before install takes update.lock in it => this run's new parents are pruned after the lock is released
+test_a_refusal_after_the_source_build_took_the_update_lock_leaves_no_state_parents() {
+    gu_rpm_setup || return 1
+    printf '#!/bin/sh\necho "betterleaks version 8.0.0"\n' >"$SANDBOX/bl.src" && lc_betterleaks_file "$SANDBOX/bl.src" || return 1
+    set_env XDG_STATE_HOME="$SANDBOX/new/nested/state"
+    gsg_pty $'y\n' install
+    assert_rc 1 "a scanner of another version is refused after the build"
+    assert_eq "$("$GU_ROOT/usr/local/bin/git" --version)" "git version 2.56.0" "git was built first"
+    assert_contains "$OUT" "does not report version 1.9.0" "says why"
+    assert_no_file "$SANDBOX/new" "the state dir and the folders above it that this run made are gone"
 }
 
 run_file_tests

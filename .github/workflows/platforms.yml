@@ -117,7 +117,7 @@ jobs:
           - { name: rocky-bump, distro: rocky, args: "--phase upgrade-bump" }
           - { name: rocky-offline, distro: rocky, args: "--offline-restore" }
           - { name: fedora-old, distro: fedora, args: "--phase upgrade-old" }
-          # /tmp mounted noexec, as on a hardened host (#101): the upgrade, the takeover check and the source build must still work
+          # /tmp mounted noexec, as on a hardened host (#101): rocky the upgrade, the takeover check and the source build; fedora the package route (no source build)
           - { name: rocky-noexec, distro: rocky, args: "--noexec-tmp" }
           - { name: fedora-noexec, distro: fedora, args: "--noexec-tmp" }
     steps:

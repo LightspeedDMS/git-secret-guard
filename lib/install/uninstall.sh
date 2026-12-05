@@ -370,6 +370,23 @@ uninstall_update_record() {
     done
 }
 
+# ^ invariant names each entry in the state dir named like a gsg_exec_dir folder (#101); rc 1 when one is there, nothing is removed
+# ^ why name, not remove; a name proves no owner, a live run or the user can hold such a folder (doc:install.md known limits)
+# ^ order runs before any change => the CLI and the state with its record of created folders stay for the rerun
+uninstall_exec_dirs() {
+    local f rc=0
+    for f in "$GSG_STATE_DIR"/gsg-stage.* "$GSG_STATE_DIR"/gsg-verify.* "$GSG_STATE_DIR"/gsg-git-build.* "$GSG_STATE_DIR"/gsg-desktop-check.*; do
+        if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+        printf '%s: %s may be a folder an install left\n' "$GSG_NAME" "${f//[[:cntrl:]]/?}" >&2
+        rc=1
+    done
+    if [ "$rc" -eq 1 ]; then
+        printf '%s: uninstall changed nothing; remove the folders named above once no install runs, then run the same uninstall command again, with the same options\n' \
+            "$GSG_NAME" >&2
+    fi
+    return "$rc"
+}
+
 uninstall_state() {
     if [ "$ST_EXISTS" -ne 1 ]; then return 0; fi
     # ^ order uninstall_findings before the state file goes => a refused lock or a failed delete leaves the state, and a rerun of uninstall finds work to do
@@ -441,8 +458,10 @@ uninstall_gitup_handoff() {
 
 uninstall_steps() {
     local remove_tools="$1" had_records=0
+    # ^ order before every change, with or without a state file, inside the locks of uninstall_run => a folder named here leaves everything as it was
+    uninstall_exec_dirs || return 1
     if smartgit_has_records; then had_records=1; fi
-    # ^ order the SmartGit restore runs before everything else; a refusal (SmartGit running) leaves the installed CLI in place to run again
+    # ^ order the SmartGit restore runs before every change; a refusal (SmartGit running) leaves the installed CLI in place to run again
     # ^ coupled read by the restore refusals of smartgit_apply.sh and smartgit_lfs.sh in lib/integrations/smartgit to name uninstall as the command to rerun
     # shellcheck disable=SC2034
     SMARTGIT_AGAIN="$GSG_NAME uninstall"

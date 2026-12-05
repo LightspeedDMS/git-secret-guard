@@ -139,8 +139,10 @@ make_cmd() {
     if [ "$remove" = rm ]; then cmd+=(--rm); fi
     cmd+=(--init --name "$cname" --pull=never --http-proxy=false)
     if [ -n "$network" ]; then cmd+=(--network "$network"); fi
-    if [ "$noexec_tmp" -eq 1 ]; then cmd+=(--tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777); fi
-    cmd+=(-v "$copy:/src:ro,Z" "$cimage" bash "/src/tests/platform/$distro-container.sh" "${host_ns[@]}" --image "$image" "$@")
+    if [ "$noexec_tmp" -eq 1 ]; then cmd+=(--tmpfs "/tmp:rw,nosuid,nodev,noexec,mode=1777"); fi
+    cmd+=(-v "$copy:/src:ro,Z" "$cimage" bash "/src/tests/platform/$distro-container.sh" "${host_ns[@]}" --image "$image")
+    if [ "$noexec_tmp" -eq 1 ]; then cmd+=(--expect-noexec-tmp); fi
+    cmd+=("$@")
 }
 cmd=() stage2=()
 if [ "$offline" -eq 1 ]; then

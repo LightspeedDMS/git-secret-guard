@@ -852,7 +852,8 @@ install_run() {
     # ^ order before the first check => the config probe, the update lock and the state dir cannot hide what was missing (#74)
     install_created_snapshot
     lifecycle_note_global_config
-    trap install_cleanup EXIT
+    # ^ see lib/install/install_tools.sh:install_exit, the one EXIT trap (cleanup, own lock released, prune after a good release, 0 into 1 on a failure)
+    trap install_exit EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM

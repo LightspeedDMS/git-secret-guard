@@ -108,10 +108,12 @@ gitup_source_room() {
 }
 
 # ^ invariant only a directory this library made (gsg-git-build.*) is removed, on every exit path; install_cleanup calls it on an interrupt
+# ^ invariant rc 1 = the removal failed (named); the folder stays in GSG_EXEC_DIRS, where gsg_exec_cleanup of install_cleanup tries again
 gitup_source_cleanup() {
-    if [ -n "$GITUP_BUILD_DIR" ] && [[ ${GITUP_BUILD_DIR##*/} == gsg-git-build.* ]]; then rm -rf -- "$GITUP_BUILD_DIR"; fi
+    local rc=0
+    if [ -n "$GITUP_BUILD_DIR" ] && [[ ${GITUP_BUILD_DIR##*/} == gsg-git-build.* ]]; then gsg_exec_drop "$GITUP_BUILD_DIR" || rc=1; fi
     GITUP_BUILD_DIR=""
-    gsg_exec_scratch_prune
+    return "$rc"
 }
 
 # ^ security make runs as the invoking user under env -i with a fixed PATH and a scratch HOME and TMPDIR; Homebrew and user variables never reach it
@@ -229,8 +231,9 @@ gitup_source_remove_obsolete() {
 }
 
 # ^ order the verified downloads come before the first privileged command, and a tampered tarball stops with the machine untouched
-# ^ why the build dir under gsg_exec_scratch_base, not TMPDIR; configure and make run programs they write there, a noexec /tmp stops them (#101)
+# ^ why the build dir from gsg_exec_dir, not TMPDIR; configure and make run programs they write there, a noexec /tmp stops them (#101)
 gitup_source_prepare() {
+    local mover=XDG_STATE_HOME
     if [ -n "${TMPDIR:-}" ] && [[ $TMPDIR != /* ]]; then
         printf '%s: TMPDIR must be an absolute path (it is [%s]); install refused, %s\n' "$GSG_NAME" "${TMPDIR//[[:cntrl:]]/?}" "$(brew_unchanged_text)" >&2
         return 1
@@ -241,9 +244,10 @@ gitup_source_prepare() {
     fi
     gitup_source_pins || return 1
     install_require_curl || return 1
-    gsg_exec_scratch_dir gsg-git-build || return 1
+    gsg_exec_dir gsg-git-build || return 1
     GITUP_BUILD_DIR="$REPLY"
-    gitup_source_room "${GITUP_BUILD_DIR%/*}" "$GITUP_BUILD_MIN_KB" "the build" "free some space (XDG_CACHE_HOME moves the build directory)" || return 1
+    if [ "${GITUP_BUILD_DIR%/*}" != "$GSG_STATE_DIR" ]; then mover=TMPDIR; fi
+    gitup_source_room "${GITUP_BUILD_DIR%/*}" "$GITUP_BUILD_MIN_KB" "the build" "free some space ($mover moves the build directory)" || return 1
     gitup_source_room "$GITUP_PREFIX" "$GITUP_PREFIX_MIN_KB" "installing git" "free some space there" || return 1
     GITUP_STAGE="$GITUP_BUILD_DIR/stage"
     GITUP_SRC_DIR="$GITUP_BUILD_DIR/src/git-$GITUP_PIN_VER"
@@ -339,7 +343,7 @@ gitup_source_apply() {
             break
         }
     done
-    gitup_source_cleanup
+    gitup_source_cleanup || rc=1
     umask "$old_umask"
     return "$rc"
 }

@@ -1,6 +1,6 @@
 # shellcheck shell=bash disable=SC2034,SC2153
 # ^ coupled install-time only, loaded by bin/git-secret-guard after lib/integrations/desktop/desktop_git.sh; the hook never loads it
-# ^ invariant the check runs Desktop's own bundled git as Desktop runs it and says what failed; it writes only to a scratch directory it removes
+# ^ invariant the check runs Desktop's own bundled git as Desktop runs it and says what failed; it writes only into WORK, made and dropped by its caller
 # ^ security the fake credential below is made up, joined from fragments at run time and never printed; it only proves the wrappers block it
 
 DESKTOP_GIT_REPO_HOOK_MARK=gsg-check-repo-hook-ran
@@ -96,10 +96,10 @@ desktop_git_check_why() {
     esac
 }
 
-# ^ invariant desktop_git_check_run HOOKS_DIR runs the checks with Desktop's own git and always removes its scratch directory; rc 1 = a check failed, named
+# ^ invariant desktop_git_check_run HOOKS_DIR WORK runs the checks with Desktop's git in WORK (its caller makes and drops it); rc 1 = a check failed, named
 # ^ security the repository-local GIT_* names are dropped from every call => a run inside a hook never touches its own repository; an empty list is refused
 desktop_git_check_run() {
-    local work rc names
+    local work="$2" rc names
     DG_CHECK_DIR="$1"
     names="$("$GSG_GIT" rev-parse --local-env-vars)" || {
         printf '%s: cannot list the repository-local git variables for the GitHub Desktop check\n' "$GSG_NAME" >&2
@@ -110,16 +110,8 @@ desktop_git_check_run() {
         printf '%s: git listed no repository-local variables for the GitHub Desktop check\n' "$GSG_NAME" >&2
         return 1
     fi
-    # ^ why the scratch repository under gsg_exec_scratch_dir, not TMPDIR; git runs the repository hooks it writes, a noexec /tmp stops them (#101)
-    gsg_exec_scratch_dir gsg-desktop-check || {
-        printf '%s: cannot create a scratch directory for the GitHub Desktop check\n' "$GSG_NAME" >&2
-        return 1
-    }
-    work="$REPLY"
     (desktop_git_check_steps "$work")
     rc=$?
-    rm -rf -- "$work" || printf '%s: could not remove the scratch directory %s\n' "$GSG_NAME" "$work" >&2
-    gsg_exec_scratch_prune
     if [ "$rc" -ne 0 ]; then
         printf '%s: checked through GitHub Desktop'\''s git: %s\n' "$GSG_NAME" "$(desktop_git_check_why "$rc")" >&2
         return 1

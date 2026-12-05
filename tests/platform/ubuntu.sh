@@ -117,11 +117,11 @@ done
 # ^ security no --env-host, no -e, no host HOME, ~/.gitconfig or ~/.ssh => the container sees the copy and nothing else of this machine
 # ^ external podman forwards the host's http_proxy and friends unless --http-proxy=false
 # ^ hazard dropping --init or timeout -k => time limit never fires; test:test_the_run_has_an_init_process_and_a_kill_after_so_the_outer_timeout_fires
-tmp_mount=()
-if [ "$noexec_tmp" -eq 1 ]; then tmp_mount=(--tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777); fi
+tmp_mount=() expect_tmp=()
+if [ "$noexec_tmp" -eq 1 ]; then tmp_mount=(--tmpfs "/tmp:rw,nosuid,nodev,noexec,mode=1777") expect_tmp=(--expect-noexec-tmp); fi
 cmd=(timeout --foreground -k 60 "$TOTAL_TIMEOUT_SECONDS" "${PODMAN_ENV[@]}" GSG_PLATFORM_SENTINEL="$SENTINEL"
     podman run --rm --init --name "$name" --pull=never --http-proxy=false "${tmp_mount[@]}"
-    -v "$copy:/src:ro,Z" "$IMAGE" bash /src/tests/platform/ubuntu-container.sh "${host_ns[@]}" --image "$IMAGE" --expect-os "$OS_ID:$OS_VERSION" "${passthru[@]}")
+    -v "$copy:/src:ro,Z" "$IMAGE" bash /src/tests/platform/ubuntu-container.sh "${host_ns[@]}" --image "$IMAGE" --expect-os "$OS_ID:$OS_VERSION" "${expect_tmp[@]}" "${passthru[@]}")
 
 if [ "$dry" -eq 1 ]; then
     printf 'arg: %s\n' "${cmd[@]}"

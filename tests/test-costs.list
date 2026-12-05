@@ -96,6 +96,7 @@ test_path_tool_gaps - 1
 test_pii_real - 27
 test_platform - 7
 test_platform_fill - 0
+test_platform_noexec - 1
 test_platform_once - 2
 test_platform_podman6 - 5
 test_platform_rpm - 1

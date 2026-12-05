@@ -27,13 +27,32 @@ noexec_find_mount() {
     while read -r _ _ _ _ mp opts _; do
         case ",$opts," in *,noexec,*) ;; *) continue ;; esac
         case ",$opts," in *,rw,*) ;; *) continue ;; esac
-        case "$mp" in /proc* | /sys* | /dev* | /run/credentials* | /run/user) continue ;; esac
+        # ^ why skip /tmp, not use it; the tests put the state dir in this folder, and install never runs from a state dir inside /tmp
+        case "$mp" in /proc* | /sys* | /dev* | /run/credentials* | /run/user | /tmp | /tmp/*) continue ;; esac
         if [ -d "$mp" ] && [ -w "$mp" ] && [ -k "$mp" ]; then
             printf '%s' "$mp"
             return 0
         fi
     done </proc/self/mountinfo
     return 1
+}
+
+# ^ invariant noexec_left DIR [GLOB] prints the count of entries of DIR matching GLOB (default all, dot ones too); empty GLOB or unreadable DIR = fail
+# ^ why globs with a checked folder, not find 2>/dev/null | wc -l; an unreadable folder holding a leftover counted as an empty one
+noexec_left() {
+    local dir="$1" n=0 pat e
+    local -a pats=('*' '.[!.]*' '..?*')
+    if [ $# -ge 2 ]; then pats=("$2"); fi
+    if [ -z "${pats[0]}" ] || [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; then
+        fail "cannot list [${pats[0]}] in $dir: an empty pattern or not a readable folder"
+        return 1
+    fi
+    for pat in "${pats[@]}"; do
+        for e in "$dir"/$pat; do
+            if [ -e "$e" ] || [ -L "$e" ]; then n=$((n + 1)); fi
+        done
+    done
+    printf '%s' "$n"
 }
 
 noexec_cleanup() {

@@ -961,11 +961,13 @@ test_noexec_tmp_mounts_the_container_tmp_noexec_and_changes_nothing_else() {
     dry_run
     assert_rc 0 "dry run"
     if has_arg --tmpfs; then fail "a plain run mounts a tmpfs"; fi
+    if has_arg --expect-noexec-tmp; then fail "a plain run tells the container to expect a noexec /tmp"; fi
     n="${#ARGS[@]}"
     dry_run --noexec-tmp
     assert_rc 0 "dry run with --noexec-tmp"
-    assert_eq "${#ARGS[@]}" "$((n + 2))" "two more arguments"
+    assert_eq "${#ARGS[@]}" "$((n + 3))" "three more arguments"
     assert_contains "$(printf '%s\n' "${ARGS[@]}")" $'--tmpfs\n/tmp:rw,nosuid,nodev,noexec,mode=1777' "/tmp is a noexec tmpfs"
+    has_arg --expect-noexec-tmp || fail "the container's isolation check is not told to expect the noexec /tmp"
     if has_arg --noexec-tmp; then fail "the launcher option reached the container script"; fi
 }
 

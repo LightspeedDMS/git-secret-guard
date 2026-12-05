@@ -209,9 +209,14 @@ tools_extract_binary() {
 # ^ external jq prints "jq-1.8.2", with CRLF from the native jq.exe (probed) => the carriage return would stick to the word
 # ^ why only the first GSG_VERSION_OUTPUT_MAX characters, not all; any binary can sit at the path, and a here-string of 64 KiB + 1 to 128 bytes hangs
 tools_version_matches() {
-    local output="${1//$'\r'/}" pinned="$2" word
+    local output="${1//$'\r'/}" pinned="$2" word sep=$' \t\n'
     local -a words=()
-    read -r -d '' -a words <<<"${output:0:GSG_VERSION_OUTPUT_MAX}" || true
+    IFS="$sep" read -r -d '' -a words <<<"${output:0:GSG_VERSION_OUTPUT_MAX}" || true
+    # ^ invariant the cut and the words share one separator set; a token the limit cuts in two is dropped => 1.9.07 cut to 1.9.0 never matches
+    if [ "${#output}" -gt "$GSG_VERSION_OUTPUT_MAX" ] && [ "${#words[@]}" -gt 0 ] &&
+        [[ ${output:GSG_VERSION_OUTPUT_MAX-1:1} != ["$sep"] && ${output:GSG_VERSION_OUTPUT_MAX:1} != ["$sep"] ]]; then
+        unset 'words[-1]'
+    fi
     for word in "${words[@]}"; do
         if [ "$word" = "$pinned" ] || [ "$word" = "v$pinned" ] || [ "$word" = "jq-$pinned" ]; then return 0; fi
     done

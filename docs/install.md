@@ -140,20 +140,58 @@ refusal named.
 | State | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/state` (mode 600 in a 700 directory): version, the previous `core.hooksPath` (or `unset`), which tools install itself downloaded, the backup path, the originals it moved aside (`tools_replaced`), the SHA-256 of every file it placed (`tools_placed`), `timer_installed` (`yes` or `no`), `auto_update` (`yes` or `no`), `source_checkout` (the real path of the git checkout install last ran from, empty when it never ran from one) and `cli_path` (what install added to `PATH`: empty, `macos-block <created 0|1> <no final newline 0|1> <file>` or `windows-user-path <text>`; see the CLI row and [the maintainer notes](#maintainer-notes)). |
 | Last | The summary (`installed git-secret-guard <x.y.z>`, the hook command, one line per tool: downloaded or kept), the `CLI:` and `PATH:` lines (and the WSL notice, see [WSL](platforms.md#wsl-windows-subsystem-for-linux)), then the timer, auto-update, [SmartGit](#smartgit---dont-configure-smartgit-and-restore-smartgit) and [GitHub Desktop](#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git) steps. All four run even when one fails, and any failure makes the exit status 1; the hook is installed by then. A SmartGit or Desktop refusal in a plain install is a notice, not a failure ([exit status per mode](#exit-status-of-the-smartgit-and-github-desktop-steps)). |
 
-**Where install runs downloaded files from.** Every file git-secret-guard writes and then runs goes in a private folder
-(mode 700) under `${XDG_CACHE_HOME:-~/.cache}/git-secret-guard/tmp`, not in `TMPDIR` or `/tmp`: the downloaded scanners for
-their `--version` check, the probe hook of the takeover check, the git source build and the repository hooks of the
-GitHub Desktop check. A hardened host mounts `/tmp` `noexec`, and a program there cannot run (#101). Each
-folder is removed when its step ends, and the `git-secret-guard/tmp` folders are removed again when they were made by that
-run and are empty. Files that are only read (the status work dir, a kept `make.log` of a failed build) still go to `TMPDIR`. **Known
-limit:** doctor still runs its git wrapper from its work dir in `TMPDIR`, because doctor promises to create nothing outside
-its record; on a `noexec` `/tmp` set `TMPDIR` to a folder where programs can run before `doctor`.
+**Where install runs downloaded files from.** A hardened host mounts `/tmp` `noexec`, and a program there cannot run
+(#101). So every file git-secret-guard writes and then runs goes in a new private folder (mode 700) made for that one step,
+normally in the state dir `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard`. There are four such steps:
 
-When the cache folder cannot be used (it cannot be created, or `git-secret-guard` or `tmp` in it is a link or belongs to
-another user), a note says why and the files go to `TMPDIR` as before. A relative `XDG_CACHE_HOME` is ignored, as the XDG
-specification says. When a downloaded scanner cannot be executed from its folder (exit 126), install refuses with `the
-extracted <tool> cannot be executed from <folder>: the folder is on a filesystem mounted noexec, or the binary is not for
-this machine`: set `XDG_CACHE_HOME` to an absolute folder where programs can run.
+| Step | Folder | Made |
+| --- | --- | --- |
+| Takeover check (`--take-over-system-git`) | `gsg-verify.*` | after the takeover plan is read, before `dnf.conf`, the backup or `/usr/bin` change |
+| Git source build (`--upgrade-git`, the source route on RPM and on Debian/Ubuntu) | `gsg-git-build.*` | before the free-space check, the downloads and the install of the build dependencies (`dnf install` or `apt-get install`) |
+| Scanner staging | `gsg-stage.*` | before the first scanner download; on macOS without a GNU `timeout` the Homebrew finish step (`brew install coreutils`) runs first; it lives until install ends |
+| GitHub Desktop check (Linux) | `gsg-desktop-check.*` | after the core install is done and the Desktop wrappers are written, before the launcher entry; a failure rolls the link back |
+
+**Which folder.** The state dir is used unless one of these holds, compared after links are resolved and trailing
+slashes, doubled slashes and `.` components are dropped (so `TMPDIR=<state dir>/` counts, even when neither exists yet):
+it is not set; it is `TMPDIR` or `/tmp` or lies inside either (a link to them included, and a state dir that is the same folder as
+`TMPDIR` or `/tmp` by device and inode, as a bind mount of either at the state dir is; a link inside a temp folder that
+leads to a folder outside it does not count); it or `TMPDIR`, as given or resolved, holds a
+control character (a newline would make the comparison unreliable); it has more than 64 missing folders above it or a
+`..` among them; it cannot be created, is not a folder, or (off Windows) belongs to another user (a state dir that is
+itself a link counts as the folder it leads to, as for `update-work` and `update-copy`, and that folder is checked); or the
+check program does not run there. A `.` component is no folder of its own, so a state dir such as `<new>/./state` is made
+as `mkdir -p` makes it. When the state dir is not used a note says why (a control character in either path is printed
+as `?`, so the note stays one line) and the folder is made in `TMPDIR` instead, with the same check. When that fails too, the step refuses with the reason and `set XDG_STATE_HOME or TMPDIR to a folder where
+programs can run`.
+
+**The check.** Before a folder is used, a program is run from it: a two-line `#!/bin/sh` script on Linux and macOS, and on
+Windows a copy of `System32\whoami.exe`, because an execute deny or AppLocker stops an `.exe` (what staging runs) and lets a
+`#!` script run. So a folder where nothing runs is found before the download, privileged step or change of its row. When
+a downloaded scanner still cannot be executed from its folder (exit 126), install refuses with `the extracted <tool> cannot
+be executed from <folder>: the folder is on a filesystem mounted noexec, or the binary is not for this machine`.
+
+**Cleanup.** Each folder is recorded before it is made. The takeover, build and Desktop check folders are removed when
+their step ends, the scanner staging folder as install exits, and every one of them also when install ends early (an
+error, Ctrl-C or a TERM, even one that comes the moment the folder exists). A folder that cannot be removed is
+named, stays recorded and is tried again as install exits; when it still cannot be removed, an install that otherwise
+worked exits with status 1 (a refusal or a signal keeps its own status). A check folder that cannot be removed stops its
+step at once, with no second folder in `TMPDIR`. The state dir and the parent folders install made for these folders
+are removed last, only after install released its update lock, and only when they are empty (a refused first install
+leaves none, unless a folder in them could not be removed). Install reads the update lock on every exit: a lock naming this run is released, also after a TERM that
+lands while the lock is taken; one naming another run is left, as is the parent's lock the install an update run starts
+is let in under. A lock that cannot be read or released is named, the state dir stays, and an install that otherwise
+worked exits with status 1. `uninstall` removes none of these folders by name, since a name proves no owner: before it
+changes anything, with or without a state file, it looks for `gsg-stage.*`, `gsg-verify.*`, `gsg-git-build.*` and
+`gsg-desktop-check.*` entries in the state dir. While one is there it names each, says `uninstall changed nothing; remove
+the folders named above once no install runs, then run the same uninstall command again, with the same options` and exits 1,
+so the CLI and the state (with its record of the folders install made) stay; once you removed them, the rerun with the same
+options (`--remove-tools`, `--keep-system-git`) uninstalls as usual. Runs of different
+installs at the same time are not coordinated beyond that. **Known limits:** a bind mount of a folder below `TMPDIR` (or a
+link into such an alias) is not detected as `TMPDIR`; only a state dir that is `TMPDIR` or `/tmp` itself under another
+name is. A removal that fails during a refused first install can leave a `gsg-*` folder, which uninstall then names. Files that are only read (the status
+work dir, a kept `make.log` of a failed build) still go to `TMPDIR`. **Known limit:** doctor still runs its git wrapper
+from its work dir in `TMPDIR`, because doctor promises to create nothing outside its record; on a `noexec` `/tmp` set
+`TMPDIR` to a folder where programs can run before `doctor`.
 
 Install is idempotent. A second run replaces the files, keeps the config single-valued, downloads nothing that is
 already at the pin, and **never overwrites a recorded previous `core.hooksPath`** or forgets which tools it downloaded.
@@ -723,7 +761,10 @@ As for `jq`, the test is the hash alone, so a byte-identical copy you put there 
   place. The update record goes with the state, whatever `auto_update` says, and with it what a killed `update` run left
   beside it: `update-tmp.XXXXXX` files and `update-work.XXXXXX` directories (the export of a tag). Only a real directory of
   that name is removed; a link or a file there is named (`... is not a directory an update run made; left in place`) and
-  kept, and the state dir then stays too.
+  kept, and the state dir then stays too. An entry named like a folder install runs programs from (`gsg-stage.*`,
+  `gsg-verify.*`, `gsg-git-build.*`, `gsg-desktop-check.*`) is never removed: uninstall looks for one before it changes
+  anything, with or without a state file, and when one is there names it and exits 1 having changed nothing; once it is
+  removed, run the same uninstall command again, with the same options ([what install does](#what-install-does)).
 - **On macOS** the same order holds with the LaunchAgents: with `auto_update=yes` recorded, the update agent is booted out
   (`launchctl bootout gui/<uid>/com.lightspeeddms.git-secret-guard.update`), its plist (marker line of `--auto-update`) and
   `update.log` and `update.log.1` are removed (a regular file only, never a link), then the doctor agent is handled as before. A plist that is not ours is named and left.
@@ -895,7 +936,10 @@ repository, so only an absolute value gives a reliable answer.
   (`test_the_update_output_gets_the_icon_of_its_outcome_and_the_child_install_gets_no_color_force_and_no_hint_file`).
 - **Bounded here-strings** ([platforms.md#maintainer-notes](platforms.md#maintainer-notes)). `state_read` refuses a line over
   `GSG_STATE_LINE_MAX` (8192 characters), so the `tools_*` word lists that install, uninstall and doctor split with `read -a <<<` stay well below
-  64 KiB; `tools_version_matches` reads only the first `GSG_VERSION_OUTPUT_MAX` (4096) characters of a `--version` output.
+  64 KiB; `tools_version_matches` reads only the first `GSG_VERSION_OUTPUT_MAX` (4096) characters of a `--version` output and
+  drops a word the limit cuts in two (`1.9.07` cut to `1.9.0` is no match); the cut and the words share one separator set
+  (space, tab, newline). The staging check reads the output of its one probe whole, with the probe's exit status, as
+  `tools_has_version` does; only `tools_version_matches` cuts it.
 - **`status` and "can commits be scanned".** `status_git` judges `$GSG_GIT` (the first git on `PATH`, set by `lifecycle_require_git`) with
   `install_git_version` and `install_git_is_new_enough` and returns 1 for an old or unreadable git; `status_run` then skips the hook check
   (`test_status_skips_the_hook_check_when_the_git_is_too_old_or_unreadable`). It must not look at any other git
@@ -1094,7 +1138,21 @@ Internals only here.
   `GITUP_KNOWN` (every listed path), `GITUP_DONE` (paths of finished MANIFESTs) and `GITUP_PARTIALS` (the `.partial` files); the
   "partly copied" clause enters `GITUP_CHANGED` before the `cp` (an interrupt ends the shell) and `gitup_changed_drop` removes it
   after. The `make` words are one array, `gitup_source_make_words` (`sysconfdir=$GITUP_SYSCONFDIR`), for the plan line and both
-  runs. The build directory is `gsg-git-build.*` under `gsg_exec_scratch_base` (`lib/core/common.sh`), not `TMPDIR` (#101); a failed build keeps `make.log` as `$TMPDIR/gsg-git-build-failed.*.log`.
+  runs. The build directory is `gsg-git-build.*` from `gsg_exec_dir` (`lib/core/state.sh`: the state dir when it lies outside `TMPDIR` and `/tmp`, else `TMPDIR`, each checked by running a program there), not `TMPDIR` first (#101), and `gitup_source_cleanup` drops it with `gsg_exec_drop` and returns its status (a failed removal stays recorded for `install_cleanup`); a failed build keeps `make.log` as `$TMPDIR/gsg-git-build-failed.*.log`.
+- **Folders install runs programs from** (`gsg_exec_*`, `lib/core/state.sh`). `gsg_exec_mktemp` picks the name, records it in
+  `GSG_EXEC_DIRS`, then makes it with one `mkdir -m 700` (a failed `mkdir` unrecords it), so a signal right after the `mkdir` still finds
+  it. `gsg_exec_drop` forgets a folder only after `rm` succeeded; a failed check whose folder it cannot remove is
+  `gsg_exec_mktemp` status 2, and `gsg_exec_dir` refuses then without the `TMPDIR` fallback. The one EXIT trap body is
+  `install_exit` (`lib/install/install_tools.sh`, set before any check): `install_cleanup` with the exit status (it calls
+  `gsg_exec_cleanup` for every recorded folder and returns 1 when one is left), then `install_lock_drop`, which reads the lock
+  link with its status checked, before and after `autoupdate_lock_release` (no link or another pid: nothing to do, an update
+  child's lock names its parent; `$$`: its own lock from the moment `ln` made it, released; unreadable or still `$$`: named,
+  rc 1), then `gsg_exec_prune` (the made state dir and parents, `GSG_EXEC_MADE`) only after a good release, so
+  the run's own `update.lock` never keeps them; a failed step turns exit status 0 into 1 and keeps any other. `gsg_exec_where`
+  and `gsg_exec_state_dir` skip empty and `.` components (never recorded, made or pruned) and refuse a `..` among the missing
+  folders; `gsg_exec_state_dir` makes only the missing folders it recorded, one `mkdir` each, and refuses past
+  `GSG_EXEC_MAX_PARENTS` (64). Tests: `tests/core/test_state.sh` (`gsg_exec_*`),
+  `tests/install/test_install_noexec_tmp.sh`, [platform-testing.md](platform-testing.md#a-temp-folder-mounted-noexec).
 - **Ctrl-C.** A bash script without a trap ignores SIGINT when the child it waits for survives it (`sudo`, `cp` finishing normally),
   so `install` and `restore-system-git` trap INT/TERM/HUP (`gitup_tk_restore_stopped`: state, next command, work dir removed).
   Interrupt tests: `gu_interrupt_run` (the `sudo.stall` knob; signals only the group it started with `setsid`, never `pkill -f`).

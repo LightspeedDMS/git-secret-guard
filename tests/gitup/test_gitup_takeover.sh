@@ -418,7 +418,41 @@ test_the_takeover_check_reaches_its_probe_hook_when_tmpdir_is_mounted_noexec() {
     assert_rc 0 "install --take-over-system-git with a noexec TMPDIR"
     assert_not_contains "$ERR" "did not reach the hook" "the probe commit ran its hook"
     gu_all_symlinks || fail "the six files are not symlinks into /usr/local/bin"
-    assert_eq "$(find "$NOEXEC_DIR" -mindepth 1 -maxdepth 1 | wc -l)" 0 "nothing is left in TMPDIR"
+    assert_eq "$(noexec_left "$NOEXEC_DIR")" 0 "nothing is left in TMPDIR"
+    assert_eq "$(noexec_left "$LC_STATE" 'gsg-*')" 0 "and no check folder in the state dir"
+}
+
+# ^ external git runs a hook command through sh => a space in the probe hook's path splits the command unless it is quoted
+test_the_takeover_check_reaches_its_probe_hook_when_its_folder_path_has_a_space() {
+    gu_tk_start || return 1
+    set_env XDG_STATE_HOME="$SANDBOX/state home"
+    gsg install --take-over-system-git </dev/null
+    assert_rc 0 "install --take-over-system-git with a space in the state dir path"
+    assert_not_contains "$ERR" "did not reach the hook" "the probe commit ran its hook"
+    gu_all_symlinks || fail "the six files are not symlinks into /usr/local/bin"
+}
+
+# ^ invariant the check folder is allocated and run from before the swap => a folder where nothing runs refuses with /usr/bin untouched
+test_a_check_folder_where_nothing_can_run_refuses_the_takeover_before_the_swap() {
+    noexec_dir_or_skip || return 1
+    gu_tk_start || return 1
+    set_env TMPDIR="$NOEXEC_DIR" XDG_STATE_HOME="$NOEXEC_DIR"
+    gsg install --take-over-system-git </dev/null
+    assert_rc 1 "refused"
+    assert_contains "$ERR" "programs cannot run from $NOEXEC_DIR/gsg-verify." "names the folder"
+    gu_untouched "a check folder where nothing runs"
+    assert_eq "$(noexec_left "$NOEXEC_DIR" 'gsg-*')" 0 "no check folder is left"
+}
+
+# ^ invariant a TERM during the probe commit rolls the takeover back; the check folder goes with the run (install_cleanup)
+test_a_term_during_the_probe_commit_rolls_back_and_leaves_no_check_folder() {
+    gu_tk_start || return 1
+    : >"$SANDBOX/newgit.stall" || return 1
+    gu_interrupt_at "$SANDBOX/newgit.stalled" "the probe commit of the takeover check" TERM "$GSG_PROJECT/bin/git-secret-guard" install --take-over-system-git || return 1
+    rm -f -- "$SANDBOX/newgit.stall" || return 1
+    gu_untouched "a TERM during the probe commit"
+    assert_no_file "$LC_STATE" "the state dir this run made is gone, with its check folder"
+    assert_eq "$(noexec_left "$SANDBOX/tmp" 'gsg-*')" 0 "and no check folder is in TMPDIR"
 }
 
 run_file_tests

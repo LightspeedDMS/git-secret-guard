@@ -24,7 +24,7 @@ This file is an index: each topic states what must not break and links the doc h
 - Tests: `tests/run.sh [FOLDER|FILE...]`, one folder per `lib/` context like `lib/` (`tests/{core,scan,install,inspect,autoupdate,gitup,
   integrations/smartgit,integrations/desktop,platform,cli}`, a README in each), `tests/project/` for gates on the repository itself, and no
   test or helper directly in `tests/` (`test_no_test_file_or_helper_sits_directly_in_tests`). Harness `tests/support/lib.sh`, helpers
-  `tests/support/{lifecycle,doctor,gitup,gitup_macos,apt,gitup_windows,smartgit,autoupdate_units}.sh` (knobs: their header comments and the
+  `tests/support/{lifecycle,doctor,gitup,gitup_macos,apt,gitup_windows,smartgit,autoupdate_units,noexec}.sh` (knobs: their header comments and the
   docs' maintainer notes); a helper only one folder loads lives in that folder. Stand-ins `tests/stubs/`; container and VM runs in `tests/platform/`, not in `run.sh`
   ([platform-testing.md](docs/platform-testing.md)). Runner and CI:
   [CONTRIBUTING.md#running-the-tests](CONTRIBUTING.md#running-the-tests), [CONTRIBUTING.md#pull-requests](CONTRIBUTING.md#pull-requests).

@@ -225,7 +225,7 @@ rocky_upgrade() {
     check "the RPM git-core is the same version" test "$(rpm -q git-core)" = "$PKG_BEFORE"
     check "rpm -V git-core reports nothing" rpm_clean
     check "/usr/bin is untouched" test "$(usrbin_sums)" = "$SUMS_BEFORE"
-    check "no build directory is left in /tmp" test -z "$(find /tmp -maxdepth 1 -name 'gsg-git-build.*' | head -n 1)"
+    check "no build directory is left in /tmp or the cache" test -z "$(find /tmp "${XDG_CACHE_HOME:-$HOME/.cache}/git-secret-guard/tmp" -maxdepth 1 -name 'gsg-git-build.*' 2>/dev/null | head -n 1)"
     check "a commit with a fake key is blocked and a clean one passes" blocked_commit git
     run "$GSG" install --upgrade-git </dev/null
     check "a rerun exits 0" rc_is 0

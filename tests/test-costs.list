@@ -75,6 +75,7 @@ test_inherited_config - 2
 test_install 423 24
 test_install_adopt 112 6
 test_install_network - 22
+test_install_noexec_tmp - 4
 test_install_old_git - 2
 test_install_other_gits - 0
 test_install_path - 12

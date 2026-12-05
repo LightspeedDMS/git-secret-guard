@@ -110,13 +110,16 @@ desktop_git_check_run() {
         printf '%s: git listed no repository-local variables for the GitHub Desktop check\n' "$GSG_NAME" >&2
         return 1
     fi
-    work="$(mktemp -d "${TMPDIR:-/tmp}/gsg-desktop-check.XXXXXX")" || {
+    # ^ why the scratch repository under gsg_exec_scratch_dir, not TMPDIR; git runs the repository hooks it writes, a noexec /tmp stops them (#101)
+    gsg_exec_scratch_dir gsg-desktop-check || {
         printf '%s: cannot create a scratch directory for the GitHub Desktop check\n' "$GSG_NAME" >&2
         return 1
     }
+    work="$REPLY"
     (desktop_git_check_steps "$work")
     rc=$?
     rm -rf -- "$work" || printf '%s: could not remove the scratch directory %s\n' "$GSG_NAME" "$work" >&2
+    gsg_exec_scratch_prune
     if [ "$rc" -ne 0 ]; then
         printf '%s: checked through GitHub Desktop'\''s git: %s\n' "$GSG_NAME" "$(desktop_git_check_why "$rc")" >&2
         return 1

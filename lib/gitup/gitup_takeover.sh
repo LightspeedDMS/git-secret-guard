@@ -518,12 +518,15 @@ gitup_tk_swap() {
 }
 
 # ^ invariant after the swap /usr/bin/git is >= 2.54, a commit through it reaches a hook in a scratch repo and git-upload-pack runs; the scratch dir always goes
+# ^ why the scratch dir under gsg_exec_scratch_base, not TMPDIR; git cannot run the probe hook from a noexec /tmp (#101)
 gitup_tk_verify() {
     local scratch rc=0
     install_git_is_new_enough "$GITUP_USRBIN/git" || gitup_tk_fail "$GITUP_USRBIN/git is not git 2.54 or newer after the swap" || return 1
-    scratch="$(mktemp -d)" || return 1
+    gsg_exec_scratch_dir gsg-verify || gitup_tk_fail "cannot create the folder for the hook check" || return 1
+    scratch="$REPLY"
     gitup_tk_verify_in "$scratch" || rc=$?
     rm -rf -- "$scratch"
+    gsg_exec_scratch_prune
     return "$rc"
 }
 

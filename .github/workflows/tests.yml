@@ -363,3 +363,55 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'uninstall failed' }
           $left = Get-ChildItem (Join-Path $HOME '.local\bin') -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(git-secret-guard|trufflehog|betterleaks)' }
           if ($left) { throw "uninstall left files behind: $($left.Name -join ', ')" }
+
+  # A hardened Windows host blocks programs started from %TEMP% (AppLocker, SRP), as a hardened Linux host mounts /tmp noexec (#101).
+  # An inherited deny of execute for Everyone on the temp folder blocks an .exe the same way; install must still download, check and install the scanners.
+  windows-noexec-temp:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: A temp folder where no program can run
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'noexec-temp'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          icacls $dir /deny '*S-1-1-0:(OI)(X)' | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'icacls could not deny execute' }
+          Copy-Item "$env:WINDIR\System32\whoami.exe" (Join-Path $dir 'probe.exe')
+          $ran = $true
+          try { & (Join-Path $dir 'probe.exe') | Out-Null } catch { $ran = $false }
+          Remove-Item (Join-Path $dir 'probe.exe')
+          if ($ran) { throw "a program still runs from $dir; the job would prove nothing" }
+          "TEMP=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "TMP=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Install with that temp folder
+        shell: bash
+        run: |
+          export TMPDIR="$(cygpath -u "$TEMP")"
+          echo "TMPDIR=$TMPDIR"
+          bin/git-secret-guard install
+
+      - name: Status
+        shell: bash
+        run: bin/git-secret-guard status
+
+      - name: A leaked token is still blocked
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'gsg-e2e'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Set-Location $dir
+          git init -q
+          git config user.email ci@example.com
+          git config user.name ci
+          $r = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 36 | ForEach-Object { [char]$_ })
+          ('token = ghp_' + $r) | Set-Content leak.txt
+          git add leak.txt
+          $out = git commit -m 'must be blocked' 2>&1 | Out-String
+          Write-Host $out
+          if ($LASTEXITCODE -eq 0) { throw 'the commit with a leaked token was NOT blocked' }
+          if ($out -notmatch 'github-pat') { throw 'the commit was blocked, but not by the expected finding' }
+          $global:LASTEXITCODE = 0

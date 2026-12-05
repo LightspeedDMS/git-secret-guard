@@ -141,7 +141,7 @@ refusal named.
 | Last | The summary (`installed git-secret-guard <x.y.z>`, the hook command, one line per tool: downloaded or kept), the `CLI:` and `PATH:` lines (and the WSL notice, see [WSL](platforms.md#wsl-windows-subsystem-for-linux)), then the timer, auto-update, [SmartGit](#smartgit---dont-configure-smartgit-and-restore-smartgit) and [GitHub Desktop](#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git) steps. All four run even when one fails, and any failure makes the exit status 1; the hook is installed by then. A SmartGit or Desktop refusal in a plain install is a notice, not a failure ([exit status per mode](#exit-status-of-the-smartgit-and-github-desktop-steps)). |
 
 **Where install runs downloaded files from.** A hardened host mounts `/tmp` `noexec`, and a program there cannot run
-(#101). So every file git-secret-guard writes and then runs goes in a new private folder (mode 700) made for that one step,
+(#101). So every file git-secret-guard writes and then runs goes in a new private folder (mode 700 on Linux and macOS; on Windows the folder's NTFS permissions are the same as a `mktemp -d` folder's) made for that one step,
 normally in the state dir `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard`. There are four such steps:
 
 | Step | Folder | Made |
@@ -168,7 +168,9 @@ programs can run`.
 Windows a copy of `System32\whoami.exe`, because an execute deny or AppLocker stops an `.exe` (what staging runs) and lets a
 `#!` script run. So a folder where nothing runs is found before the download, privileged step or change of its row. When
 a downloaded scanner still cannot be executed from its folder (exit 126), install refuses with `the extracted <tool> cannot
-be executed from <folder>: the folder is on a filesystem mounted noexec, or the binary is not for this machine`.
+be executed from <folder>: the folder is on a filesystem mounted noexec, or the binary is not for this machine`. A binary
+built for another machine gets that message only where `/bin/sh` is bash; where it is dash (Debian, Ubuntu) install
+refuses with `the extracted <tool> does not report version <x.y.z>` instead.
 
 **Cleanup.** Each folder is recorded before it is made. The takeover, build and Desktop check folders are removed when
 their step ends, the scanner staging folder as install exits, and every one of them also when install ends early (an
@@ -1140,7 +1142,10 @@ Internals only here.
   after. The `make` words are one array, `gitup_source_make_words` (`sysconfdir=$GITUP_SYSCONFDIR`), for the plan line and both
   runs. The build directory is `gsg-git-build.*` from `gsg_exec_dir` (`lib/core/state.sh`: the state dir when it lies outside `TMPDIR` and `/tmp`, else `TMPDIR`, each checked by running a program there), not `TMPDIR` first (#101), and `gitup_source_cleanup` drops it with `gsg_exec_drop` and returns its status (a failed removal stays recorded for `install_cleanup`); a failed build keeps `make.log` as `$TMPDIR/gsg-git-build-failed.*.log`.
 - **Folders install runs programs from** (`gsg_exec_*`, `lib/core/state.sh`). `gsg_exec_mktemp` picks the name, records it in
-  `GSG_EXEC_DIRS`, then makes it with one `mkdir -m 700` (a failed `mkdir` unrecords it), so a signal right after the `mkdir` still finds
+  `GSG_EXEC_DIRS`, then makes it with one `mkdir` in install's own shell (`gsg_exec_mkdir`; a failed `mkdir` unrecords it): `mkdir -m 700`
+  on Linux and macOS (a default ACL on the parent replaces the umask, the mode argument masks it), a plain `mkdir` under `umask 077` on
+  Windows only (Git for Windows `mkdir -m` makes the folder and fails its chmod); the state dir's missing folders are made the same way.
+  So a signal right after the `mkdir` still finds
   it. `gsg_exec_drop` forgets a folder only after `rm` succeeded; a failed check whose folder it cannot remove is
   `gsg_exec_mktemp` status 2, and `gsg_exec_dir` refuses then without the `TMPDIR` fallback. The one EXIT trap body is
   `install_exit` (`lib/install/install_tools.sh`, set before any check): `install_cleanup` with the exit status (it calls

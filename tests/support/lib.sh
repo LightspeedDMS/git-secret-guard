@@ -234,6 +234,14 @@ use_real_tools() { write_settings "$REAL_TRUFFLEHOG" "$REAL_BETTERLEAKS" "$TEST_
 
 set_env() { EXTRA_ENV+=("$@"); }
 
+# ^ invariant prints the real TOOL ($1) on TEST_BASE_PATH under env -i, never a stand-in of a sandbox PATH; rc 1 = not found, nothing printed
+standin_real_path() {
+    local p
+    # shellcheck disable=SC2016 # the child shell expands its own "$1"
+    p="$(env -i PATH="$TEST_BASE_PATH" bash -c 'type -P -- "$1"' _ "$1" </dev/null)" && [ -n "$p" ] || return 1
+    printf '%s' "$p"
+}
+
 # ^ invariant standin_fail_on_name TOOL GLOB = a $SANDBOX/pathbin/TOOL exiting 1 when its last argument's base name matches GLOB, else running the real TOOL
 # ^ security TOOL of [A-Za-z0-9._-], GLOB of [A-Za-z0-9._*-] => neither can add code to the stand-in; the real path is written through printf %q
 standin_fail_on_name() {
@@ -242,8 +250,7 @@ standin_fail_on_name() {
         printf 'standin_fail_on_name: bad tool [%s] or name [%s]\n' "$tool" "$glob" >&2
         return 1
     fi
-    # shellcheck disable=SC2016 # the child shell expands its own "$1"
-    real="$(env -i PATH="$TEST_BASE_PATH" bash -c 'type -P -- "$1"' _ "$tool" </dev/null)" && [ -n "$real" ] || return 1
+    real="$(standin_real_path "$tool")" || return 1
     mkdir -p -- "$SANDBOX/pathbin" || return 1
     # shellcheck disable=SC2016 # the stand-in expands its own "$@" and $last
     printf '#!/bin/sh\nfor a; do last=$a; done\ncase "${last##*/}" in %s) exit 1 ;; esac\nexec %q "$@"\n' "$glob" "$real" >"$SANDBOX/pathbin/$tool" &&

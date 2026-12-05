@@ -368,6 +368,46 @@ test_a_state_dir_that_is_a_link_is_used_unless_it_leads_into_the_temp_folder() {
     assert_contains "$OUT" "$SANDBOX/tmp/t." "the folder is in TMPDIR"
 }
 
+# ^ external Git for Windows mkdir -m makes the folder and fails its chmod ("cannot change permissions"); the stand-in does the same
+# ^ invariant the Windows branch of gsg_exec_mkdir (forced here) never passes mkdir -m => rc 0, mode 700, the caller's umask back (#114 CI)
+test_the_windows_mkdir_route_makes_folders_without_mkdir_mode_option() {
+    local real
+    real="$(standin_real_path mkdir)" || return 1
+    mkdir -p -- "$SANDBOX/mkdir-bin" || return 1
+    # shellcheck disable=SC2016 # the stand-in expands its own "$@" and $a
+    printf '#!/bin/sh\nfor a; do case "$a" in -m) %q "$@" 2>/dev/null; exit 1 ;; esac; done\nexec %q "$@"\n' "$real" "$real" \
+        >"$SANDBOX/mkdir-bin/mkdir" && chmod 755 -- "$SANDBOX/mkdir-bin/mkdir" || return 1
+    set_env PATH="$SANDBOX/mkdir-bin:$TEST_BASE_PATH" MK_DIR="$SANDBOX/mk-made"
+    # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+    st eval 'gsg_is_windows() { return 0; }; umask 022 || exit 1; gsg_exec_mkdir "$MK_DIR" && gsg_exec_mkdir "$MK_DIR/b" || exit 1; umask'
+    assert_rc 0 "both folders made"
+    assert_eq "$OUT" 0022 "the caller's umask is back"
+    assert_eq "$([ -d "$SANDBOX/mk-made/b" ] && echo yes)" yes "the folder exists"
+    # ^ external NTFS ignores modes under Git for Windows (stat shows 755) => modes are checked off Windows only
+    if [ "$TEST_IS_WINDOWS" -eq 0 ]; then
+        assert_eq "$(stat -c %a -- "$SANDBOX/mk-made" "$SANDBOX/mk-made/b")" $'700\n700' "both folders are private"
+    fi
+}
+
+# ^ external a default ACL on the parent replaces the umask on Linux; mkdir -m 700 masks it, umask 077 alone gave 770 (#114 review)
+# ^ invariant the parent made, the state dir and the per-run folder are mode 700 under a parent whose default ACL grants the group rwx
+test_folders_stay_private_under_a_parent_with_a_default_acl() {
+    local acl="$SANDBOX/acl" got
+    [ "$TEST_OS" = Linux ] || skip_test "default POSIX ACLs are tested on Linux only"
+    command -v setfacl >/dev/null 2>&1 || skip_test "setfacl is not available"
+    rm -rf -- "$acl" && mkdir -p -- "$acl" "$SANDBOX/st-home" || return 1
+    setfacl -d -m g::rwx -- "$acl" 2>/dev/null || skip_test "the sandbox filesystem has no ACL support (setfacl -d failed)"
+    set_env HOME="$SANDBOX/st-home" XDG_STATE_HOME="$acl/state" XDG_DATA_HOME="$SANDBOX/st-data" ST_DIR_FILE="$SANDBOX/st.dir"
+    # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+    st eval 'trap gsg_exec_cleanup EXIT; gsg_exec_dir t || exit 1; printf "%s" "$REPLY" >"$ST_DIR_FILE" && stat -c %a -- "$REPLY"'
+    assert_rc 0 "a folder for programs"
+    assert_not_contains "$ERR" "note:" "no fallback note"
+    got="$(<"$SANDBOX/st.dir")" || got=""
+    assert_contains "$got" "$acl/state/git-secret-guard/t." "the folder is in the state dir"
+    assert_eq "$OUT" 700 "the per-run folder is private"
+    assert_eq "$(stat -c %a -- "$acl/state" "$acl/state/git-secret-guard")" $'700\n700' "the parent made and the state dir are private"
+}
+
 # ^ invariant no state dir set (no paths_init) => the announced TMPDIR fallback, never an unbound-variable abort under set -u
 test_an_unset_state_dir_takes_the_announced_fallback() {
     state_dir_env || return 1

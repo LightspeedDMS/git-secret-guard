@@ -221,7 +221,7 @@ GSG_STAGE_QUOTE_MAX_CHARS=200
 
 # ^ invariant rc 0 when the staged binary of TOOL ($1, index $2) exits 0 reporting its pinned version, as tools_has_version judges; else one message, rc 1
 # ^ why one run with its status and output kept, not a second probe for the message; a slow wrong binary delayed the refusal by a whole deadline
-# ^ external GNU timeout exits 126 when exec fails; a noexec mount, an execute deny on Windows or a binary of another architecture gives it
+# ^ external GNU timeout exits 126 when exec is denied (noexec mount, Windows execute deny); a binary of another machine goes to /bin/sh => bash 126, dash 127
 install_stage_check_version() {
     local tool="$1" i="$2" bin out rc=0
     bin="$GSG_STAGE/out/$(tools_binary_name "$tool")"

@@ -102,9 +102,10 @@ test_a_scanner_of_another_version_is_run_once_by_the_staging_step() {
     assert_eq "$(grep -c '' "$SANDBOX/bl.calls")" 1 "one run of the staged binary"
 }
 
-# ^ external a binary of another machine fails exec; sh reports it as exit 126 under GNU timeout, like a noexec mount
+# ^ why a script exiting 126, not a binary of another machine; GNU timeout hands it to /bin/sh => bash gives 126, dash 127 (Ubuntu)
+# ^ see test:test_a_state_dir_and_tmpdir_where_nothing_can_run_refuse_before_any_download; the folder check stops a real noexec mount first
 test_a_scanner_that_cannot_be_executed_is_named_with_its_folder() {
-    printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\267\000padding' >"$SANDBOX/bl.src" || return 1
+    printf '#!/bin/sh\nexit 126\n' >"$SANDBOX/bl.src" && chmod 755 -- "$SANDBOX/bl.src" || return 1
     nx_begin && lc_betterleaks_file "$SANDBOX/bl.src" || return 1
     gsg install
     assert_rc 1 "refused"

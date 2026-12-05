@@ -55,8 +55,9 @@ noexec_left() {
     printf '%s' "$n"
 }
 
+# ^ external MSYS turns a /switch into a path ("C:/Program Files/Git/deny") => icacls runs with MSYS2_ARG_CONV_EXCL='*', NOEXEC_ACL is already cygpath -w
 noexec_cleanup() {
-    if [ -n "$NOEXEC_ACL" ]; then icacls "$NOEXEC_ACL" /remove:d '*S-1-1-0' >/dev/null 2>&1; fi
+    if [ -n "$NOEXEC_ACL" ]; then MSYS2_ARG_CONV_EXCL='*' icacls "$NOEXEC_ACL" /remove:d '*S-1-1-0' >/dev/null 2>&1; fi
     if [ -n "$NOEXEC_DIR" ] && [ "${NOEXEC_DIR#/}" != "$NOEXEC_DIR" ] && [ -d "$NOEXEC_DIR" ]; then rm -rf -- "$NOEXEC_DIR"; fi
 }
 
@@ -69,7 +70,7 @@ noexec_dir_or_skip() {
         NOEXEC_DIR="$SANDBOX/noexec"
         mkdir -p -- "$NOEXEC_DIR" || return 1
         NOEXEC_ACL="$(cygpath -w "$NOEXEC_DIR")" || return 1
-        icacls "$NOEXEC_ACL" /deny '*S-1-1-0:(OI)(X)' >/dev/null || { fail "icacls cannot deny execute on $NOEXEC_DIR"; return 1; }
+        MSYS2_ARG_CONV_EXCL='*' icacls "$NOEXEC_ACL" /deny '*S-1-1-0:(OI)(X)' >/dev/null || { fail "icacls cannot deny execute on $NOEXEC_DIR"; return 1; }
     else
         base="${GSG_TEST_NOEXEC_DIR:-}"
         if [ -z "$base" ]; then

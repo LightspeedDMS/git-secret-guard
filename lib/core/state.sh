@@ -299,6 +299,23 @@ gsg_exec_state_usable() {
     done
 }
 
+# ^ invariant folder $1 gets mode 700 (Linux, macOS; NTFS permissions on Windows) by one mkdir in this shell; rc = mkdir's, on Windows 1 too when umask fails
+# ^ why mkdir -m 700 off Windows, not umask 077; a Linux parent's default ACL replaces the umask => 770; the mode argument masks it
+# ^ why umask 077 on Windows, not mkdir -m 700; Git for Windows mkdir -m makes the folder and fails its chmod => every install refused
+gsg_exec_mkdir() {
+    local um rc=0
+    # ^ why this shell, not a subshell; a signal right after the mkdir must find the folder recorded (see tests/install/test_install_noexec_tmp.sh)
+    if ! gsg_is_windows; then
+        mkdir -m 700 -- "$1" 2>/dev/null
+        return
+    fi
+    um="$(umask)" || return 1
+    umask 077 || return 1
+    mkdir -- "$1" 2>/dev/null || rc=$?
+    umask "$um" || return 1
+    return "$rc"
+}
+
 # ^ invariant rc 0 = the state dir, a link followed, is a folder of this user, only recorded folders made (mode 700, one mkdir each); rc 1 = REPLY the reason
 # ^ order every missing folder is recorded before the first mkdir => gsg_exec_prune finds them all; > GSG_EXEC_MAX_PARENTS missing = refused
 # ^ security -O off Windows only; MSYS -O is true for any owner (lib/platform/winupdate.sh), the state dir is the private folder update-copy runs from
@@ -324,7 +341,7 @@ gsg_exec_state_dir() {
     done
     GSG_EXEC_MADE+=("${miss[@]}")
     for ((i = ${#miss[@]} - 1; i >= 0; i--)); do
-        mkdir -m 700 -- "${miss[i]}" 2>/dev/null || {
+        gsg_exec_mkdir "${miss[i]}" || {
             REPLY="cannot create the state dir ${GSG_STATE_DIR//[[:cntrl:]]/?}"
             return 1
         }
@@ -360,7 +377,7 @@ gsg_exec_mktemp() {
         return 1
     fi
     GSG_EXEC_DIRS+=("$d")
-    if ! mkdir -m 700 -- "$d" 2>/dev/null; then
+    if ! gsg_exec_mkdir "$d"; then
         unset 'GSG_EXEC_DIRS[-1]'
         REPLY="cannot create a folder in ${1//[[:cntrl:]]/?}"
         return 1

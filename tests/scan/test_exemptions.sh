@@ -20,8 +20,8 @@ test_excluded_paths_are_not_scanned_the_rest_is_and_the_count_is_reported() {
     stage_file src/a.txt "real $MARKER"
     commit_cap "mixed"
     assert_rc 0 "stand-ins find nothing"
-    assert_eq "$(seen_by trufflehog)" "src/a.txt" "trufflehog never saw the fixture"
-    assert_eq "$(seen_by betterleaks)" "src/a.txt" "betterleaks never saw the fixture"
+    assert_eq "$(seen_by trufflehog)" $'gsg-commit-paths.0\nsrc/a.txt' "trufflehog never saw the fixture"
+    assert_eq "$(seen_by betterleaks)" $'gsg-commit-paths.0\nsrc/a.txt' "betterleaks never saw the fixture"
     assert_contains "$ERR" "1 staged file(s) excluded by .secret-scan-ignore" "the count is reported"
     no_leak "$MARKER"
 }
@@ -78,6 +78,20 @@ test_a_pass_where_every_file_is_exempted_says_there_was_nothing_to_scan_and_how_
     assert_eq "${ERR##*$'\n'}" "git-secret-guard: no added lines to scan (2 files exempted)" "the last line says what happened"
     assert_not_contains "$ERR" "no findings" "no claim of a scan"
     no_leak "$MARKER"
+}
+
+test_a_pure_rename_to_a_head_exempted_path_starts_no_scanner() {
+    begin exempt_rename || return 1
+    commit_ignore_file 'fixtures/**   # reviewed test fixtures' || return 1
+    stage_file plain.txt harmless || return 1
+    stage_file README.md tracked || return 1
+    gitx commit -q --no-verify -m "tracked source" || return 1
+    mkdir -p fixtures || return 1
+    gitx mv plain.txt fixtures/renamed.txt || return 1
+    commit_cap "exempt rename"
+    assert_rc 0 "HEAD excludes the rename destination"
+    assert_eq "$ERR" "git-secret-guard: no added lines to scan" "only the empty-scan line"
+    assert_no_file "$CALLS" "neither scanner starts"
 }
 
 test_the_pass_line_counts_the_edited_ignore_file_scanned_in_the_second_pass() {
@@ -230,7 +244,7 @@ test_a_pre_flight_whose_probe_is_not_detected_warns_whatever_the_config_text_say
     assert_rc 0 "a warning, not a block: the repository's own config is trusted"
     assert_contains "$ERR" "WARNING: with .gitleaks.toml at HEAD, betterleaks does not detect its own built-in rules" "the config text has useDefault = true, the behaviour says otherwise"
     assert_contains "$ERR" "an allowlist or disabledRules" "names the other causes"
-    assert_eq "$(seen_by betterleaks)" "src/a.txt" "and the scan still ran"
+    assert_eq "$(seen_by betterleaks)" $'gsg-commit-paths.0\nsrc/a.txt' "and the scan still ran"
     no_leak "$MARKER"
     no_leak "$(probe_secret)"
 }
@@ -302,7 +316,7 @@ test_patterns_with_spaces_and_glob_characters_exclude_the_right_files() {
     stage_file file1.txt e
     commit_cap "globs"
     assert_rc 0 "commit"
-    assert_eq "$(seen_by betterleaks | LC_ALL=C sort | tr '\n' ' ')" "notes.md src/x.txt " "space, **/*.pem and the bracket class excluded; the commented-out pattern did not exclude notes.md"
+    assert_eq "$(seen_by betterleaks | LC_ALL=C sort | tr '\n' ' ')" "gsg-commit-paths.0 notes.md src/x.txt " "space, **/*.pem and the bracket class excluded; the commented-out pattern did not exclude notes.md"
     assert_contains "$ERR" "3 staged file(s) excluded by .secret-scan-ignore" "count"
 }
 
@@ -313,7 +327,7 @@ test_a_comment_only_or_empty_ignore_file_excludes_nothing_and_prints_nothing() {
     commit_cap "comments only"
     assert_rc 0 "commit"
     assert_pass_line_only "$ERR" "only the pass line"
-    assert_eq "$(seen_by betterleaks)" "src/a.txt" "scanned"
+    assert_eq "$(seen_by betterleaks)" $'gsg-commit-paths.0\nsrc/a.txt' "scanned"
     : >.secret-scan-ignore
     gitx add .secret-scan-ignore && gitx commit -q --no-verify -m "empty ignore file"
     stage_file src/b.txt two
@@ -331,7 +345,7 @@ test_a_plain_directory_name_excludes_everything_below_it_but_not_a_same_named_fi
     stage_file sub/yarn.lock four
     commit_cap "dir name"
     assert_rc 0 "commit"
-    assert_eq "$(seen_by betterleaks | LC_ALL=C sort | tr '\n' ' ')" "src/vendor/x.txt sub/yarn.lock " "vendor/ and the top-level lock file are excluded; a nested vendor/ and a nested lock file are not"
+    assert_eq "$(seen_by betterleaks | LC_ALL=C sort | tr '\n' ' ')" "gsg-commit-paths.0 src/vendor/x.txt sub/yarn.lock " "vendor/ and the top-level lock file are excluded; a nested vendor/ and a nested lock file are not"
     assert_contains "$ERR" "2 staged file(s) excluded" "count"
 }
 
@@ -404,6 +418,8 @@ test_no_union_warning_while_part_of_the_tree_is_still_scanned() {
     assert_rc 0 "allowed"
     assert_not_contains "$ERR" "together exempt" "lib/ is still tracked and scanned"
     assert_contains "$ERR" "WARNING: every staged file with added lines is excluded" "but this commit scanned nothing"
+    assert_contains "$ERR" $'\n'"git-secret-guard: WARNING: every staged file with added lines is excluded by .secret-scan-ignore; no other staged content or file name was scanned"$'\n' \
+        "the warning claims only staged content and names, never the message or identity"
     stage_file lib/b.py "changed $MARKER"
     stage_file src/a.py "again $MARKER"
     commit_cap "mixed"
@@ -429,7 +445,7 @@ test_patterns_without_glob_characters_never_need_the_probe_repository() {
     break_probe_repository core autocrlf bogus
     commit_cap "plain patterns"
     assert_rc 0 "no probe is built for patterns that cannot be catch-alls"
-    assert_eq "$(seen_by betterleaks)" "src/c.txt" "and the exclusions still apply"
+    assert_eq "$(seen_by betterleaks)" $'gsg-commit-paths.0\nsrc/c.txt' "and the exclusions still apply"
     assert_contains "$ERR" "2 staged file(s) excluded" "count"
 }
 
@@ -449,7 +465,7 @@ test_an_ignore_file_whose_rows_reach_64_kib_is_applied_without_hanging() {
     stage_file src/a.txt "real $MARKER"
     run_cap "$TEST_TIMEOUT" -k 10 120 env -i "${GSG_ENV[@]}" "${EXTRA_ENV[@]}" "$GIT" commit -q -m "rows of 64 KiB"
     assert_rc 0 "the commit finishes (124 = it hung until the timeout)"
-    assert_eq "$(seen_by betterleaks)" "src/a.txt" "and the file was scanned"
+    assert_eq "$(seen_by betterleaks)" $'gsg-commit-paths.0\nsrc/a.txt' "and the file was scanned"
     no_leak "$MARKER"
 }
 
@@ -559,7 +575,7 @@ test_a_replace_ref_on_head_cannot_substitute_a_permissive_ignore_file() {
     assert_contains "$(gitx ls-tree --name-only HEAD)" ".secret-scan-ignore" "setup: plain git now reads the substitute"
     stage_file src/a.txt "x $MARKER"
     commit_cap "replaced HEAD"
-    assert_eq "$(seen_by betterleaks)" "src/a.txt" "the real HEAD has no ignore file, so src/ is scanned"
+    assert_eq "$(seen_by betterleaks)" $'gsg-commit-paths.0\nsrc/a.txt' "the real HEAD has no ignore file, so src/ is scanned"
     assert_not_contains "$ERR" "excluded by .secret-scan-ignore" "and nothing was excluded"
 }
 
@@ -575,7 +591,7 @@ test_inherited_pathspec_variables_cannot_disable_the_excludes() {
         set_env "$v=1"
         commit_cap "env"
         assert_rc 0 "[$v] commit"
-        assert_eq "$(seen_by betterleaks)" "src/b.txt" "[$v] src is scanned and docs is the only exclusion"
+        assert_eq "$(seen_by betterleaks)" $'gsg-commit-paths.0\nsrc/b.txt' "[$v] src is scanned and docs is the only exclusion"
         assert_not_contains "$ERR" "exempts the whole repository" "[$v] no false catch-all warning"
     done
 }
@@ -617,6 +633,36 @@ test_a_commit_holding_both_a_root_ignore_file_and_its_committed_name_blocks() {
         assert_contains "$ERR" "betterleaks: scan wrapper failed internally (exit 1)" "the hook names the failed wrapper"
         assert_not_contains "$ERR" "no findings" "no pass line"
         no_leak "$MARKER"
+    done
+}
+
+test_merge_exclusion_diagnostics_count_only_files_with_merge_added_lines() {
+    local scenario
+    for scenario in inherited mixed all; do
+        begin "merge-exclusions-$scenario" || return 1
+        commit_ignore_file 'fixtures/** # harmless test data' || return 1
+        gitx checkout -qb upstream && stage_file fixtures/inherited.txt upstream && stage_file incoming.txt upstream &&
+            gitx commit -q --no-verify -m upstream || return 1
+        gitx checkout -q main && stage_file local.txt local && gitx commit -q --no-verify -m local || return 1
+        gitx merge -q --no-commit upstream >/dev/null 2>&1 || return 1
+        if [ "$scenario" != inherited ]; then stage_file fixtures/new.txt added || return 1; fi
+        if [ "$scenario" = mixed ]; then stage_file ordinary.txt added || return 1; fi
+        commit_cap merge
+        assert_rc 0 "$scenario merge finishes" || return 1
+        case "$scenario" in
+            inherited)
+                assert_eq "$ERR" "git-secret-guard: no added lines to scan" "inherited exempt paths do not count"
+                ;;
+            mixed)
+                assert_contains "$ERR" "1 staged file(s) excluded by .secret-scan-ignore" "only the merge-added exempt path counts"
+                assert_not_contains "$ERR" "WARNING: every staged file with added lines" "the ordinary new path was kept"
+                ;;
+            all)
+                assert_contains "$ERR" "1 staged file(s) excluded by .secret-scan-ignore" "only the merge-added exempt path counts"
+                assert_contains "$ERR" "WARNING: every staged file with added lines" "inherited nonexempt paths do not suppress the warning"
+                assert_eq "${ERR##*$'\n'}" "git-secret-guard: no added lines to scan (1 file exempted)" "the pass line uses the same selection"
+                ;;
+        esac
     done
 }
 

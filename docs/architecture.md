@@ -46,13 +46,19 @@ What one `git commit` runs; the step-by-step page is [scan.md#how-it-works](scan
    [scan.md#maintainer-notes](scan.md#maintainer-notes)).
 4. **Checks.** The worker loads `lib/core/common.sh` and the libraries of `GSG_HOOK_LIBS`, reads `settings`, checks every tool
    path, and makes a private work dir. Any failure blocks with "nothing was scanned".
-5. **The message** (`commit-msg`): the message file is prepared (`lib/core/message.sh`) and scanned with HEAD's betterleaks files;
-   no path exemption, no reminder ([scan.md#the-commit-message](scan.md#the-commit-message)).
-6. **The added lines** (`pre-commit`): exemptions are read from HEAD, the index is written as a tree and diffed against HEAD's,
-   and each added line is put at its own line number in a scan tree (`lib/scan/extract.sh`, `extract.awk`). Git LFS pointers are
-   replaced by their objects. The tree is read with bash globs, never `find`.
-7. **Both scanners** run in parallel, each through `lib/scan/run-scanner.sh` in its own process group and under `timeout`, with
-   no verification and a dead proxy ([scan.md#limits](scan.md#limits)).
+5. **The commit message and identity** (`commit-msg`). The message file is prepared (`lib/core/message.sh`) and scanned with
+   HEAD's Betterleaks files. The author and committer identities use credential rules. Path exemptions apply to staged files.
+   Only `pre-commit` runs the reminder. [Message](scan.md#the-commit-message) and [identity](scan.md#the-commit-identity).
+6. **The added lines and paths** (`pre-commit` and `commit-msg`). Exemptions are read from HEAD. The hook compares the staged
+   tree with HEAD for an ordinary commit and with every parent for a merge. Each selected line and any recovered private-key
+   frame line keeps its original number in the scan tree (`lib/scan/extract.sh`, `extract.awk`). Git LFS pointers are
+   replaced by their objects. Added names and rename destinations (in a merge, only names new to every parent) go in one
+   additional scan input. The tree is read with bash globs, never `find`. At `commit-msg` the index includes files staged by
+   the repository's `pre-commit` hook.
+7. **Both scanners** run in parallel through `lib/scan/run-scanner.sh` in their own process groups under `timeout`, with
+   verification disabled and a dead proxy. At `commit-msg`, TruffleHog receives the input roots in one invocation. Betterleaks
+   combines compatible inputs and keeps distinct scan roots when repository policy or a path collision requires them.
+   [Scan limits](scan.md#limits).
 8. **The verdict.** `report_results` (`lib/scan/report.sh`) cross-checks each scanner's exit status against the rows that reached
    it and prints the findings (scanner, rule, file, line, never a value); the hook then exits 1, or for `pre-commit` prints the one
    pass line (`report_pass_line`). A clean `commit-msg` run prints nothing.
@@ -64,7 +70,7 @@ What one `git commit` runs; the step-by-step page is [scan.md#how-it-works](scan
 flowchart TD
     G["git commit"] --> C["hook command: recorded bash"]
     C --> S["supervisor"] --> W["worker: settings, tools"]
-    W -->|pre-commit| X["extract added lines"]
+    W -->|pre-commit| X["extract content and paths"]
     W -->|commit-msg| M["message file"]
     X --> R["trufflehog + betterleaks"]
     M --> R

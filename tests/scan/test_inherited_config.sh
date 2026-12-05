@@ -33,11 +33,11 @@ fixture() {
     stage_file new/moved.txt "moved one" "moved two $MARKER" "moved three" "moved four" "moved five" || return 1
 }
 
-# ^ invariant expected_scan prints what the scanner receives whatever the settings are, only the added lines at their own line numbers
+# ^ invariant expected_scan prints the path input and added lines at their own line numbers under any settings
 # ^ external git pairs same-basename files first and skips rename detection once the remaining pairs pass diff.renameLimit squared (more lines, never fewer)
 # ^ why the fixture creates only the renamed file, not a second one; a second created file with another basename can trip diff.renameLimit=1
 expected_scan() {
-    printf '== caf\xc3\xa9/u.txt\n\nuni two %s\n== new/moved.txt\n\nmoved two %s\n== src/app.txt\n\n\n\nchanged four %s\n\nchanged six %s\n' "$MARKER" "$MARKER" "$MARKER" "$MARKER"
+    printf '== caf\xc3\xa9/u.txt\n\nuni two %s\n== gsg-commit-paths.0\nnew/moved.txt\n== new/moved.txt\n\nmoved two %s\n== src/app.txt\n\n\n\nchanged four %s\n\nchanged six %s\n' "$MARKER" "$MARKER" "$MARKER" "$MARKER"
 }
 
 apply_config() {
@@ -118,6 +118,54 @@ test_no_config_passed_through_the_config_count_variables_changes_what_is_extract
 
 test_no_repo_local_config_changes_what_is_extracted() {
     run_matrix repo
+}
+
+# ^ coupled MERGE_CONFIG_MATRIX with the combined-diff branch of _staged_git_diff; separate prefix modes keep both visible
+MERGE_CONFIG_MATRIX=(
+    'a|diff.suppressBlankEmpty=true diff.noprefix=true color.ui=always diff.context=0 diff.algorithm=patience diff.relative=true diff.interHunkContext=5 diff.renames=copies diff.external=/bin/false core.quotePath=true'
+    'b|diff.mnemonicPrefix=true color.diff=always diff.srcPrefix=left/ diff.dstPrefix=right/'
+)
+
+merge_fixture() {
+    local name="$1" path="caf"$'\xc3\xa9'"/merged.txt"
+    EXTRA_ENV=()
+    new_repo "$name" || return 1
+    MARKER="$(new_marker)" || return 1
+    stage_file "$path" one two three '' five six seven eight nine && gitx commit -q --no-verify -m base || return 1
+    gitx checkout -qb upstream && stage_file "$path" upstream two three '' five six seven eight nine &&
+        gitx commit -q --no-verify -m upstream || return 1
+    gitx checkout -q main && stage_file "$path" one two three '' five six seven eight local &&
+        gitx commit -q --no-verify -m local || return 1
+    gitx merge -q --no-commit upstream >/dev/null 2>&1 || return 1
+    stage_file "$path" upstream two "added three $MARKER" '' "added five $MARKER" six seven eight local || return 1
+    mkdir -p -- scan-from || return 1
+    set_env STUB_RECORD="$SANDBOX/record-$name" GSG_TEST_SCAN_BASH="$TEST_RECORDED_BASH" GSG_TEST_SCAN_HOOK="$SHARE/hooks/secret-scan"
+}
+
+test_config_inheritance_does_not_change_combined_diff_extraction() {
+    local form entry name key expected got
+    local -a keys=() options=()
+    for form in dash-c parameters environment repo; do
+        for entry in "${MERGE_CONFIG_MATRIX[@]}"; do
+            name="merge-$form-${entry%%|*}"
+            read -r -a keys <<<"${entry#*|}"
+            merge_fixture "$name" || return 1
+            options=()
+            if [ "$form" = dash-c ]; then
+                for key in "${keys[@]}"; do options+=(-c "$key"); done
+            else
+                apply_config "$form" "${keys[@]}" || return 1
+            fi
+            # ^ external Git runs commit hooks at the root; the alias starts the hook in a subdirectory to exercise diff.relative
+            # shellcheck disable=SC2016 # The alias expands the paths in the child shell.
+            run_cap gitx "${options[@]}" -c 'alias.gsg-scan=!cd scan-from && exec "$GSG_TEST_SCAN_BASH" "$GSG_TEST_SCAN_HOOK"' gsg-scan
+            assert_rc 0 "$name scanned" || return 1
+            expected="$(printf '== caf\xc3\xa9/merged.txt\n\n\nadded three %s\n\nadded five %s\n' "$MARKER" "$MARKER")" || return 1
+            got=""
+            if [ -f "$SANDBOX/record-$name.betterleaks" ]; then got="$(<"$SANDBOX/record-$name.betterleaks")" || return 1; fi
+            assert_eq "$got" "$expected" "$name kept the path and result line numbers and skipped inherited lines"
+        done
+    done
 }
 
 run_file_tests

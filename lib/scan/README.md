@@ -1,6 +1,6 @@
 # lib/scan: what the hook runs on a commit
 
-Loaded by the hook; the CLI also loads `exempt.sh` (doctor reuses its exemption readers). Extraction of the added lines (`extract.sh`, `extract.awk`), exemptions (`exempt.sh`), the report and the coverage
+Loaded by the hook; the CLI also loads `exempt.sh` (doctor reuses its exemption readers). Extraction of added lines and private-key frames (`extract.sh`, `extract.awk`), exemptions and staged path selection (`exempt.sh`), the report and the coverage
 reminder (`report.sh`), the scanner runner (`run-scanner.sh`), the adapters (`scanners/trufflehog.sh`, `scanners/betterleaks.sh`)
 and our betterleaks rule file (`betterleaks-rule.toml`).
 

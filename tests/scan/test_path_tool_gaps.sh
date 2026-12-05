@@ -46,7 +46,7 @@ lfs_stage_object() {
 # ^ invariant prints what the stub scanner recorded for the test, "" when it never ran
 recorded() { if [ -f "$SANDBOX/record-$1.trufflehog" ]; then cat -- "$SANDBOX/record-$1.trufflehog"; fi; }
 
-# ^ hazard N11 an awk answering the extraction with counts 0 0 and no files agrees with an empty scan tree => the hook says nothing is to scan
+# ^ hazard N11 an awk answering with counts 0 0 and no files agrees with an empty content tree => the hook scans only the new path
 test_a_counts_lying_awk_first_on_path_still_lets_a_commit_pass_unscanned() {
     begin awk || return 1
     # shellcheck disable=SC2016
@@ -54,7 +54,9 @@ test_a_counts_lying_awk_first_on_path_still_lets_a_commit_pass_unscanned() {
     stage_file src/app.txt "secret = $MARKER" || return 1
     commit_cap "awk lies"
     assert_rc 0 "N11 is a Hook gap: the commit passes"
-    assert_contains "$ERR" "no added lines to scan" "with the one line that says nothing was scanned"
+    assert_path_only_pass_line "$ERR" "N11 remaining path"
+    assert_eq "$(recorded awk)" $'== gsg-commit-paths.0\nsrc/app.txt' "only the path reached trufflehog"
+    assert_eq "$(<"$SANDBOX/record-awk.betterleaks")" $'== gsg-commit-paths.0\nsrc/app.txt' "only the path reached betterleaks"
     assert_not_contains "$(recorded awk)" "$MARKER" "the scanner never saw the line"
 }
 

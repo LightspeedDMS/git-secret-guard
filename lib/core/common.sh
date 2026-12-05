@@ -14,6 +14,19 @@ GSG_REPO_GITLEAKS_TOML=repo-gitleaks.toml
 # shellcheck disable=SC2034
 GSG_REPO_GITLEAKS_IGNORE=repo-gitleaksignore
 
+# ^ coupled the hook, message library, scanner adapters and report share these scope paths; the identity name is also a literal in a regex
+# ^ coupled lib/scan/exempt.sh:exempt_extract_paths suffixes the path input name with .<n>; lib/scan/report.sh:_report_path_rows aliases it
+# shellcheck disable=SC2034 # used by the hook and lib/scan through common.sh
+GSG_SCAN_DIR_NAME=scan
+# shellcheck disable=SC2034 # used by the hook and lib/scan through common.sh
+GSG_STAGED_SCOPE=staged
+# shellcheck disable=SC2034 # used by the hook and lib/scan through common.sh
+GSG_IDENTITY_SCOPE=identity
+# shellcheck disable=SC2034 # used by the hook and lib/scan through common.sh
+GSG_MESSAGE_SCAN_NAME=COMMIT_EDITMSG
+# shellcheck disable=SC2034 # used by the hook and lib/scan through common.sh
+GSG_PATHS_SCAN_NAME=gsg-commit-paths
+
 # ^ coupled inspect/doctor_findings.sh (writer and reader of the record) and scan/report.sh:report_reminder_due (the hook); line 1 of every findings record
 # shellcheck disable=SC2034
 GSG_FINDINGS_MAGIC="git-secret-guard findings 1"

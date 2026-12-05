@@ -99,7 +99,7 @@ test_real_catalog_a13_a_pure_rename_adds_no_lines_and_passes_a_documented_gap() 
     commit_cap A13-rename
     catalog A13a Record 'git mv s/old.env s/new.env && git commit (token already in history)'
     assert_rc 0 "A13 a pure rename passes"
-    assert_contains "$ERR" "no added lines to scan" "A13 nothing was added"
+    assert_path_only_pass_line "$ERR" "A13 pure rename"
     printf '%s\n' "$(token_line)" >>s/new.env
     gitx add s/new.env
     commit_cap A13-edit

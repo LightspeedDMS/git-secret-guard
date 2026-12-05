@@ -332,6 +332,16 @@ test_the_generated_config_holds_the_pii_rules_and_hides_their_keyword_rules() {
     assert_empty "$(errors)" "no error"
 }
 
+test_the_identity_pii_exclusions_match_the_shipped_rules() {
+    local shipped configured
+    shipped="$(set -o pipefail; awk -F'"' '/^id = "pii-/ { print $2 }' "$SHARE/lib/scan/betterleaks-rule.toml" | LC_ALL=C sort -u)" || return 1
+    # shellcheck disable=SC2016 # The child shell reads the adapter constant.
+    run_cap env -i "${GSG_ENV[@]}" bash -c 'source "$1/lib/scan/scanners/betterleaks.sh" && printf "%s\n" "$GSG_BETTERLEAKS_PII_RULES"' _ "$SHARE"
+    assert_rc 0 "read the identity PII exclusions" || return 1
+    configured="$(set -o pipefail; printf '%s\n' "$OUT" | tr ',' '\n' | LC_ALL=C sort)" || return 1
+    assert_eq "$configured" "$shipped" "each shipped PII rule ID is excluded once"
+}
+
 test_pii_rows_pass_through_and_the_pair_rule_drops_only_the_key_id_row() {
     local marker
     marker="$(new_marker)"

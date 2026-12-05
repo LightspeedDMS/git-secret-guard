@@ -365,4 +365,45 @@ test_dir_contents_clear_fails_when_the_rm_on_path_does_nothing() {
     assert_file "$d/left.txt" "sanity: the no-op rm removed nothing"
 }
 
+test_a_large_new_file_extracts_under_a_memory_bound() {
+    [ "$TEST_OS" = Linux ] || skip_test "virtual memory bound is checked on Linux"
+    local diff="$SANDBOX/large.patch" tree="$SANDBOX/large-tree" count=600000
+    awk -v count="$count" 'BEGIN {
+        print "--- /dev/null\n+++ b/large.txt"
+        printf "@@ -0,0 +1,%d @@\n", count
+        for (i = 1; i <= count; i++) printf "+ordinary text line %06d with padding for a large staged file\n", i
+    }' >"$diff" || return 1
+    run_cap env -i "${GSG_ENV[@]}" bash -c "
+        set -u
+        source \"\$1/lib/core/common.sh\" && source \"\$1/lib/scan/extract.sh\" &&
+            ulimit -v 98304 && extract_added_lines \"\$2\" <\"\$3\"
+    " _ "$SHARE" "$tree" "$diff"
+    if [ "$RC" -ne 0 ]; then assert_rc 0 "extraction fits under 96 MiB"; return 1; fi
+    assert_eq "$(awk 'END {print NR}' "$tree/large.txt")" "$count" "every line was streamed"
+    assert_eq "$(tail -n 1 "$tree/large.txt")" "ordinary text line 600000 with padding for a large staged file" "the last line was written"
+}
+
+test_staged_private_key_frames_keep_their_line_numbers() {
+    local frame='-----BEGIN OPENSSH PRIVATE ''KEY-----' end='-----END OPENSSH PRIVATE ''KEY-----'
+    new_repo split_frame || return 1
+    stage_file frame.txt before "$frame" original unchanged "$end" outside || return 1
+    setup_commit || return 1
+    stage_file frame.txt before "$frame" 'changed: interior' unchanged "$end" outside 'new: exterior' || return 1
+    printf '%s\n' 'work tree deliberately differs' >frame.txt || return 1
+    extract_staged "$SANDBOX/scan-frame"
+    assert_rc 0 extract
+    assert_content "$SANDBOX/scan-frame/frame.txt" "\n$frame\nchanged: interior\n\n$end\n\nnew: exterior\n"
+}
+
+test_framing_merges_separate_blocks_including_a_blank_addition() {
+    local frame='-----BEGIN PRIVATE ''KEY-----' end='-----END PRIVATE ''KEY-----'
+    new_repo two_frames || return 1
+    stage_file frame.txt before "$frame" old "$end" between "$frame" original "$end" after || return 1
+    setup_commit || return 1
+    stage_file frame.txt before "$frame" old '' "$end" between "$frame" updated "$end" after || return 1
+    extract_staged "$SANDBOX/scan-frames"
+    assert_rc 0 extract
+    assert_content "$SANDBOX/scan-frames/frame.txt" "\n$frame\n\n\n$end\n\n$frame\nupdated\n$end\n"
+}
+
 run_file_tests

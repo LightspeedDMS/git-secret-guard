@@ -1,16 +1,33 @@
 # shellcheck shell=bash
 
+trufflehog_rows() {
+    local results="$1" rows="$2" windows="$3" prefixes="$4" scope="$5"
+    # ^ security unmatched paths go to the primary report => no scanner row is discarded
+    # shellcheck disable=SC2016 # jq program, not shell
+    "$JQ_BIN" -r --argjson prefixes "$prefixes" --argjson scope "$scope" --arg windows "$windows" "$GSG_JQ_CLEAN"'
+        (if type == "object" then . else error("not an object") end)
+        | (.SourceMetadata.Data.Filesystem // {}) as $fs
+        | ($fs.line // 0) as $line
+        | ($fs.file // "?" | if $windows == "1" then gsub("\\\\"; "/") else . end) as $file
+        | (first($prefixes | keys[] as $i | select($file | startswith($prefixes[$i])) | $i) // 0) as $source
+        | select($source == $scope)
+        | ["trufflehog", (.DetectorName // "?" | clean), "match",
+           ($file | ltrimstr($prefixes[$scope]) | clean),
+           (if ($line | type) == "number" and $line >= 1 then ($line | floor | tostring) else "?" end)]
+        | @tsv' "$results" >"$rows" 2>/dev/null
+}
+
 scan_trufflehog() {
     local scan_dir="$1" out="$2"
-    local rows="$out/trufflehog.rows" errs="$out/trufflehog.errors"
+    shift 2
+    local errs="$out/trufflehog.errors"
     local results="$out/trufflehog.json" log="$out/trufflehog.log"
-    local rc problem nrows completed parse_failed=0 prefix="$scan_dir/" windows=0
-    : >"$rows" && : >"$errs" || return 1
-    # ^ external trufflehog.exe prints Windows style paths in file => prefix in mixed form C:/dir/, backslashes become "/" before trimming
-    if gsg_is_windows; then
-        windows=1
-        prefix="$(cygpath -m "$scan_dir")/" || return 1
-    fi
+    local rc problem completed dir prefix prefixes i found=0 parse_failed=0 windows=0
+    local -a dirs=("$scan_dir") outputs=("$out" "$@") prefix_list=()
+    for dir in "$@"; do dirs+=("$dir/$GSG_SCAN_DIR_NAME"); done
+    for dir in "${outputs[@]}"; do
+        : >"$dir/trufflehog.rows" && : >"$dir/trufflehog.errors" || return 1
+    done
 
     if problem="$(tool_unusable trufflehog "${TRUFFLEHOG_BIN:-}")" || problem="$(tool_unusable timeout "${TIMEOUT_BIN:-}")"; then
         printf 'trufflehog: %s; nothing was scanned\n' "$problem" >"$errs" || return 1
@@ -24,7 +41,7 @@ scan_trufflehog() {
     # ^ security --no-verification => no credential is tested against a vendor; the dead proxy is the second line
     (
         scanner_dead_proxy_env || exit 1
-        exec "$TIMEOUT_BIN" --foreground -k 5 "$SCAN_TIMEOUT_SECONDS" "$TRUFFLEHOG_BIN" filesystem "$scan_dir" \
+        exec "$TIMEOUT_BIN" --foreground -k 5 "$SCAN_TIMEOUT_SECONDS" "$TRUFFLEHOG_BIN" filesystem "${dirs[@]}" \
             --results=verified,unverified,unknown --fail --fail-on-scan-errors --no-verification --no-update --json --no-color \
             >"$results" 2>"$log"
     )
@@ -32,30 +49,39 @@ scan_trufflehog() {
 
     # ^ security jq stderr dropped everywhere below => its parse errors would quote the candidate value
     if [ -s "$results" ]; then
+        if gsg_is_windows; then windows=1; fi
+        for dir in "${dirs[@]}"; do
+            prefix="$dir"
+            # ^ external Windows results use native paths => match their mixed form after converting backslashes in jq
+            if [ "$windows" -eq 1 ]; then prefix="$(cygpath -m "$dir")" || return 1; fi
+            prefix_list+=("$prefix/")
+        done
         # shellcheck disable=SC2016
-        if ! "$JQ_BIN" -r --arg prefix "$prefix" --arg windows "$windows" "$GSG_JQ_CLEAN"'
-            (if type == "object" then . else error("not an object") end)
-            | (.SourceMetadata.Data.Filesystem // {}) as $fs
-            | ($fs.line // 0) as $line
-            | ["trufflehog", (.DetectorName // "?" | clean),
-               "match",
-               ($fs.file // "?" | (if $windows == "1" then gsub("\\\\"; "/") else . end) | ltrimstr($prefix) | clean),
-               (if ($line | type) == "number" and $line >= 1 then ($line | floor | tostring) else "?" end)]
-            | @tsv' "$results" >"$rows" 2>/dev/null; then
-            : >"$rows"
-            parse_failed=1
+        prefixes="$("$JQ_BIN" -nc '$ARGS.positional' --args "${prefix_list[@]}" 2>/dev/null)" || return 1
+        for i in "${!outputs[@]}"; do
+            dir="${outputs[$i]}"
+            if ! trufflehog_rows "$results" "$dir/trufflehog.rows" "$windows" "$prefixes" "$i"; then
+                : >"$dir/trufflehog.rows" || return 1
+                parse_failed=1
+            elif [ -s "$dir/trufflehog.rows" ]; then
+                found=1
+                if [ "$rc" -eq 183 ]; then : >"$dir/trufflehog.found" || return 1; fi
+            fi
+        done
+        if [ "$parse_failed" -eq 1 ]; then
             printf 'trufflehog: could not parse its results; failing closed\n' >>"$errs" || return 1
         fi
     fi
-    nrows="$(wc -l <"$rows")" || return 1
 
     if [ "$rc" -eq 124 ]; then
         printf 'trufflehog: timed out after %ss; the scan did not complete\n' "$SCAN_TIMEOUT_SECONDS" >>"$errs" || return 1
     elif [ "$rc" -eq 183 ]; then
-        # ^ security the exit status said findings; a builtin records it for report_results; the commit blocks when the rows never arrive (#31)
-        : >"$out/trufflehog.found" || return 1
-        if [ "$nrows" -eq 0 ] && [ "$parse_failed" -eq 0 ]; then
-            printf 'trufflehog: reported findings (exit 183) but returned no readable results\n' >>"$errs" || return 1
+        # ^ security preserve the exit-status marker even if no scope received a finding => the report still blocks (#31)
+        if [ "$found" -eq 0 ]; then
+            : >"$out/trufflehog.found" || return 1
+            if [ "$parse_failed" -eq 0 ]; then
+                printf 'trufflehog: reported findings (exit 183) but returned no readable results\n' >>"$errs" || return 1
+            fi
         fi
     elif [ "$rc" -ne 0 ]; then
         printf 'trufflehog: scan failed (exit %s)\n' "$rc" >>"$errs" || return 1

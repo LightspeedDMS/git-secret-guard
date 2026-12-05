@@ -53,4 +53,13 @@ test_assert_empty_uses_the_same_cut() {
     assert_contains "$msg" "TAILMARK" "the tail"
 }
 
+test_assert_path_only_pass_line_checks_the_whole_line_and_both_counts() {
+    local good='git-secret-guard: scanned 1 file, 0 added lines (trufflehog 1.2.3, betterleaks 4.5.6): no findings, 0s' wrong msg
+    assert_path_only_pass_line "$good" "path-only success" || return 1
+    for wrong in "${good/1 file/2 files}" "${good/0 added lines/1 added line}" "$good"$'\nextra output'; do
+        msg="$(failure_of assert_path_only_pass_line "$wrong" "path-only failure")" || return 1
+        assert_contains "$msg" "path-only failure: expected exactly the path-only pass line" "the strict assertion rejects the input"
+    done
+}
+
 run_file_tests

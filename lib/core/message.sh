@@ -1,7 +1,5 @@
 # shellcheck shell=bash
 
-# ^ invariant the scan file of the commit message; nothing else in a scan tree carries this name
-GSG_MESSAGE_SCAN_NAME=COMMIT_EDITMSG
 # ^ external git writes the cut line as <comment char(s)> + this text (wt-status.c cut_line) and the text is not translated; the explanation below it is
 GSG_MESSAGE_SCISSORS=" ------------------------ >8 ------------------------"
 GSG_MESSAGE_KILL_AFTER_SECONDS=5
@@ -48,7 +46,7 @@ _message_bases() {
     objs="$(_message_git rev-parse --path-format=absolute --git-path objects 2>/dev/null)" || return 0
     if [ -z "$objs" ] || ! mkdir -p -- "$1.obj"; then return 0; fi
     MSG_ENV=(GIT_OBJECT_DIRECTORY="$1.obj" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objs")
-    empty="$(_message_git hash-object -w -t tree /dev/null 2>/dev/null)" && MSG_BASES+=("$empty")
+    empty="$(_message_git hash-object -w -t tree --stdin </dev/null 2>/dev/null)" && MSG_BASES+=("$empty")
 }
 
 # ^ invariant arg = the staged part file; rc 0 = it equals what git diff --cached prints against HEAD, HEAD^ or the empty tree, byte for byte
@@ -75,7 +73,7 @@ _message_matches_git() {
     return 1
 }
 
-# ^ invariant args = message file (the path git passed), scan dir; leaves <scan dir>/COMMIT_EDITMSG; rc 1 = the file is unreadable or the copy failed
+# ^ invariant args = message file (the path git passed), scan dir; leaves GSG_MESSAGE_SCAN_NAME in the scan dir; rc 1 = read or copy failure
 # ^ security text below a cut line is dropped only when it is git's own diff; matched lines become blank and line N stays line N
 # ^ invariant the scratch files sit beside the scan dir (<scan dir>.cut, in the hook's work dir) and are removed with it by the hook's cleanup
 message_scan_prepare() {

@@ -24,7 +24,7 @@ vendor               # third-party code
 | Line format | `<glob><whitespace>#<reason>`: whitespace before the `#` is required (a `#` touching the glob is part of the glob), after it optional. A blank line or a line starting with `#` is a comment. |
 | Reason is mandatory | A pattern line with no reason (no `#`, or nothing after it) **blocks the commit**, and the message names each offending line (`git-secret-guard: .secret-scan-ignore line 3: a reason is required, written as "pattern  # why it is safe to skip"`). A control character or a `..` component in the pattern, an empty pattern and more than 1000 lines are rejected the same way (`line N: the pattern is empty or holds a control character`, `line N: a ".." component cannot match inside the repository`, `.secret-scan-ignore has more than 1000 lines; split the exemptions or use broader patterns`); the reason text is not checked and never printed. Every rejection ends with `.secret-scan-ignore at HEAD is invalid (see above); commit blocked, nothing was scanned.` Leading and trailing white space and a CR at the end of a line are ignored. |
 | Globs | git's `glob` pathspecs relative to the repository root. `*` does **not** cross `/`, `**` does: `*.lock` matches top-level lock files only, `**/*.lock` matches them at any depth. A plain name (`vendor`, `docs/`) excludes everything below it, but only at that path. A leading `/` or `./` is dropped. There is no `!` negation (a leading `!` is just part of the name). |
-| What happens | Excluded files are given to neither trufflehog nor betterleaks. When any staged file with added lines was excluded, the commit prints `N staged file(s) excluded by .secret-scan-ignore` (a count, never names or content), and the pass line adds `, N files exempted` (or says `no added lines to scan (N files exempted)`, see [the scan](scan.md#how-it-works)). A file whose change adds no line (a deletion, a binary file) is not counted. |
+| What happens | Exclusions cover both file contents and staged path names. One reviewed pattern can cover a fixture or generated path and its contents, including when the only change is a rename. The notice `N staged file(s) excluded by .secret-scan-ignore` and the pass-line exemption count cover files with added content lines. See [the scan](scan.md#how-it-works). |
 | HEAD only | The file is read from HEAD's tree (`git ls-tree`, then `git cat-file blob`), never from the index or the work tree. With no HEAD (the first commit) or no entry there are no excludes. It must be a **regular file** (mode 100644 or 100755): a symlink (which would read as its target text), a directory, or a tree git cannot read blocks the commit (`.secret-scan-ignore at HEAD must be a regular file (a symlink or directory is refused); commit blocked, nothing was scanned.`, `cannot read .secret-scan-ignore at HEAD (git said: ...); commit blocked, nothing was scanned.`). The same rule and messages apply to `.gitleaks.toml` and `.gitleaksignore`. Staging a new or edited `.secret-scan-ignore` and a finding in the same commit still reports the finding. |
 | `git commit --amend` | Documented limit: when HEAD is the commit that added the ignore file, `--amend` can add the exempted files to that same commit, because HEAD already holds the exemption. Git gives the hook no signal that tells an amend from an ordinary next commit (same environment, same repository state; probed), so there is no reliable fix inside the hook. Review is the control: the commit shows the new pattern and the exempted path together (`test_amend_can_fold_an_exemption_and_the_exempted_file_into_one_commit_a_documented_limit`). |
 | Replace refs | The hook exports `GIT_NO_REPLACE_OBJECTS=1`. Without it, `git replace <HEAD commit> <another commit>` makes `git ls-tree HEAD` return that other commit's files, so a `.secret-scan-ignore` or `.gitleaks.toml` that is not in the branch history would be read as the exemption of the real HEAD (verified with the real tools: a substituted catch-all and a substituted allowlist both let a finding through before the pin). The pin covers every HEAD read and the staged diff. |
@@ -43,8 +43,9 @@ comparison:
    repository" warning) `WARNING: the patterns in .secret-scan-ignore together exempt every tracked file; only .secret-scan-ignore itself is
    scanned`. This catches shapes no probe can, such as `**/*[!t]` plus `**/*t`, `**/[!a]*`, or a list of directories
    that covers the tree. It does not warn about patterns that exempt *most* of the tree.
-3. **This commit**: when every staged file with added lines is excluded it prints `WARNING: every staged file with
-   added lines is excluded ...; nothing else in this commit was scanned`.
+3. **This commit**. When every staged file with added lines is excluded, the warning starts with
+   `WARNING: every staged file with added lines is excluded`. It ends with `no other staged content or file name was scanned`, or,
+   when eligible path names remain, says they are still scanned. The commit message and identity are still scanned at `commit-msg`.
 
 Every commit prints these warnings, even one that has nothing to scan:
 
@@ -117,8 +118,12 @@ either name; the finding names the rule that fires, which tells you the fingerpr
   repository's betterleaks rules and allowlists apply)` and `using .gitleaksignore from HEAD (its fingerprints suppress
   betterleaks findings)`. A `.gitleaksignore` of more than 20000 lines is a scanner error (`betterleaks: .gitleaksignore at
   HEAD has more than 20000 lines; nothing was scanned`) and blocks.
-- The commit message is scanned with these two files too (they are announced again by that run, after the pass line), but
-  `.secret-scan-ignore` does not apply to it: [the commit message](scan.md#the-commit-message).
+- `commit-msg` applies both Betterleaks files to the message and the final staged changes. It announces the files after the
+  pass line. `.secret-scan-ignore` applies only to the staged changes. [The commit message](scan.md#the-commit-message).
+- A successful final-index scan at `commit-msg` suppresses path-exemption warnings and counts. During a merge, `pre-commit`
+  counts only files with lines added relative to every parent. The warning that every staged file was excluded uses the same set.
+- The author and committer identities use the shipped credential policy across repositories, independent of these exemptions.
+  [The commit identity](scan.md#the-commit-identity).
 - **The `aws-access-key-id` rule is not part of your config and cannot be switched off by it.** betterleaks 1.9.0 reports
   an AWS key ID only together with its secret key, so git-secret-guard ships a rule for a lone ID (see
   [the scan](scan.md#limits)); AWS's documented example ID and

@@ -252,9 +252,9 @@ test_real_utf16_and_nul_byte_files_commit_unscanned_a_documented_limit() {
     printf 'key = "%s"\n' "$(fake_aws_key)" | iconv -f UTF-8 -t UTF-16 >bom.txt
     gitx add windows.txt nulbyte.txt bom.txt
     commit_cap "binary-looking text"
-    assert_rc 0 "documented limit: git treats UTF-16 and NUL-containing text as binary, so nothing is scanned"
+    assert_rc 0 "documented limit: git treats UTF-16 and NUL-containing text as binary, so only the paths are scanned"
     assert_empty "$OUT" "nothing on stdout"
-    assert_eq "$ERR" "git-secret-guard: no added lines to scan" "git sees a binary file, so the hook says there was nothing to scan"
+    assert_path_only_pass_line "$ERR"
 }
 
 test_real_service_environment_scans_with_both_real_tools() {

@@ -134,7 +134,9 @@ test_a_binary_object_is_verified_but_adds_no_lines_to_scan() {
     lfs_stage data/blob.bin "$SANDBOX/obj9" || return 1
     commit_cap "lfs"
     assert_rc 0 commit
-    assert_eq "$ERR" "git-secret-guard: no added lines to scan" "git shows no lines of a binary file, nor does the hook"
+    assert_path_only_pass_line "$ERR"
+    assert_eq "$(<"$SANDBOX/record-lfs9.trufflehog")" $'== gsg-commit-paths.0\ndata/blob.bin' "trufflehog scans only the path"
+    assert_eq "$(<"$SANDBOX/record-lfs9.betterleaks")" $'== gsg-commit-paths.0\ndata/blob.bin' "betterleaks scans only the path"
 }
 
 test_a_symlink_object_blocks() {
@@ -487,8 +489,7 @@ test_real_git_lfs_rename_with_change_is_followed_and_a_pure_rename_adds_nothing(
     gitx mv old.dat same.dat || return 1
     commit_cap "pure rename"
     assert_rc 0 "a pure rename"
-    # ^ why exactly this line, not a pass line; the diff is between two trees, the rename leaves the pointer unchanged and adds nothing
-    assert_eq "$ERR" "git-secret-guard: no added lines to scan" "a pure rename of an LFS file adds nothing"
+    assert_path_only_pass_line "$ERR" "pure LFS rename"
     gitx mv same.dat moved.dat && printf 'one\ntwo\nthree\naws_key = %s\n' "$key" >moved.dat && gitx add -- moved.dat || return 1
     commit_cap "rename with change"
     assert_rc 1 "a rename that adds a key to the object"
@@ -599,6 +600,21 @@ test_an_lfs_path_over_200_characters_is_cut_and_the_full_name_is_not_printed() {
     line="$(grep -F 'Git LFS file' <<<"$ERR" | head -n 1)"
     assert_eq "$line" "git-secret-guard: Git LFS file ${name:0:200}…: its object is not in the LFS storage ($REPO/.git/lfs)" "cut at 200 with the mark"
     assert_not_contains "$ERR" "${name:0:201}" "one more character than the cut is not there"
+}
+
+test_a_replaced_lfs_pointer_counts_only_the_merge_added_lines() {
+    begin lfs-merge-counts || return 1
+    enable_message_hook
+    local path='data/merge%0A.dat'
+    stage_file base.txt base && gitx commit -q --no-verify -m base || return 1
+    gitx checkout -qb upstream && printf 'upstream\n' >"$SANDBOX/merge-old" &&
+        lfs_stage "$path" "$SANDBOX/merge-old" && gitx commit -q --no-verify -m upstream || return 1
+    gitx checkout -q main && stage_file local.txt local && gitx commit -q --no-verify -m local || return 1
+    gitx merge -q --no-commit upstream >/dev/null 2>&1 || return 1
+    printf '\0binary replacement\n' >"$SANDBOX/merge-new" && lfs_stage "$path" "$SANDBOX/merge-new" || return 1
+    commit_cap merge
+    assert_rc 0 "the verified binary object leaves no merge additions to scan" || return 1
+    assert_eq "$ERR" "git-secret-guard: no added lines to scan" "the inherited pointer version line did not affect the count"
 }
 
 run_file_tests

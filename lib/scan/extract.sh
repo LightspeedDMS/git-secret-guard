@@ -1,30 +1,65 @@
 # shellcheck shell=bash
 
 GSG_EXTRACT_AWK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/extract.awk" || return 2
+GSG_MERGE_TREES=()
 
 # ^ security --attr-source=<empty tree> => committed .gitattributes cannot hide text; test:test_a_committed_diff_or_binary_attribute_cannot_hide_added_text
 # ^ external info/attributes and the system attributes file still apply under --attr-source; test:test_local_attribute_files_still_hide_text_a_documented_limit
 # ^ security -c core.attributesFile=/dev/null => the user's attributes file and the XDG default cannot mark files -diff or binary
 _staged_git_diff() {
-    local empty_tree threshold=100g
+    local filter="$1" empty_tree threshold=100g
+    shift
     # ^ external Git for Windows keeps core.bigFileThreshold in 32 bits => 100g is out of range (probed), 4095m is the largest value it takes
     if gsg_is_windows; then threshold=4095m; fi
     # ^ hazard core.bigFileThreshold below the file size => git treats the file as binary, shows no + lines, the commit passes unscanned
     # ^ why empty tree computed by hash-object, not hard-coded; the id differs for sha256 repositories
-    empty_tree="$(git hash-object -t tree /dev/null)" || return 1
+    # ^ why --stdin, not a /dev/null argument; MSYS passes it as nul; hash-object resolves nul in the subdirectory => no such file (Windows)
+    empty_tree="$(git hash-object -t tree --stdin </dev/null)" || return 1
     # ^ why explicit prefixes/context/no-ext-diff/no-textconv, not the user's diff config; noprefix, interHunkContext and external diff would change the parse
     # ^ why ACMRT, not ACMR, with -M and -r spelled out; a symlink->file type change adds content, plumbing skips diff.renames and recursion
     # ^ hazard adding --text => binary content reaches the scanners; test:test_binary_content_is_not_extracted
-    local -a diff_flags=(-r -M --no-color --no-ext-diff --no-textconv --inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/ --diff-filter=ACMRT)
+    local -a diff_flags=(-r -M --no-color --no-ext-diff --no-textconv --inter-hunk-context=0 --src-prefix=a/ --dst-prefix=b/ "--diff-filter=$filter")
     # ^ invariant staged_trees_init ran first => no tree id means no diff, never a diff of the wrong trees
     if [ -z "${GSG_STAGED_TREE:-}" ] || [ -z "${GSG_BASE_TREE:-}" ] || [ -z "${GSG_NO_INDEX:-}" ]; then
         printf '%s: internal error: the staged tree was not written before the diff; nothing was scanned.\n' "$GSG_NAME" >&2
         return 1
     fi
+    local -a diff_command=(diff-tree) trees=("$GSG_BASE_TREE" "$GSG_STAGED_TREE")
+    # ^ coupled staged_diff requests the patch with -U0; LFS metadata still uses the first-parent diff for the selected paths
+    if [ "${1:-}" = -U0 ] && [ "${#GSG_MERGE_TREES[@]}" -gt 0 ]; then
+        diff_command=(diff -c --no-relative)
+        trees=("$GSG_STAGED_TREE" "$GSG_BASE_TREE" "${GSG_MERGE_TREES[@]}")
+        # ^ external zero-context combined patches can suppress result rows needed for line numbering; one context line keeps them
+        shift
+        set -- -U1 "$@"
+    fi
     # ^ hazard diff --cached reads the work tree; test:test_real_a_key_staged_through_working_tree_encoding_is_scanned_from_the_blob
     # ^ security no index, trees from write-tree => only the staged blob is read; test:test_real_a_clean_filter_that_adds_content_cannot_hide_it_from_the_scan
     GIT_INDEX_FILE="$GSG_NO_INDEX" git --attr-source="$empty_tree" -c core.quotePath=false -c core.bigFileThreshold="$threshold" -c core.attributesFile=/dev/null \
-        diff-tree "${diff_flags[@]}" "$GSG_BASE_TREE" "$GSG_STAGED_TREE" "$@"
+        "${diff_command[@]}" "${diff_flags[@]}" "${trees[@]}" "$@"
+}
+
+# ^ external Git writes one parent ID per line to the worktree's MERGE_HEAD; the first parent is HEAD
+# ^ invariant an invalid MERGE_HEAD blocks; all parent trees must be available before a combined diff
+staged_merge_trees_init() {
+    local merge_head parent tree max_additional=61
+    GSG_MERGE_TREES=()
+    merge_head="$(git rev-parse --git-path MERGE_HEAD)" || return 1
+    if [ ! -e "$merge_head" ] && [ ! -L "$merge_head" ]; then return 0; fi
+    [ -f "$merge_head" ] || return 1
+    # ^ external Git combined patches use an unsigned long for the parent columns and two internal flags; it is 32 bits on Windows
+    if gsg_is_windows; then max_additional=29; fi
+    while IFS= read -r parent || [ -n "$parent" ]; do
+        if [ "${#GSG_MERGE_TREES[@]}" -ge "$max_additional" ]; then
+            printf '%s: too many parents for a combined merge diff; nothing was scanned.\n' "$GSG_NAME" >&2 || return 1
+            return 1
+        fi
+        parent="${parent%$'\r'}"
+        [[ $parent =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || return 1
+        tree="$(git rev-parse --verify "$parent^{commit}^{tree}" 2>/dev/null)" || return 1
+        GSG_MERGE_TREES+=("$tree")
+    done <"$merge_head" || return 1
+    [ "${#GSG_MERGE_TREES[@]}" -gt 0 ]
 }
 
 # ^ why one write-tree per commit, not a tree per diff; it writes the trees git commit writes next; every count reads the same two
@@ -46,18 +81,43 @@ staged_trees_init() {
     if git rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1; then
         GSG_BASE_TREE="$(git rev-parse --verify 'HEAD^{tree}')" || return 1
     else
-        GSG_BASE_TREE="$(git hash-object -t tree /dev/null)" || return 1
+        GSG_BASE_TREE="$(git hash-object -t tree --stdin </dev/null)" || return 1
     fi
 }
 
 # ^ order callers pass "-- <pathspec>..." as arguments; nothing else may be added after the pathspecs
 staged_diff() {
-    _staged_git_diff -U0 "$@"
+    _staged_git_diff ACMRT -U0 --full-index "$@"
 }
 
 # ^ why numstat's first column, not the file list; binary shows "-" and a deletion-only change shows 0, neither adds scannable lines
 staged_added_file_count() {
-    _staged_git_diff --numstat "$@" | awk -F'\t' '$1 ~ /^[0-9]+$/ && $1 > 0 { n++ } END { print n + 0 }'
+    # ^ coupled the same combined patch and parser drive merge extraction and its exclusion counts
+    if [ "${#GSG_MERGE_TREES[@]}" -gt 0 ]; then
+        staged_diff "$@" | GSG_MERGE_PARENT_COUNT="$((${#GSG_MERGE_TREES[@]} + 1))" LC_ALL=C awk -v count_only=1 -f "$GSG_EXTRACT_AWK"
+        return "$?"
+    fi
+    _staged_git_diff ACMRT --numstat "$@" | awk -F'\t' '$1 ~ /^[0-9]+$/ && $1 > 0 { n++ } END { print n + 0 }'
+}
+
+# ^ external name-only with -z emits only the destination for renames and copies
+# ^ invariant in a merge a name is new only when it is new against every parent; one from any parent is inherited, like its lines
+# ^ invariant the names file sits beside GSG_NO_INDEX in the hook's private work dir; the hook's cleanup removes it
+staged_new_paths() {
+    local names="$GSG_NO_INDEX.names" tree path
+    local -A hits=()
+    if [ "${#GSG_MERGE_TREES[@]}" -eq 0 ]; then
+        _staged_git_diff ACR --name-only -z --ignore-submodules=none "$@"
+        return "$?"
+    fi
+    for tree in "${GSG_MERGE_TREES[@]}"; do
+        GSG_BASE_TREE="$tree" _staged_git_diff ACR --name-only -z --ignore-submodules=none "$@" >"$names" || return 1
+        while IFS= read -r -d '' path; do hits["$path"]=$((${hits["$path"]:-0} + 1)); done <"$names" || return 1
+    done
+    _staged_git_diff ACR --name-only -z --ignore-submodules=none "$@" >"$names" || return 1
+    while IFS= read -r -d '' path; do
+        if [ "${hits["$path"]:-0}" -eq "${#GSG_MERGE_TREES[@]}" ]; then printf '%s\0' "$path" || return 1; fi
+    done <"$names"
 }
 
 # ^ external git-lfs lists and pushes only blobs under 1024 bytes as pointers (measured 1023 yes, 1024 and 1025 no) => 1023 is the largest
@@ -155,9 +215,22 @@ _lfs_storage_dir() {
 # ^ why the same diff flags as the extraction, not a pathspec-limited diff; a paired rename must count the lines the awk counted
 # ^ invariant fills LFS_ADDED[path] = added lines of every file in the staged diff; rc 1 = git failed
 _lfs_added_lines() {
-    local rec path tab=$'\t' file="$1"
+    local rec path tab=$'\t' file="$1" scan_dir="$2" counts n
     declare -gA LFS_ADDED=()
-    _staged_git_diff --numstat -z >"$file" || return 1
+    # ^ coupled extract.awk records per-path counts for combined patches; first-parent numstat would count inherited lines too
+    if [ "${#GSG_MERGE_TREES[@]}" -gt 0 ]; then
+        for counts in "$scan_dir.counts.1.paths" "$scan_dir.counts.2.paths"; do
+            if [ ! -f "$counts" ]; then continue; fi
+            while IFS= read -r rec; do
+                n="${rec%%"$tab"*}" path="${rec#*"$tab"}"
+                [[ $rec == *"$tab"* && $n =~ ^[0-9]+$ && -n $path ]] || return 1
+                path="${path//%0A/$'\n'}"
+                LFS_ADDED["${path//%25/%}"]="$n"
+            done <"$counts" || return 1
+        done
+        return 0
+    fi
+    _staged_git_diff ACMRT --numstat -z >"$file" || return 1
     while IFS= read -r -d '' rec; do
         [[ $rec =~ ^([0-9]+|-)$tab([0-9]+|-)$tab(.*)$ ]] || return 1
         path="${BASH_REMATCH[3]}"
@@ -221,7 +294,7 @@ _lfs_fetch_object() {
 _lfs_staged_blobs() {
     local dir="$1" raw="$1.lfs-raw" meta path mode sha status
     LFS_B_PATHS=() LFS_B_SHAS=()
-    _staged_git_diff --raw -z --no-abbrev >"$raw" || return 1
+    _staged_git_diff ACMRT --raw -z --no-abbrev >"$raw" || return 1
     while IFS= read -r -d '' meta; do
         IFS=' ' read -r _ mode _ sha status <<<"${meta#:}"
         IFS= read -r -d '' path || return 1
@@ -355,12 +428,15 @@ extract_lfs_objects() {
         return 1
     fi
     if [ "${#LFS_P_PATHS[@]}" -eq 0 ]; then return 0; fi
-    if ! _lfs_storage_dir || ! _lfs_added_lines "$dir.lfs-numstat"; then
+    if ! _lfs_storage_dir || ! _lfs_added_lines "$dir.lfs-numstat" "$dir"; then
         printf '%s: cannot find the Git LFS storage or count the staged lines\n' "$GSG_NAME" >&2
         return 1
     fi
     for ((i = 0; i < ${#LFS_P_PATHS[@]}; i++)); do
         path="${LFS_P_PATHS[i]}"
+        if [ "${#GSG_MERGE_TREES[@]}" -gt 0 ]; then
+            [[ ${LFS_ADDED["$path"]:-} =~ ^[0-9]+$ ]] || return 1
+        fi
         # ^ security an extension stores the output of a clean command (gzip, rot13) => the object is not the file; the command is never run here
         if [ -n "${LFS_P_EXTS[i]}" ]; then
             trunc_text "${LFS_P_EXTS[i]}" "$GSG_LFS_PATH_SHOW_MAX"
@@ -396,9 +472,21 @@ _extract_clean_stderr() {
 # ^ why env, not awk -v; -v would interpret backslash escapes in the path
 # ^ invariant lib/scan/extract.awk prints only to files and /dev/stderr => 2>&1 into the sanitizer loses nothing; the status returned is awk's own
 extract_added_lines() {
-    local dir="$1" counts="${2:-}" rc
+    local dir="$1" counts="${2:-}" scratch="" rc merge_parents=0 merge_counts=""
     mkdir -p -- "$dir" || return 2
-    GSG_SCAN_DIR="$dir" GSG_EXTRACT_COUNTS="$counts" LC_ALL=C awk -f "$GSG_EXTRACT_AWK" 2>&1 | _extract_clean_stderr
+    if [ -n "${GSG_STAGED_TREE:-}" ]; then
+        scratch="$dir.frames"
+        if [ -e "$scratch" ] || [ -L "$scratch" ]; then return 2; fi
+    fi
+    if [ "${#GSG_MERGE_TREES[@]}" -gt 0 ]; then
+        merge_parents="$((${#GSG_MERGE_TREES[@]} + 1))"
+        merge_counts="${counts:+$counts.paths}"
+    fi
+    GSG_SCAN_DIR="$dir" GSG_EXTRACT_COUNTS="$counts" GSG_EXTRACT_SCRATCH="$scratch" GSG_MERGE_PARENT_COUNT="$merge_parents" \
+        GSG_MERGE_PATH_COUNTS="$merge_counts" LC_ALL=C awk -f "$GSG_EXTRACT_AWK" 2>&1 | _extract_clean_stderr
     rc="${PIPESTATUS[0]}"
+    if [ -d "$scratch" ]; then
+        rm -rf -- "$scratch" && [ ! -e "$scratch" ] || return 2
+    fi
     return "$rc"
 }

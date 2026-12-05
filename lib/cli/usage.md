@@ -1,6 +1,6 @@
 usage: git-secret-guard <command> [options]
 
-Machine-wide secret scanning of every commit (the lines it adds and its message) with trufflehog and betterleaks,
+Machine-wide secret scanning of every commit (added lines, new paths, the commit message and identity) with trufflehog and betterleaks,
 through a git config hook (git >= 2.54, events pre-commit and commit-msg).
 
 commands:

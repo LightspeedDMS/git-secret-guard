@@ -88,9 +88,9 @@ proc_supervise() {
     return "$rc"
 }
 
-# ^ invariant proc_start_runner <scanner> <scan-dir> <work-dir> <pid-var> <group-var> sets the two caller variables
+# ^ invariant proc_start_runner <scanner> <scan-dir> <work-dir> <pid-var> <group-var> [<extra work-dir> ...] sets the two caller variables
 proc_start_runner() {
-    proc_start_group "$4" "$5" "$BASH" "$SHARE/lib/scan/run-scanner.sh" "$1" "$2" "$3"
+    proc_start_group "$4" "$5" "$BASH" "$SHARE/lib/scan/run-scanner.sh" "$1" "$2" "$3" "${@:6}"
 }
 
 # ^ invariant a stop gives its groups GSG_PROC_GRACE_TICKS x 0.1 s (5 s); the worker's cleanup waits for all its groups in one such grace

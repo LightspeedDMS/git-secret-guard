@@ -1,13 +1,13 @@
 # The scan
 
 `hooks/secret-scan` is the scan; the installed copy is what git runs. This page covers what one commit runs and prints
-(the added lines, the commit message, the coverage reminder), the settings file the hook reads, what happens on Ctrl-C,
+(the added lines, the commit message, the author and committer identities, the coverage reminder), the settings file the hook reads, what happens on Ctrl-C,
 how to run the tests, and the limits of the scan. Exemptions have their own page, [exemptions.md](exemptions.md).
 
 ## How it works
 
 1. Git (>= 2.54) runs `hook.git-secret-guard.command` for the `pre-commit` event (the lines the commit adds) and for the
-   `commit-msg` event (the message, see [The commit message](#the-commit-message)), from the repo root, before the
+   `commit-msg` event (the final staged diff, [message](#the-commit-message) and [identity](#the-commit-identity)), from the repo root, before the
    repository's own hook. Both run even if the first fails; the commit is blocked if either fails. The hook tells the
    events apart by its arguments: `pre-commit` passes none, `commit-msg` passes the message file.
 2. The script reads tool locations from `settings`, an installed file next to `hooks/` and `lib/`. Missing or
@@ -31,11 +31,12 @@ how to run the tests, and the limits of the scan. Exemptions have their own page
    [bypass-detection-scenarios.md](bypass-detection-scenarios.md) (N11, N12). Two losses are closed by a cross-check instead of a trusted
    `PATH`: see step 5. Child scripts (`lib/scan/run-scanner.sh`, the coverage re-check) run under the same bash binary as the hook
    (`$BASH`), not through a new lookup.
-3. The staged content (the index written as a tree, diffed against HEAD's tree; fixed flags, `-U0`) is turned into a private scan tree under `${TMPDIR:-$HOME/.tmp}`
+3. The staged content (the index written as a tree, diffed against HEAD or against every merge parent with fixed flags) is turned into a private scan tree under `${TMPDIR:-$HOME/.tmp}`
    (on Windows a `TMPDIR` outside your home is ignored and `~/.tmp` is used, because NTFS ignores `chmod` and only your
    profile's permissions keep the staged lines private) (mode 700, removed on exit and on HUP/INT/TERM): each touched file at its real relative path, each **added** line
-   at its real line number, every other line blank. Nothing added (empty commit, deletions only, binary only) means no
-   scan is started and the commit proceeds, but only when the extraction also counted no added line: a scan tree with no file
+   at its real line number. A matching private-key frame is restored around added lines inside it. Other unchanged
+   lines stay blank. The names of added files and the destinations of renames go in one additional input.
+   With neither eligible content nor paths (for example, an empty commit or deletions only), no scan starts. A content tree with no file
    after the extraction counted lines blocks with `the extraction counted N added lines in M files but the scan tree holds no
    file; nothing was scanned.` The exemptions are loaded before that point, so a repository with a
    `.gitleaks.toml` at HEAD still gets its betterleaks pre-flight ([Exemptions](exemptions.md)), and a config that
@@ -111,21 +112,28 @@ To bypass this check for one commit: git commit --no-verify
    `N staged file(s) excluded ...`) come before it and [the coverage reminder](#the-coverage-reminder) after it, when
    they apply:
    - **Scanned:** `git-secret-guard: scanned 3 files, 214 added lines (trufflehog 3.99.2, betterleaks 1.9.0): no findings, 1s`.
-   - **Nothing to scan** (only deletions, binary files, mode changes, an empty commit): `git-secret-guard: no added lines to scan`.
+   - **Paths only** (for example, a pure rename or an added binary file): `git-secret-guard: scanned 1 file, 0 added lines (...): no findings, 1s`.
+     A path finding appears as `paths of this commit:<line>`. Each listed path occupies one line, starting at 1.
+   - **Nothing to scan** (only deletions, mode changes, modifications to existing binary files, or an empty commit): `git-secret-guard: no added lines to scan`.
    - **Exemptions:** when `.secret-scan-ignore` at HEAD excluded staged files with added lines, the scanned line adds
      `, 2 files exempted` before the time, and a commit whose files are all exempted says
      `git-secret-guard: no added lines to scan (2 files exempted)`. The existing `N staged file(s) excluded` line stays.
 
-   The file and line counts come from the extraction (the scan tree), never from scanner output. The versions are the pinned
+   The file and line counts describe the extracted content. When only paths are scanned, the single path input is counted as one file.
+   The versions are the pinned
    ones `install` verified and recorded in the settings file; the hook never runs `--version`, and a settings file from an older
    install (or a value that is not digits and dots) prints the tool names without versions. The time is whole seconds
    (`$SECONDS`, because bash 4.4 and BSD `date` have no sub-second clock), so it can be off by one. The line holds no path, no
    candidate value and no scanner text. The counts are what was handed to both scanners; betterleaks' default config still skips some
    paths itself (`node_modules/`, lockfiles, `go.sum`, ...), see "Betterleaks' default config skips whole paths" under Limits. Findings and every block keep their output and print no pass line. The `commit-msg` run comes after
-   `pre-commit`, so its output follows the pass line: a blocked message prints its findings below the pass line of the lines
-   (the lines passed, the message did not), and in a repository with a `.gitleaks.toml` at HEAD its `using .gitleaks.toml from
-   HEAD ...` line is printed again after the pass line. There is no switch
+   `pre-commit`, so its findings or errors follow any pass line. In a repository with a `.gitleaks.toml` at HEAD its
+   `using .gitleaks.toml from HEAD ...` line is printed again after the pass line. There is no switch
    to silence it: `settings` is rewritten by every install, so a hand edit would be lost.
+
+| Input | What the hook scans |
+|---|---|
+| Private-key frames (#106) | When a commit adds a line inside a staged private-key block, the hook includes its matching BEGIN and END lines at their original positions. This includes PGP `PRIVATE KEY BLOCK` armor. An addition in the private section of a PuTTY key brings in its staged header. |
+| Staged paths (#108) | Added names and rename destinations are scanned, including when there is no content diff. Git lists copied files as additions because the hook enables rename detection with `-M`. Credential and PII rules apply. A finding shows `paths of this commit:<line>`. |
 
 ## The commit message
 
@@ -137,7 +145,7 @@ A commit message is pushed and published like code, so a token in it is a leak t
   hold paths, branch names and status words only. With `commit -v` or `commit.verbose` the file also holds the whole diff
   below git's cut line (`<comment char> ------------------------ >8 ------------------------`); that diff is **not** scanned
   **when it is git's own** (see "The cut line"), so a secret that only the removed lines of a `commit -v` diff hold does not
-  block. The added lines of the same diff are scanned by the `pre-commit` run.
+  block. The `commit-msg` run scans the added lines separately from the final index.
 - **How.** The message becomes one scan file, `COMMIT_EDITMSG`, with its own line numbers, and goes through the same adapters,
   the same HEAD `.gitleaks.toml` and `.gitleaksignore` handling, the same timeouts and the same fail-closed rules as the
   lines. The exemption file `.secret-scan-ignore` names paths and a message has none, so **path exemptions do not apply to
@@ -179,7 +187,7 @@ To bypass this check for one commit: git commit --no-verify
   **provably git's own diff**: after the cut line and its comment lines, the text up to the next comment line must equal, byte
   for byte, `git diff --cached` (the staged diff; base `HEAD`, `HEAD^` or the empty tree). **Hidden text is only ever a real diff
   between `HEAD` or `HEAD^` and the staged tree; a secret it contains is already in history** (its removed lines are in a commit
-  of the history, its added lines are in the tree being committed, which `pre-commit` scans), so hiding it puts nothing into the
+  of the history, its added lines are in the tree being committed, which the staged scan covers), so hiding it puts nothing into the
   repository that is not already there. `HEAD^` is tried on an ordinary commit too: that is safe for the same reason (it is the
   base of `--amend`, which the hook cannot tell from a plain commit). The comparison runs in the hook's own repository and index
   under the hook's timeout (`TIMEOUT_BIN`, `SCAN_TIMEOUT_SECONDS`, `--foreground`; a timeout or a failure is a mismatch) with
@@ -201,11 +209,20 @@ Which commands run `commit-msg` (git 2.56, probed, see the maintainer notes):
 | Command | Event runs | Scanned |
 |---|---|---|
 | `git commit` (`-m`, `-F`, editor, `-v`, `--amend`, `--cleanup=...`) | yes | yes |
-| `git merge` that makes a commit, `git commit` after a merge or `merge --squash` | yes | yes (the lines of an automatic merge are not: it fires `pre-merge-commit`) |
+| `git merge` or `git pull` that creates a merge commit, `git commit` to finish a merge | yes | New lines and file names relative to every merge parent, plus message and identity |
+| `git commit` after `git merge --squash` | yes | Full staged diff against HEAD, plus message and identity |
 | `git rebase -i` with `reword` | yes | yes |
 | `git rebase -i` with `squash`, `fixup` (also `fixup -C`) | no | **no** (the combined message is committed unscanned) |
 | `git revert`, `git cherry-pick` (also `-e`), a pick of a rebase, `git am` | no | **no** (`am` runs `applypatch-msg`) |
 | `git tag -a`, `git notes` | no | **no** |
+
+## The commit identity
+
+At `commit-msg`, both scanners check the author and committer names and email addresses that Git supplies. Betterleaks
+uses its built-in rules and the shipped credential rules with the shipped `pii-*` rules disabled. Repository exemptions
+and Betterleaks overrides apply to their usual inputs. The identity scan uses the same credential policy in every repository.
+A finding shows `commit identity:1` for the author or `commit identity:2` for the committer. A failed identity read blocks
+the commit with `cannot read the commit identity; nothing was scanned.`
 
 ## The coverage reminder
 
@@ -414,39 +431,53 @@ PII detection together with its own config can put the same rules into that conf
   counts as "no record" and records the file on disk (inside the same gap: whoever can write the share can write the settings).
 - **Git >= 2.54 only.** Older git (e.g. `/usr/bin/git` 2.52) ignores config hooks without any message; its commits are
   not scanned.
-- **Two events only.** The lines are scanned by `pre-commit` and the message by `commit-msg` ([table](#the-commit-message)).
-  Not scanned: the lines of commits that do not fire `pre-commit` (a merge commit that `git merge` makes by itself, it fires
-  `pre-merge-commit`; `git cherry-pick`, `git rebase` and `git am`), and the messages of commits that do not fire `commit-msg`
-  (`git revert`, `git cherry-pick`, `git am`, the picks, `squash` and `fixup` of a rebase), of tags (`git tag -a`) and of `git notes`. A merge
-  finished with `git commit` fires both events and is scanned. Probed on the real install (git 2.56): a fake key
+- **Two events only.** `pre-commit` checks staged lines. `commit-msg` checks the final staged diff, message and identity
+  ([table](#the-commit-message)), including an automatic merge that fires `commit-msg` without `pre-commit`. Operations that
+  fire neither event include `git revert`, `git cherry-pick`, `git am`, and the picks, `squash` and `fixup` of a rebase.
+  A rewrite through `git filter-repo` or a plumbing command such as `git commit-tree` also falls outside these events.
+  Probed on the real install (git 2.56): a fake key
   committed on a branch with `--no-verify` reached `main` through `cherry-pick` and through `rebase` with exit 0 and no
   scan. Scan before a branch is shared; `--no-verify` there is the hole, not the replay.
 - **Tag messages and notes.** An annotated tag message and `git notes` are not scanned: `git tag -a` and `git notes add`
   run neither `pre-commit` nor `commit-msg`.
+- **Merge commits scan what the merge adds.** With `MERGE_HEAD` present, the hook scans result lines marked as added against
+  every parent in Git's combined diff. A line inherited unchanged from a parent can reach the merge even if it holds a credential.
+  File names follow the same rule: only a name new to every parent is scanned. A private-key body line the merge adds inside
+  a frame from the parents still brings in that frame.
+  Conflict resolutions and edits staged after `git merge --no-commit` are checked. Ordinary commits, including commits after a
+  squash merge, still compare the full staged tree with HEAD. Git's `commit-msg` interface does not expose the upcoming parent
+  list when amending a previous merge without `MERGE_HEAD`, so that invocation also compares against HEAD.
 - **A cut block hides only the staged diff of git.** Text below a cut line is skipped only when it equals `git diff --cached`
   against `HEAD` or `HEAD^` ([The cut line](#the-commit-message)): hidden text is only a real diff between `HEAD` or `HEAD^` and
   the staged tree, and a secret it contains is already in history. A copied, edited or forged block, and the work tree part of
   `commit -v -v`, are scanned, so a secret-looking removed line there can block (a false block, the hook fails safe).
-- **About 2 seconds per commit for the lines, about 2 more for the message.** Both scanners start on every commit that adds
-  lines (measured 1.8 s per commit on this machine, git 2.56, the pinned scanners) and on every commit message (measured
-  1.7 s more, 3.5 s per commit in all). The cost is trufflehog's start-up (1.6 s on a one-line directory; betterleaks
-  needs 0.05 s and the hook itself 0.1 s), so a short message costs as much as a long one. Commits that add nothing
-  (deletions only, empty) start no lines scan (only the betterleaks pre-flight, when there is a `.gitleaks.toml` at HEAD).
+- **Scan time depends on the added content and the scanner starts.** An ordinary commit with added lines or added paths
+  starts each tool once per event. The final-index check re-extracts the staged diff, including any Git LFS objects. In a Linux sandbox with
+  Git 2.56 and the pinned scanners, an end-to-end benchmark timed three complete `git commit` commands per variant, each with
+  one staged line and both hooks enabled. The previous version averaged 5.89 s, the final-index check averaged 5.94 s, and both
+  fixes averaged 6.01 s. These are whole-command timings on the shared test host. The differences were smaller than the sample-to-sample variation. An
+  empty or deletion-only change starts no `pre-commit` scanners. `commit-msg` still checks the message and identity.
 - **The repository's own hooks still run when the scan blocks.** git runs every hook configured for `pre-commit`, the
   config hook and the repository's hookdir hook (`.git/hooks`, husky, the pre-commit framework); a blocked scan does not
   stop the repository's hook from running (probed: its marker file was written while the commit exited 1).
+- **A repository hook can change the message after the scan.** The config hook runs before the repository's `commit-msg`
+  hook. If the later hook rewrites the message, the rewritten text is outside this scan. Files staged by the repository's
+  earlier `pre-commit` hook are covered by the final staged diff.
 - **Test harnesses that copy `~/.gitconfig` get the hook too.** A sandbox whose `HOME` holds a copy of your global config
   runs the scan on its own test commits (probed: a fake key in a copied-config sandbox was blocked). Such a harness should
   set `hook.git-secret-guard.enabled=false` in its copy, or pass `-c hook.git-secret-guard.enabled=false`, or set
   `GIT_CONFIG_PARAMETERS="'hook.git-secret-guard.enabled'='false'"`.
-- **Only added lines of text files.** Anything git treats as binary is not scanned, because git shows no content for
-  it. That includes **UTF-16 text** (with or without a BOM, e.g. a file saved by Windows tools) and any file that
-  contains a NUL byte: a UTF-16LE file holding a credential commits unscanned (the hook says `no added lines to scan`, because git treats the file as binary)
+- **Content normally comes from added lines of text files.** Git supplies no diff content for files it treats as binary, so their content is not scanned.
+  That includes **UTF-16 text** (with or without a BOM, e.g. a file saved by Windows tools) and any file that
+  contains a NUL byte. A UTF-16LE file can therefore carry a credential in its contents past the hook
   (`test_real_utf16_and_nul_byte_files_commit_unscanned_a_documented_limit`). Convert such files to UTF-8 first. Pure
-  renames and mode changes add no lines. A symlink's blob is its target path, scanned as a one-line file, so a token
+  renames leave the existing contents unscanned. Other unchanged text lines are blank in the scan input outside
+  recovered key delimiters. Partial changes to a key body may still leave the scanner without enough material to
+  recognise it. Ordinary base64 data has no dedicated rule. A symlink's blob is its target path, scanned as a one-line file, so a token
   written as a link target is blocked. A submodule is its own repository: commits made in it run this hook there
   (`test_real_catalog_d18_d19_d20_worktrees_submodules_and_new_repositories_are_covered`), and in the superproject the
   gitlink adds one line, `Subproject commit <id>`.
+
 - **Files tracked by Git LFS: the object is scanned, or the commit is blocked.** git commits the 3-line pointer of an
   LFS-tracked file; the content sits in the LFS storage and goes to the server on push.
   The hook never runs `git-lfs`. A staged blob is a
@@ -550,8 +581,7 @@ PII detection together with its own config can put the same rules into that conf
   because `--config` always names a private file. Only the versions of `.gitleaks.toml` and `.gitleaksignore` at HEAD
   count, see [Exemptions](exemptions.md).
 - **Fail closed on timeout.** A scanner run lasting longer than `SCAN_TIMEOUT_SECONDS` (default 300) blocks the commit.
-  The limit applies to each run, not to the whole hook: with a `.gitleaks.toml` at HEAD the betterleaks pre-flight and
-  the two betterleaks runs (one after the other, next to trufflehog) each get it.
+  Each process gets its own timeout, including the Betterleaks pre-flight, its scans of each input, and any isolated AWS rule run.
 
 ## Maintainer notes
 
@@ -628,8 +658,9 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   cases live in `tests/scan/test_bypass_formats_real.sh`, with samples from its seeded `det_chars` (a random value can fall under an
   entropy filter now and then; a fixed one never flakes). `azure-openai-api-key-header` uses `[[rules.required]]` with `withinLines = 5`
   and the hidden `azure-openai-endpoint`, the PII context pattern below with a wider window.
-- **The PII rules.** They sit after the AWS rule and the credential rules in `lib/scan/betterleaks-rule.toml`; the adapter code knows no `pii-` ID (rows
-  pass through, `betterleaks_drop_pair_key_rows` drops only a key-ID row). Patterns that bite: RE2 has no lookaround, so a value is
+- **The PII rules.** They sit after the AWS and credential rules in `lib/scan/betterleaks-rule.toml`. The identity policy uses
+  `GSG_BETTERLEAKS_PII_RULES` to exclude them. Findings from the other inputs pass through the adapter, whose
+  `betterleaks_drop_pair_key_rows` drops only a key-ID row. RE2 has no lookaround, so a value is
   bounded by a class that excludes a longer run (`[^0-9\n-]`, `[^0-9A-Za-z\n]`) with `(?m)` and `\n` excluded, else a keyword or a
   number on the neighbouring line would match across the newline; the structure exclusions are alternations. The context rules use
   `[[rules.required]]` naming a hidden keyword rule (`skipReport = true`) with `withinLines = 0`, which keeps the keyword on the
@@ -649,13 +680,25 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   `fake_aws_secret` is random per call. The pre-flight probe `betterleaks_probe_secret` is a bare fake GitHub token, where
   `github-pat` fires alone (a `token = "..."` line would also fire `generic-api-key`; an AWS ID is no use because of the
   composite rule and our own rule). A `..._KEY=<40 hex>` literal trips betterleaks' `generic-api-key` in `tests/project/test_quality.sh`, which scans the tree.
-- **Extraction.** Added line N sits at line N, the rest blank: never count scan-tree lines. The counts come from
+- **Extraction.** Added line N sits at line N. Except for recovered key frames, the rest are blank. Never count
+  scan-tree lines. The counts come from
   `lib/scan/extract.awk` through `GSG_EXTRACT_COUNTS` (written in `END` only on success), and `exempt_extract_tree` sums both
   passes into `GSG_EXTRACT_FILES`/`GSG_EXTRACT_LINES` (`test_a_missing_or_garbage_counts_file_blocks_and_never_reports_zero`).
   The awk unquotes C-quoted names, refuses `..`, `.`, empty components and absolute paths (exit 2), and dies on a hunk
   line that is not `+ - space \` or a diff that ends early. Its stderr goes through `_extract_clean_stderr` and its status
   comes from `PIPESTATUS` (`test_an_extraction_write_failure_blocks_with_a_message_about_extraction_and_keeps_the_awk_line`).
-- **The staged tree.** Every diff of the hook (`_staged_git_diff`: the extraction, the exemption second pass,
+- **Private-key frames (#106).** `staged_diff` requests full object IDs. `extract.awk:flush_files` uses `git grep`
+  on batches of up to 64 staged blob IDs for edited text files. The extractor streams added text to disk and records
+  added line ranges for edited files in private scratch files. `restore_key_frames` reads matching staged blobs
+  alongside their ranges. Only a file receiving a frame is rewritten, by merging its extracted text and frame
+  records one line at a time. Frame lines keep their staged positions and are excluded from the added-line count.
+  New files already include their full contents in the diff and do not use frame scratch files.
+- **Staged paths (#108).** `staged_new_paths` selects destinations with `--name-only -z --diff-filter=ACR` from the
+  same tree pair. With `-M`, Git reports copies as additions. `exempt_extract_paths` applies the HEAD pathspec exclusions and writes each path on one line in a
+  private, uniquely named scan file. ASCII control characters become `?`, so a newline in a name keeps its place in
+  the list. The hook validates the content tree before adding this input. `_report_path_rows` substitutes the public
+  label and redacts matching content-row filenames before printing findings or guidance.
+- **The staged tree.** Ordinary diffs and merge metadata reads in the hook (`_staged_git_diff`: the extraction, the exemption second pass,
   `staged_added_file_count`, and the `--raw -z` and `--numstat -z` of the LFS code) is
   `GIT_INDEX_FILE=<work dir>/no-index git --attr-source=<empty tree> ... diff-tree -r -M <HEAD tree> <staged tree>`, where
   `staged_trees_init` ran `git write-tree` once (the tree objects `git commit` writes next; the empty tree before the
@@ -674,6 +717,17 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   `_warn_if_union_covers_tree` and the probe repository's `diff --cached --name-only` in `scan_ignore_scope` only read
   names, never content (doctor shares them and is unchanged). Tests: `test_real_a_key_staged_through_working_tree_encoding_is_scanned_from_the_blob`,
   `test_real_a_clean_filter_that_adds_content_cannot_hide_it_from_the_scan`.
+- **The merge patch.** `staged_merge_trees_init` reads worktree-local `MERGE_HEAD` and resolves every parent tree. Patch extraction
+  uses `git diff -c -U1 <staged tree> <HEAD tree> <merge parent trees...>` with the no-index and attribute settings above. One
+  context line keeps Git from omitting result rows needed for line numbering. Context rows are never copied into the scan.
+  `extract.awk` writes a result line only when every prefix column is `+`. It tracks the result line number across all other
+  result rows and applies the existing pathspec passes. Invalid merge metadata or invalid hunk counts block. The hook also blocks
+  a parent count beyond Git's combined-patch bitset capacity (30 parents on Windows and 62 on supported Linux and macOS builds).
+  Frame restore reads the staged ID after the `..` of the combined `index` line. That header carries no mode, so in a merge
+  `extract.awk:blob_ids` keeps only blob IDs (one `git cat-file --batch-check` per batch) before `git grep`; a gitlink's commit
+  ID never reaches it (`test_real_a_merge_that_changes_a_gitlink_still_scans_its_text`). `staged_new_paths` lists the
+  destinations against HEAD and against each other parent and keeps a name only when every list has it
+  (`test_real_a_merge_scans_only_the_file_names_it_adds`).
 - **Git LFS.** `extract_lfs_objects` (`lib/scan/extract.sh`) runs after `exempt_extract_tree` and starts no git process per
   file (`test_small_plain_files_cost_no_git_process_per_file` counts runs with `GIT_TRACE`): `_lfs_staged_blobs` takes the
   regular files of one `diff-tree --raw -z --no-abbrev` (the extraction's flags) that have a scan file, so exclusions
@@ -693,11 +747,10 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   only consider blobs under 1024 bytes (probed: 1023 is listed and pushed, 1024, 1025 and 1036 are not; `test_only_blobs_under_1024_bytes_are_pointers`),
   while `git lfs pointer --check` reads the first 1024 bytes only, so it is the wrong oracle above 1023 and a pointer padded
   past that size passes `--check` but is neither pushed nor followed. A pure rename of an LFS file changes no pointer and
-  prints exactly `no added lines to scan` (it showed 1 file, 6 lines while git read the work tree file,
-  see "The staged tree" above; the test sets an old mtime). `_lfs_storage_dir` takes `git config --type=path --get lfs.storage` (any scope, last wins),
+  scans the new path only. `_lfs_storage_dir` takes `git config --type=path --get lfs.storage` (any scope, last wins),
   `_lfs_fetch_object` copies the object into the work dir and checks size and SHA-256 **on the copy**, then `mv` replaces
-  the pointer's scan file. Counts: the pointer's added lines come from `diff-tree --numstat -z` (`_lfs_added_lines`), so
-  `GSG_EXTRACT_LINES` stays exact for renames; a binary object removes its file and one from the file count. The hook prints
+  the pointer's scan file. `_lfs_added_lines` gets ordinary counts from `diff-tree --numstat -z` and merge counts from the combined
+  extractor's per-path records. A binary object removes its file and one from the file count. The hook prints
   one line per failing file, naming the path (control characters mapped to `?`) and never the content. Tests:
   `tests/scan/test_lfs.sh` (hand-built pointers and objects; `test_real_*` use the real scanners and the real `git lfs` and skip
   when absent). The `lfs.storage` tests unset the global key in `begin`: the sandbox's global config is shared by the file.
@@ -822,12 +875,26 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
 
 Code: `lib/core/message.sh` (`message_scan_prepare`, `_message_split_cut`, `_message_matches_git`, `_message_bases`, in `GSG_HOOK_LIBS`), the `commit-msg` branch of
 `hooks/secret-scan` (before `run_reminder` and `REMINDER_READY`, so a block never starts the reminder), `run_scanners`, `report_results ... message`,
-`exempt_load_config_only` (HEAD's betterleaks files, announced, no `.secret-scan-ignore`). Tests: `tests/scan/test_message.sh` (stand-ins, the hook
-run by hand and through git), `tests/scan/test_message_real.sh` (real scanners), `test_real_catalog_a14_a_token_in_the_commit_message_is_blocked`.
+and `exempt_load_config_only` (HEAD's Betterleaks files, announced). Tests include `tests/scan/test_message.sh`, `tests/scan/test_message_real.sh`,
+`tests/scan/test_identity_real.sh`, and `test_real_catalog_a14_a_token_in_the_commit_message_is_blocked`.
 `enable_message_hook` (`tests/support/lib.sh`) adds the second event for a test; `configure_hook` keeps `pre-commit` only so the stand-in suites
 do not count a second scan. Facts measured on git 2.56.0 in a scratch `HOME` and `GIT_CONFIG_GLOBAL`, with a probe command logging `$#`, `$1`,
 `$PWD` and `cat -A "$1"`:
 
+- **Final index (#107).** Git exports `GIT_INDEX_FILE` for `commit-msg`, including when it commits a merge or uses a temporary
+  index. `prepare_staged_scan` reuses the same `write-tree` extraction, HEAD path exemptions and LFS checks as `pre-commit`.
+  The standalone message invocation without a commit index still accepts a message file for scanning. `run-scanner.sh` runs
+  TruffleHog once over all the input roots and routes the rows to the original paths and scopes. Betterleaks batches inputs under
+  the shipped policy, preserving staged filenames and line numbers, and uses separate roots for HEAD Betterleaks files or name
+  collisions with synthetic inputs. The final scan reads the full staged diff against HEAD for ordinary commits and the
+  merge-only additions when `MERGE_HEAD` is present. A verdict cached between events would have to cover the input index, HEAD, extraction policy, LFS objects
+  and scanner policy amid concurrent or interrupted commits. The full rescan adds no TruffleHog startup to an ordinary commit.
+- **Identity (#109).** `prepare_identity_scan` reads `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT`, strips the
+  trailing timestamp and timezone, and writes the author and committer on lines 1 and 2 of a private file. `commit-msg` scans
+  identities once and covers commands such as automatic `git merge` that skip `pre-commit`. Git stderr from identity reads is
+  discarded. The Betterleaks adapter scopes a PII rule allowlist to the synthetic identity file in a combined scan and disables
+  those same rules for a separate identity scan. Keep `GSG_BETTERLEAKS_PII_RULES` in sync with `betterleaks-rule.toml` when
+  adding or renaming a `pii-*` rule.
 - **Several events.** `git config --global --add hook.p.event pre-commit` and `--add hook.p.event commit-msg`, one `hook.p.command`:
   `git hook list pre-commit` and `git hook list commit-msg` both print `p`. `-c hook.commit-msg.enabled=false` makes
   `git hook list commit-msg` print `event-disabled<TAB>p` and leaves `pre-commit` alone; `-c hook.p.enabled=false` prints `disabled<TAB>p` for
@@ -883,5 +950,5 @@ do not count a second scan. Facts measured on git 2.56.0 in a scratch `HOME` and
   (`report_results`); a fingerprint of `.gitleaksignore` keeps the real name. An empty file skips the scan: trufflehog's completion check needs
   `chunks >= 1` and logs 0 for an empty tree. Argument errors and an unreadable file block with "nothing was scanned"
   (`test_a_bad_argument_list_blocks_before_any_scan`).
-- **Cost.** `trufflehog filesystem` on a one-line directory 1.62 s, `betterleaks dir .` 0.05 s, the hook with stand-in scanners 0.10 s, a
-  `commit-msg` run with the real tools 1.72 s; 12 commits with `pre-commit` only 1.78 s each, with both events 3.49 s each.
+- **Startup cost before the final-index and identity checks.** The earlier single-input `commit-msg` took 1.72 s and a
+  one-line TruffleHog invocation took 1.62 s on that host. See [Limits](#limits) for the comparison with the combined scans.

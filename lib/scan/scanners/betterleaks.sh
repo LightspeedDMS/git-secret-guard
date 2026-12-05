@@ -8,18 +8,101 @@ GSG_BETTERLEAKS_MSG_MAX=300
 GSG_BETTERLEAKS_KILL_AFTER_SECONDS=5
 GSG_BETTERLEAKS_TIMEOUT_RC=124
 GSG_BETTERLEAKS_KEY_RULE=aws-access-key-id
+# ^ coupled keep these IDs with the pii-* rules of betterleaks-rule.toml; they are disabled only for the commit identity input
+GSG_BETTERLEAKS_PII_RULES=pii-us-ssn,pii-us-ssn-context,pii-ssn-keyword,pii-credit-card,pii-phone-context,pii-phone-keyword,pii-iban
 GSG_BETTERLEAKS_IGNORE_MAX_LINES=20000
 GSG_BETTERLEAKS_IGNORE_TOO_LONG_RC=2
 # ^ external lib/scan/betterleaks-rule.toml sits beside lib/scan/scanners => the path comes from this file, never from settings or the environment
 GSG_BETTERLEAKS_RULE_FILE="${BASH_SOURCE[0]%/*}/../betterleaks-rule.toml"
 
+betterleaks_scan_inputs() {
+    local scan_dir="$1" work="$2" extra_work rc
+    shift 2
+    if [ "$#" -gt 0 ]; then
+        betterleaks_scan_bundle "$scan_dir" "$work" "$@"
+        rc=$?
+        if [ "$rc" -ne 2 ]; then return "$rc"; fi
+    fi
+    scan_betterleaks "$scan_dir" "$work" || return "$?"
+    for extra_work in "$@"; do
+        scan_betterleaks "$extra_work/$GSG_SCAN_DIR_NAME" "$extra_work" "$work" || return "$?"
+    done
+}
+
+# ^ invariant rc 2 requests separate scans for HEAD policy or a staged path collision; other failures block
+# ^ why keep original paths at the root, not prefix staged paths; Betterleaks rules can use anchored path patterns
+betterleaks_scan_bundle() {
+    local scan_dir="$1" work="$2" bundle="$2/betterleaks-bundle" staged="" message="" identity="" i dir out
+    local staged_root="$work/$GSG_STAGED_SCOPE/$GSG_SCAN_DIR_NAME"
+    local message_root="$work/$GSG_SCAN_DIR_NAME" identity_root="$work/$GSG_IDENTITY_SCOPE/$GSG_SCAN_DIR_NAME"
+    local bundle_root="$bundle/$GSG_SCAN_DIR_NAME"
+    shift 2
+    if [ -f "$work/$GSG_REPO_GITLEAKS_TOML" ] || [ -f "$work/$GSG_REPO_GITLEAKS_IGNORE" ]; then return 2; fi
+    local -a dirs=("$scan_dir") outputs=("$work" "$@")
+    for dir in "$@"; do dirs+=("$dir/$GSG_SCAN_DIR_NAME"); done
+    for i in "${!dirs[@]}"; do
+        case "${dirs[$i]}" in
+            "$staged_root") staged="${outputs[$i]}" ;;
+            "$message_root") message="${outputs[$i]}" ;;
+            "$identity_root") identity="${outputs[$i]}" ;;
+            *) return 1 ;;
+        esac
+    done
+    if [ -n "$staged" ]; then
+        if { [ -n "$message" ] && [ -e "$staged_root/$GSG_MESSAGE_SCAN_NAME" ]; } ||
+            { [ -n "$identity" ] && [ -e "$staged_root/$GSG_IDENTITY_SCOPE" ]; }; then return 2; fi
+    fi
+    mkdir -- "$bundle" || return 1
+    if [ -n "$staged" ]; then
+        cp -a -- "$staged_root" "$bundle_root" || return 1
+    else
+        mkdir -- "$bundle_root" || return 1
+    fi
+    [ -d "$bundle_root" ] || return 1
+    if [ -n "$message" ]; then
+        cp -- "$message_root/$GSG_MESSAGE_SCAN_NAME" "$bundle_root/$GSG_MESSAGE_SCAN_NAME" &&
+            [ -s "$bundle_root/$GSG_MESSAGE_SCAN_NAME" ] || return 1
+    fi
+    if [ -n "$identity" ]; then
+        cp -- "$identity_root/$GSG_IDENTITY_SCOPE" "$bundle_root/$GSG_IDENTITY_SCOPE" &&
+            [ -s "$bundle_root/$GSG_IDENTITY_SCOPE" ] || return 1
+    fi
+    scan_betterleaks "$bundle_root" "$bundle" "$work" "${identity:+bundled}" || return 1
+
+    for out in "${outputs[@]}"; do
+        : >"$out/betterleaks.rows" && : >"$out/betterleaks.errors" || return 1
+    done
+    mv -- "$bundle/betterleaks.errors" "$work/betterleaks.errors" && [ ! -e "$bundle/betterleaks.errors" ] || return 1
+    betterleaks_route_rows "$bundle" "$work" "$staged" "$message" "$identity"
+}
+
+# ^ security builtins route redacted rows and their findings markers => a lost report still blocks
+betterleaks_route_rows() {
+    local bundle="$1" work="$2" staged="$3" message="$4" identity="$5" row path dest routed=0
+    while IFS= read -r row || [ -n "$row" ]; do
+        path="${row%$'\t'*}"
+        path="${path##*$'\t'}"
+        case "$path" in
+            "$GSG_MESSAGE_SCAN_NAME") dest="${message:-$staged}" ;;
+            "$GSG_IDENTITY_SCOPE") dest="${identity:-$staged}" ;;
+            *) dest="$staged" ;;
+        esac
+        dest="${dest:-$work}"
+        printf '%s\n' "$row" >>"$dest/betterleaks.rows" || return 1
+        if [ -e "$bundle/betterleaks.found" ]; then : >"$dest/betterleaks.found" || return 1; fi
+        routed=1
+    done <"$bundle/betterleaks.rows" || return 1
+    if [ -e "$bundle/betterleaks.found" ] && [ "$routed" -eq 0 ]; then : >"$work/betterleaks.found" || return 1; fi
+}
+
 # ^ why our own rule, not the built-ins alone; 1.9.0 reports an AWS key ID only with its secret within 5 lines; a lone ID needs our rule
 # ^ invariant no HEAD config = one run with built-in rules plus our rule; a HEAD config = its own run exactly as written plus a rule-only run
 scan_betterleaks() {
-    local scan_dir="$1" out="$2"
+    local scan_dir="$1" out="$2" policy="${3:-$2}" identity_mode="${4:-}"
     local rows="$out/betterleaks.rows" errs="$out/betterleaks.errors"
     local conf="$out/betterleaks.toml" ignore_dir="$out/betterleaks-ignore"
     local problem tree rc extra=0 run_conf="$out/betterleaks.toml"
+    local -a rule_flags=()
     # ^ invariant out and scan dirs absolute => the cd in betterleaks_scan_once cannot invalidate the config/report/ignore paths
     case "$out" in /*) ;; *) return 1 ;; esac
     case "$scan_dir" in /*) ;; *) return 1 ;; esac
@@ -50,22 +133,30 @@ scan_betterleaks() {
     mkdir -p -- "$ignore_dir" || return 1
     { printf '[extend]\nuseDefault = true\n\n' && cat -- "$GSG_BETTERLEAKS_RULE_FILE"; } >"$conf" || return 1
     run_conf="$conf"
-    if [ -f "$out/$GSG_REPO_GITLEAKS_TOML" ]; then
-        run_conf="$out/$GSG_REPO_GITLEAKS_TOML"
-        extra=1
-    fi
-    if [ -f "$out/$GSG_REPO_GITLEAKS_IGNORE" ]; then
-        betterleaks_write_ignore "$out/$GSG_REPO_GITLEAKS_IGNORE" "$ignore_dir/.gitleaksignore" "$errs"
-        rc=$?
-        if [ "$rc" -eq "$GSG_BETTERLEAKS_IGNORE_TOO_LONG_RC" ]; then return 0; fi
-        if [ "$rc" -ne 0 ]; then return 1; fi
+    # ^ security the identity scope is outside the file scan roots => repo paths and rule overrides cannot change its credential-only policy
+    if [ "$identity_mode" = bundled ]; then
+        printf '\n[[allowlists]]\ntargetRules = ["%s"]\npaths = ["^%s$"]\n' \
+            "${GSG_BETTERLEAKS_PII_RULES//,/\",\"}" "$GSG_IDENTITY_SCOPE" >>"$conf" || return 1
+    elif [ "$scan_dir" = "$policy/$GSG_IDENTITY_SCOPE/$GSG_SCAN_DIR_NAME" ]; then
+        rule_flags=(--disable-rule "$GSG_BETTERLEAKS_PII_RULES")
+    else
+        if [ -f "$policy/$GSG_REPO_GITLEAKS_TOML" ]; then
+            run_conf="$policy/$GSG_REPO_GITLEAKS_TOML"
+            extra=1
+        fi
+        if [ -f "$policy/$GSG_REPO_GITLEAKS_IGNORE" ]; then
+            betterleaks_write_ignore "$policy/$GSG_REPO_GITLEAKS_IGNORE" "$ignore_dir/.gitleaksignore" "$errs"
+            rc=$?
+            if [ "$rc" -eq "$GSG_BETTERLEAKS_IGNORE_TOO_LONG_RC" ]; then return 0; fi
+            if [ "$rc" -ne 0 ]; then return 1; fi
+        fi
     fi
     tree="$(betterleaks_stage_tree "$scan_dir" "$out")" || return 1
 
-    betterleaks_scan_once betterleaks "$tree" "$run_conf" "$ignore_dir" "$out/betterleaks" "$scan_dir" "$errs" "$rows" || return 1
+    betterleaks_scan_once betterleaks "$tree" "$run_conf" "$ignore_dir" "$out/betterleaks" "$scan_dir" "$errs" "$rows" "${rule_flags[@]}" || return 1
     if [ "$extra" -eq 1 ]; then
         betterleaks_scan_once "betterleaks ($GSG_BETTERLEAKS_KEY_RULE rule)" "$tree" "$conf" "$ignore_dir" "$out/betterleaks-extra" \
-            "$scan_dir" "$errs" "$out/betterleaks-extra.rows" "$GSG_BETTERLEAKS_KEY_RULE" || return 1
+            "$scan_dir" "$errs" "$out/betterleaks-extra.rows" --enable-rule "$GSG_BETTERLEAKS_KEY_RULE" || return 1
         cat -- "$out/betterleaks-extra.rows" >>"$rows" || return 1
     fi
     betterleaks_drop_pair_key_rows "$rows"
@@ -95,14 +186,13 @@ betterleaks_stage_tree() {
 # ^ security --validation is never passed => betterleaks makes no network request (probed on 1.9.0, off by default and one request with the flag)
 # ^ why cwd = scan dir with path ".", not an absolute path; fingerprints become "src/a.txt:rule:N", usable in a committed .gitleaksignore
 betterleaks_scan_once() {
-    local label="$1" tree="$2" conf="$3" ignore_dir="$4" stem="$5" scan_dir="$6" errs="$7" rows="$8" only_rule="${9:-}" rc
-    local -a isolate=()
-    if [ -n "$only_rule" ]; then isolate=(--enable-rule "$only_rule"); fi
+    local label="$1" tree="$2" conf="$3" ignore_dir="$4" stem="$5" scan_dir="$6" errs="$7" rows="$8" rc
+    shift 8
     (
         cd -- "$tree" || exit 1
         scanner_dead_proxy_env || exit 1
         exec "$TIMEOUT_BIN" --foreground -k "$GSG_BETTERLEAKS_KILL_AFTER_SECONDS" "$SCAN_TIMEOUT_SECONDS" "$BETTERLEAKS_BIN" dir . \
-            --config "$conf" "${isolate[@]}" --gitleaks-ignore-path "$ignore_dir" --redact \
+            --config "$conf" "$@" --gitleaks-ignore-path "$ignore_dir" --redact \
             --report-format json --report-path "$stem.json" --exit-code "$GSG_BETTERLEAKS_LEAK_RC" \
             --no-banner --no-color >/dev/null 2>"$stem.log"
     )

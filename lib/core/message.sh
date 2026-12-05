@@ -46,7 +46,7 @@ _message_bases() {
     objs="$(_message_git rev-parse --path-format=absolute --git-path objects 2>/dev/null)" || return 0
     if [ -z "$objs" ] || ! mkdir -p -- "$1.obj"; then return 0; fi
     MSG_ENV=(GIT_OBJECT_DIRECTORY="$1.obj" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objs")
-    empty="$(_message_git hash-object -w -t tree /dev/null 2>/dev/null)" && MSG_BASES+=("$empty")
+    empty="$(_message_git hash-object -w -t tree --stdin </dev/null 2>/dev/null)" && MSG_BASES+=("$empty")
 }
 
 # ^ invariant arg = the staged part file; rc 0 = it equals what git diff --cached prints against HEAD, HEAD^ or the empty tree, byte for byte

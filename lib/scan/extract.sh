@@ -13,7 +13,8 @@ _staged_git_diff() {
     if gsg_is_windows; then threshold=4095m; fi
     # ^ hazard core.bigFileThreshold below the file size => git treats the file as binary, shows no + lines, the commit passes unscanned
     # ^ why empty tree computed by hash-object, not hard-coded; the id differs for sha256 repositories
-    empty_tree="$(git hash-object -t tree /dev/null)" || return 1
+    # ^ why --stdin, not a /dev/null argument; MSYS passes it as nul; hash-object resolves nul in the subdirectory => no such file (Windows)
+    empty_tree="$(git hash-object -t tree --stdin </dev/null)" || return 1
     # ^ why explicit prefixes/context/no-ext-diff/no-textconv, not the user's diff config; noprefix, interHunkContext and external diff would change the parse
     # ^ why ACMRT, not ACMR, with -M and -r spelled out; a symlink->file type change adds content, plumbing skips diff.renames and recursion
     # ^ hazard adding --text => binary content reaches the scanners; test:test_binary_content_is_not_extracted
@@ -80,7 +81,7 @@ staged_trees_init() {
     if git rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1; then
         GSG_BASE_TREE="$(git rev-parse --verify 'HEAD^{tree}')" || return 1
     else
-        GSG_BASE_TREE="$(git hash-object -t tree /dev/null)" || return 1
+        GSG_BASE_TREE="$(git hash-object -t tree --stdin </dev/null)" || return 1
     fi
 }
 

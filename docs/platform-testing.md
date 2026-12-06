@@ -227,13 +227,28 @@ written. It pulls the image when it is absent and runs it with `--rm --init`. Th
   `default_mounts_file` in the `CONTAINERS_CONF` file had no effect for rootless podman (marker absent). The empty user file is therefore still
   needed. The container also fails its check when `/run/secrets` holds any entry (it counts them and never prints a name).
 - The only mount is a **fresh copy of the checkout**, made when the script starts, read-only at `/src` (`:ro,Z`); the container copies it to the
-  test user's home. The copy holds exactly the files `git ls-files -co --exclude-standard` lists: tracked files plus untracked files that are not
-  ignored, so no `.git`. Note that **untracked files that are not ignored are copied**, whatever they hold. The project `.gitignore` lists exactly
+  test user's home. The copy holds exactly the files `git ls-files -co --exclude-standard` lists (tracked files plus untracked files that are not
+  ignored, so no `.git`), except a top-level file or directory whose name starts with `.gsg-release-` (a directory with everything under it), plus the launcher's release tar (below). Note that **untracked files that are not ignored are copied**, whatever they hold. The project `.gitignore` lists exactly
   the scratch paths of the knowledge-base standard, `.tmp/`, `.analysis/` and `reports/troubleshooting/`, plus `.env*`, so those stay out
   (pinned by `test_the_project_gitignore_keeps_scratch_and_secret_paths_out_of_the_container_copy`). `reports/bugs/` (the bug tracker when
   there is no remote) and `reports/reviews/` are **not** ignored: they are committable, and while untracked they are copied. A secret file of
   another name that sits untracked in your checkout is copied unless you ignore it. Look at the `copy-file:` list that
   `tests/platform/ubuntu.sh --dry-run` prints before a first run.
+  - **One release tree, no history.** `tests/autoupdate/test_signed_update.sh` installs the project's real v1.5.1, so the launcher adds
+    `.gsg-release-v1.5.1.tar` to the copy: `git archive` of that tag, files only. `tests/platform/release-fixture.sh` does this for both
+    `ubuntu.sh` and `tests/platform/mac-linux.sh`. It writes the archive into a fresh directory inside the copy and moves it onto that name only when
+    the name is free; an existing file or link of that name stops the launcher (exit 2), so the write never follows a link out of the copy. A checkout
+    file of such a name, committed or left over from an earlier run, is never copied. The launcher passes `--release-tag v1.5.1` to the container
+    script only when it placed the tar, and `stage_release_tag` of `ubuntu-container.sh` (called by `stage_checkout`, as the test user) stages a tar
+    only then. It makes it one parentless commit tagged `v1.5.1` in the container's empty repository, with the same tree id (the `eol=crlf` `.cmd`
+    files go back to their LF blobs), HEAD still unborn and the tar removed. No commit or history of the host enters the container, and `/src` still
+    has no `.git`. These fail the stage, with no tag made: a tar without `--release-tag`; `--release-tag` without a tar; two tars; a tar of another
+    name or a link; a tag that is not `vX.Y.Z`; a tar that does not unpack. Without the tag (a shallow clone) the launcher says so on stderr and runs anyway,
+    and `test_signed_update.sh` fails in the container: no skip. The launcher does not stop on purpose: a run of other suite files does not
+    need the tag, and the missing tag still shows as that test's failure, never as a pass. The dry run prints `copy-release: .gsg-release-v1.5.1.tar commit <id>` or
+    `copy-release: none`.
+    The prepare phase installs `openssh-client`: without `ssh-keygen` the 23 tests of `test_signed_update.sh` that need it skip in the container (the v1.5.1 one among them) (a real run
+    showed all 23 skipped before it was added).
 - The cleanup `podman rm -f` runs under `timeout` (60 seconds), so a hung podman cannot keep the script from exiting.
 - **The time limit fires.** Bash is PID 1 in the container and has no `TERM` trap, so the signal podman forwards used to be dropped. `podman run --init`
   puts an init process in front, and the outer call is `timeout --foreground -k 60 <limit>`; a 20 second cap ended a run at 21 seconds in the check.
@@ -309,7 +324,8 @@ Both run the whole suite and the install E2E as a non-root user, in a podman-mac
 - **The isolation check is skipped, loudly.** `check_isolation` (variable names, mount table, `/dev`, namespaces) was derived for rootless podman on
   RHEL and does not describe podman machine. The runner passes `--skip-isolation` with a fixed reason; the container prints it at the start and in the
   summary. `ubuntu.sh` and its checks are unchanged. The VM is the boundary here, and nothing verifies it. The container still gets no `-e`, no host
-  `HOME`, no `~/.gitconfig` or `~/.ssh`, `--http-proxy=false`, and a read-only copy of the files `git ls-files -co --exclude-standard` lists.
+  `HOME`, no `~/.gitconfig` or `~/.ssh`, `--http-proxy=false`, and a read-only copy of the files `git ls-files -co --exclude-standard` lists,
+  without top-level `.gsg-release-*` entries, plus the v1.5.1 archive and `--release-tag`, as for `ubuntu.sh` (`tests/platform/release-fixture.sh`).
 - **`--tmpfs /run/secrets`**: podman machine mounts `/run/secrets/rhsm` into every container, and the suite's isolation test expects an empty directory.
 - **Rocky** has its own script, `tests/platform/rocky-container.sh`, which sources `ubuntu-container.sh` and redefines `usage`, `install_git_source`, `install_pre_commit` and `phase_prepare`: dnf
   prerequisites (with `--allowerasing`, the image's `libcurl-minimal` conflicts with `libcurl-devel`), shellcheck 0.11.0 (SHA-256), pre-commit from pip
@@ -401,6 +417,11 @@ and not part of `tests.yml`. It runs only by `workflow_dispatch`.
 
 ### What had to change for the runner (and what did not)
 
+- **The `containers-suite` checkout fetches all history and tags (`fetch-depth: 0`).** The launcher archives v1.5.1 from the clone into the container
+  copy (see the copy rule above); a depth-1 checkout has no tag. Earlier dispatched suite runs never got that far: the image had no
+  `ssh-keygen`, so the 23 tests of `test_signed_update.sh` that need it skipped (the v1.5.1 one among them) and only its two tag-pattern
+  (regex) tests ran. With `openssh-client` installed, the v1.5.1 test fails without the tag. The
+  `containers-upgrade` jobs run no suite and keep the default depth. Pinned by `test_the_container_suite_job_checks_out_all_tags_and_the_workflow_runs_on_dispatch_only`.
 - **Isolation checks: one mount rule added, nothing skipped.** Podman 4.9.3 masks `/sys/dev/block` as well (the `maskedPaths` of its `config.json`, read in a probe job). `ISOLATION_MOUNT_RULES`
   gained `/sys/dev/block=tmpfs`; the fstype is checked like every other entry, and the variable, `/dev`, namespace, `/run/secrets` and read-only `/src` checks are unchanged. `ubuntu.sh` still has no way to skip a check.
 - **Isolation checks on podman 6.1.3 (Fedora 45 with SELinux, crun 1.30.1, 12 CPUs).** The Debian 13 image aborted the run on three things, all measured in a probe container with the

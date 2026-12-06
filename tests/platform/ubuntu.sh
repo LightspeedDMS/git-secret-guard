@@ -15,6 +15,8 @@ CLEANUP_TIMEOUT_SECONDS=60
 SENTINEL=host-environment-must-not-arrive
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
 PROJECT="${HERE%/tests/platform}"
+# shellcheck source=tests/platform/release-fixture.sh
+source "$HERE/release-fixture.sh" || exit 2
 
 usage() {
     printf 'usage: tests/platform/ubuntu.sh [--os ubuntu-24.04|ubuntu-22.04|debian-13] [--dry-run] [--timeout SECONDS] [--noexec-tmp] [container script options]\n'
@@ -79,11 +81,13 @@ fi
 
 # ^ security the container mounts a copy made now, not the live tree => the checkout and its .git history stay out of reach
 copy="$(mktemp -d -t gsg-ubuntu-src.XXXXXX)" || exit 2
-# ^ why the file list of git ls-files -co --exclude-standard, not a copy of the tree minus .git; the tree copy carries ignored .tmp/ and .env files in
-git -C "$PROJECT" ls-files -z -co --exclude-standard | tar -C "$PROJECT" --null -T - -cf - | tar -C "$copy" -xf - || {
+# ^ why release_fixture_ls (git ls-files -co --exclude-standard), not a copy of the tree minus .git; the tree copy carries ignored .tmp/ and .env files in
+release_fixture_ls "$PROJECT" | tar -C "$PROJECT" --null -T - -cf - | tar -C "$copy" -xf - || {
     printf 'ubuntu.sh: cannot copy the checkout\n' >&2
     exit 2
 }
+# ^ security the container stages a release tar only when RELEASE_FIXTURE_ARGS (--release-tag) names it => a tar from anywhere else fails the stage
+release_fixture_add "$PROJECT" "$copy" ubuntu.sh || exit 2
 
 # ^ security podman runs under env -i with this list only => no host variable exists for a containers.conf env entry to forward
 # ^ external rootless podman needs XDG_RUNTIME_DIR; XDG_DATA_HOME = the real image store (--pull=never), HOME and XDG_CONFIG_HOME = scratch
@@ -121,13 +125,14 @@ tmp_mount=() expect_tmp=()
 if [ "$noexec_tmp" -eq 1 ]; then tmp_mount=(--tmpfs "/tmp:rw,nosuid,nodev,noexec,mode=1777") expect_tmp=(--expect-noexec-tmp); fi
 cmd=(timeout --foreground -k 60 "$TOTAL_TIMEOUT_SECONDS" "${PODMAN_ENV[@]}" GSG_PLATFORM_SENTINEL="$SENTINEL"
     podman run --rm --init --name "$name" --pull=never --http-proxy=false "${tmp_mount[@]}"
-    -v "$copy:/src:ro,Z" "$IMAGE" bash /src/tests/platform/ubuntu-container.sh "${host_ns[@]}" --image "$IMAGE" --expect-os "$OS_ID:$OS_VERSION" "${expect_tmp[@]}" "${passthru[@]}")
+    -v "$copy:/src:ro,Z" "$IMAGE" bash /src/tests/platform/ubuntu-container.sh "${host_ns[@]}" --image "$IMAGE" --expect-os "$OS_ID:$OS_VERSION" "${expect_tmp[@]}" "${RELEASE_FIXTURE_ARGS[@]}" "${passthru[@]}")
 
 if [ "$dry" -eq 1 ]; then
     printf 'arg: %s\n' "${cmd[@]}"
     printf 'copy-files: %s\n' "$(find "$copy" -type f | wc -l)"
     find "$copy" -type f -printf 'copy-file: %P\n' | sort
     if [ -e "$copy/.git" ]; then printf 'copy-has-git: yes\n'; else printf 'copy-has-git: no\n'; fi
+    release_fixture_report "$copy" ubuntu.sh || exit 2
     printf 'podman-home-mounts-bytes: %s\n' "$(wc -c <"$podman_home/.config/containers/mounts.conf")"
     while IFS= read -r line; do printf 'podman-containers-conf: %s\n' "$line"; done <"$podman_home/containers.conf"
     printf 'podman-containers-conf-lines: %s\n' "$(wc -l <"$podman_home/containers.conf")"

@@ -17,7 +17,8 @@ dry_script() {
         DRY_SCRIPT="$UBUNTU_SH"
         return 0
     fi
-    mkdir -p -- "$root/tests/platform" && cp -- "$UBUNTU_SH" "$root/tests/platform/ubuntu.sh" && gitx -C "$root" init -q . || return 1
+    mkdir -p -- "$root/tests/platform" && cp -- "$UBUNTU_SH" "$root/tests/platform/ubuntu.sh" \
+        && cp -- "$GSG_PROJECT/tests/platform/release-fixture.sh" "$root/tests/platform/release-fixture.sh" && gitx -C "$root" init -q . || return 1
     DRY_SCRIPT="$root/tests/platform/ubuntu.sh"
 }
 
@@ -178,18 +179,20 @@ test_arguments_after_the_options_of_the_script_reach_the_container_script() {
 }
 
 test_the_copy_holds_the_checkout_without_its_git_directory() {
-    local want
+    local want root
     dry_run
     assert_rc 0 "dry run"
-    want="$(gitx -C "${DRY_SCRIPT%/tests/platform/ubuntu.sh}" ls-files -co --exclude-standard | wc -l)"
-    assert_contains "$OUT" "copy-files: $want" "every file of the checkout is in the copy"
+    root="${DRY_SCRIPT%/tests/platform/ubuntu.sh}"
+    want="$(gitx -C "$root" ls-files -co --exclude-standard | wc -l)"
+    if gitx -C "$root" rev-parse -q --verify 'refs/tags/v1.5.1^{commit}' >/dev/null; then want=$((want + 1)); fi
+    assert_contains "$OUT" "copy-files: $want" "every file of the checkout is in the copy, plus the release tar when the tag is here"
     assert_contains "$OUT" "copy-has-git: no" "and the history is not"
 }
 
 test_the_copy_holds_only_tracked_and_untracked_files_that_are_not_ignored() {
     local proj="$SANDBOX/proj"
     mkdir -p -- "$proj/tests/platform" "$proj/ignored" "$proj/sub" "$proj/.tmp" || return 1
-    cp -- "$UBUNTU_SH" "$proj/tests/platform/ubuntu.sh" || return 1
+    cp -- "$UBUNTU_SH" "$proj/tests/platform/ubuntu.sh" && cp -- "$GSG_PROJECT/tests/platform/release-fixture.sh" "$proj/tests/platform/release-fixture.sh" || return 1
     printf 'ignored/\n.env\n.tmp/\n' >"$proj/.gitignore"
     printf 'k\n' >"$proj/keep.txt" && printf 'k\n' >"$proj/sub/ok.txt" && printf 'k\n' >"$proj/untracked.txt" || return 1
     printf 'k\n' >"$proj/ignored/planted.txt" && printf 'k\n' >"$proj/.env" && printf 'k\n' >"$proj/.tmp/scratch.txt" || return 1

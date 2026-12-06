@@ -22,7 +22,7 @@ DNF_DEPS=(git ca-certificates jq tar gzip xz findutils diffutils gawk procps-ng 
     perl make gcc libcurl openssl-libs expat zlib libcurl-devel openssl-devel expat-devel zlib-devel python3-pip)
 
 usage() {
-    printf 'usage: rocky-container.sh (--skip-isolation REASON | --host-ns NAME=ID...) [--phase prepare|e2e|suite|upgrade]... [--suite-file DIR/test_x.sh]... [--image REF]\n'
+    printf 'usage: rocky-container.sh (--skip-isolation REASON | --host-ns NAME=ID...) [--phase prepare|e2e|suite|upgrade]... [--suite-file DIR/test_x.sh]... [--image REF] [--release-tag vX.Y.Z]\n'
     printf 'Runs as root inside rockylinux:9.x. Started by tests/platform/rpm.sh (Linux host, full isolation check) or tests/platform/mac-linux.sh (macOS host,\n'
     printf 'isolation skipped with a reason that is printed in the output and the summary). The upgrade phase is the real git upgrade E2E and replaces prepare, e2e and suite.\n'
 }

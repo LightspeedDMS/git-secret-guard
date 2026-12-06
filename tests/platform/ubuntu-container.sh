@@ -38,6 +38,8 @@ SUITE_SUMMARY=""
 E2E_SUMMARY=""
 OS_RELEASE=/etc/os-release
 ISOLATION_SKIP_REASON=""
+# ^ invariant RELEASE_TAG = the tag the launcher announced with --release-tag; empty = no release tar may be staged (stage_release_tag)
+RELEASE_TAG=""
 PLATFORM_TITLE="UBUNTU 24.04"
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
 GSG_ROOT="$(cd -- "$HERE/../.." && pwd -P)" || exit 2
@@ -56,11 +58,12 @@ os_field() {
 }
 
 usage() {
-    printf 'usage: ubuntu-container.sh [--git ppa|source|auto] [--phase prepare|e2e|suite|upgrade]... [--suite-file DIR/test_x.sh]... [--host-ns NAME=ID]... [--image REF] [--expect-os ID:VERSION] [--expect-noexec-tmp]\n'
+    printf 'usage: ubuntu-container.sh [--git ppa|source|auto] [--phase prepare|e2e|suite|upgrade]... [--suite-file DIR/test_x.sh]... [--host-ns NAME=ID]... [--image REF] [--expect-os ID:VERSION] [--expect-noexec-tmp] [--release-tag vX.Y.Z]\n'
     printf 'Runs as root inside ubuntu:24.04, or the image --expect-os names (ubuntu:22.04, debian:13). Default phases: prepare e2e suite; upgrade is the real install --upgrade-git\n'
     printf 'E2E on a stock git and replaces them. Started by tests/platform/ubuntu.sh, which passes --host-ns (the ids of its own\n'
     printf 'cgroup, ipc, net, pid and uts namespaces; the isolation check fails without them) and --image (the pinned reference, shown in the summary).\n'
     printf -- '--expect-noexec-tmp comes from a --noexec-tmp launcher: the isolation check then accepts one tmpfs /tmp mounted rw,nosuid,nodev,noexec, nothing else.\n'
+    printf -- '--release-tag comes from the launcher when it put .gsg-release-vX.Y.Z.tar in /src; any other release tar fails the checkout stage.\n'
 }
 
 parse_args() {
@@ -100,6 +103,11 @@ parse_args() {
                 local skip_re='^[A-Za-z0-9._ ,:;/()-]{10,200}$'
                 [[ ${1:-} =~ $skip_re ]] || { usage >&2; exit 2; }
                 ISOLATION_SKIP_REASON="$1"
+                ;;
+            --release-tag)
+                shift
+                [[ ${1:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { usage >&2; exit 2; }
+                RELEASE_TAG="$1"
                 ;;
             --expect-noexec-tmp)
                 if [ "$ISOLATION_NOEXEC_TMP" -eq 0 ]; then
@@ -604,8 +612,9 @@ install_shellcheck() {
 }
 
 # ^ external software-properties-common (add-apt-repository) exists on Ubuntu only; Debian 13 has no such package
+# ^ hazard dropping openssh-client (ssh-keygen) => every test of test_signed_update.sh skips in the container, the v1.5.1 one too
 apt_prerequisites() {
-    local -a pkgs=(ca-certificates curl gnupg jq tar xz-utils gzip util-linux coreutils procps pre-commit systemd dbus gawk mawk perl)
+    local -a pkgs=(ca-certificates curl gnupg jq tar xz-utils gzip util-linux coreutils procps pre-commit systemd dbus gawk mawk perl openssh-client)
     if [ "$(os_field ID)" = ubuntu ]; then pkgs+=(software-properties-common); fi
     # ^ why the stock git on Debian too, not only the build; as on Rocky, a doctor test calls /usr/bin/git and the source build leaves it alone
     if [ "$(os_field ID)" = debian ]; then pkgs+=(git); fi
@@ -627,6 +636,68 @@ phase_prepare() {
     fi
 }
 
+# ^ invariant stage_release_tidy PATH... removes them under STAGE_RUNAS; rc 1 and a message when a removal fails
+stage_release_tidy() {
+    "${STAGE_RUNAS[@]}" rm -rf -- "$@" && return 0
+    printf 'ubuntu-container.sh: cannot remove %s\n' "$*" >&2
+    return 1
+}
+
+# ^ security the launcher's git archive of one release becomes one parentless commit and its tag => the release tree is here, no host history is
+# ^ security TAG = the launcher's --release-tag => a tar it did not announce (left over, from the checkout) fails the stage, never becomes a tag
+# ^ invariant rc 0 = no TAG and no tar, or the tag made; rc 1 = any other tar set or a failed step, no tag; the tars are removed either way
+stage_release_tag() {
+    local repo="$1" tag="$2" tar work idx tree commit
+    shift 2
+    local -a tars=("$repo"/.gsg-release-*.tar)
+    # ^ invariant RUNAS... prefixes every command (runuser to the test user in the container)
+    STAGE_RUNAS=("$@")
+    if [ ! -e "${tars[0]}" ] && [ ! -L "${tars[0]}" ]; then
+        if [ -z "$tag" ]; then return 0; fi
+        printf 'ubuntu-container.sh: --release-tag %s and no release tar in %s\n' "$tag" "$repo" >&2
+        return 1
+    fi
+    if [ -z "$tag" ]; then
+        printf 'ubuntu-container.sh: a release tar the launcher did not announce (--release-tag) in %s\n' "$repo" >&2
+        stage_release_tidy "${tars[@]}"
+        return 1
+    fi
+    if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        printf 'ubuntu-container.sh: %s is not a release tag name\n' "$tag" >&2
+        stage_release_tidy "${tars[@]}"
+        return 1
+    fi
+    if [ "${#tars[@]}" -ne 1 ]; then
+        printf 'ubuntu-container.sh: more than one release tar in %s\n' "$repo" >&2
+        stage_release_tidy "${tars[@]}"
+        return 1
+    fi
+    tar="$repo/.gsg-release-$tag.tar"
+    if [ "${tars[0]}" != "$tar" ] || [ ! -f "$tar" ] || [ -L "$tar" ]; then
+        printf 'ubuntu-container.sh: %s is not the regular file .gsg-release-%s.tar\n' "${tars[0]}" "$tag" >&2
+        stage_release_tidy "${tars[@]}"
+        return 1
+    fi
+    work="$repo/.git/gsg-release-tree" idx="$repo/.git/gsg-release-index"
+    if ! "${STAGE_RUNAS[@]}" mkdir -- "$work" || ! "${STAGE_RUNAS[@]}" tar -C "$work" -xf "$tar"; then
+        printf 'ubuntu-container.sh: cannot unpack %s\n' "$tar" >&2
+        stage_release_tidy "$work" "$tar"
+        return 1
+    fi
+    # ^ why add -f with the tree's own .gitattributes, not a raw copy; eol=crlf .cmd files go back to their LF blobs => the tree id equals the tag's
+    if ! { "${STAGE_RUNAS[@]}" env GIT_INDEX_FILE="$idx" "$GIT_BIN" --git-dir="$repo/.git" --work-tree="$work" add -A -f \
+        && tree="$("${STAGE_RUNAS[@]}" env GIT_INDEX_FILE="$idx" "$GIT_BIN" --git-dir="$repo/.git" write-tree)" \
+        && commit="$("${STAGE_RUNAS[@]}" env GIT_AUTHOR_NAME="platform fixture" GIT_AUTHOR_EMAIL=fixture@localhost GIT_AUTHOR_DATE="@0 +0000" \
+            GIT_COMMITTER_NAME="platform fixture" GIT_COMMITTER_EMAIL=fixture@localhost GIT_COMMITTER_DATE="@0 +0000" \
+            "$GIT_BIN" --git-dir="$repo/.git" commit-tree -m "$tag tree from the launcher's git archive, no history" "$tree")" \
+        && "${STAGE_RUNAS[@]}" "$GIT_BIN" --git-dir="$repo/.git" update-ref "refs/tags/$tag" "$commit" ""; }; then
+        printf 'ubuntu-container.sh: cannot make the tag %s from %s\n' "$tag" "$tar" >&2
+        stage_release_tidy "$work" "$idx" "$tar"
+        return 1
+    fi
+    stage_release_tidy "$work" "$idx" "$tar"
+}
+
 # ^ order stage_checkout after prepare => the copy of /src is owned by the test user and writable, /src itself stays read-only
 stage_checkout() {
     rm -rf -- "$CHECKOUT" || return 1
@@ -634,6 +705,7 @@ stage_checkout() {
     chown -R "$TEST_USER:$TEST_USER" "$CHECKOUT" || return 1
     # ^ why an empty repository in the copy, not the host history; tests list the project's files with git ls-files (test_quality.sh), and /src has no .git
     runuser -u "$TEST_USER" -- env -i HOME="$USER_HOME" PATH="/usr/local/bin:/usr/bin:/bin" "$GIT_BIN" -C "$CHECKOUT" init -q || return 1
+    stage_release_tag "$CHECKOUT" "$RELEASE_TAG" runuser -u "$TEST_USER" -- env -i HOME="$USER_HOME" PATH="/usr/local/bin:/usr/bin:/bin" || return 1
 }
 
 # ^ security env -i and a fixed variable list => the test user's shell starts with nothing from this container's process environment

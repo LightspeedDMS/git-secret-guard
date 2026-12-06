@@ -82,8 +82,10 @@ jobs:
         os: [ubuntu-24.04, ubuntu-22.04, debian-13]
         run: [default]
     steps:
+      # all history and tags: ubuntu.sh puts a git archive of v1.5.1 into the container copy (tests/autoupdate/test_signed_update.sh installs it)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       # upgrade = the real install --upgrade-git E2E; default = the launcher's own phases (prepare, install E2E, tests/run.sh)
       - name: ubuntu.sh in a podman container

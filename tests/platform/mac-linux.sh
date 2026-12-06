@@ -16,6 +16,8 @@ MIN_BASH_MAJOR=4
 MIN_BASH_MINOR=4
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
 PROJECT="${HERE%/tests/platform}"
+# shellcheck source=tests/platform/release-fixture.sh
+source "$HERE/release-fixture.sh" || exit 2
 
 usage() {
     printf 'usage: tests/platform/mac-linux.sh ubuntu|rocky [--dry-run] [--timeout SECONDS] [container script options]\n'
@@ -90,21 +92,25 @@ trap 'exit 143' TERM
 # ^ security the container mounts a copy made now, not the live tree => the checkout and its .git history stay out of reach
 copy="$(mktemp -d "${TMPDIR:-/tmp}/gsg-mac-src.XXXXXX")" || exit 2
 # ^ why the file list of git ls-files -co --exclude-standard, not a copy of the tree minus .git; same rule as ubuntu.sh
-git -C "$PROJECT" ls-files -z -co --exclude-standard | tar -C "$PROJECT" --null -T - -cf - | tar -C "$copy" -xf - || {
+release_fixture_ls "$PROJECT" | tar -C "$PROJECT" --null -T - -cf - | tar -C "$copy" -xf - || {
     printf 'mac-linux.sh: cannot copy the checkout\n' >&2
     exit 2
 }
+# ^ security the container stages a release tar only when RELEASE_FIXTURE_ARGS (--release-tag) names it; same as ubuntu.sh
+release_fixture_add "$PROJECT" "$copy" mac-linux.sh || exit 2
 
 # ^ security no -e, no --env-host, no host HOME, ~/.gitconfig or ~/.ssh in the container; --http-proxy=false stops podman forwarding proxy variables
 # ^ hazard dropping --init or the timeout -k => the time limit never fires; same reason as ubuntu.sh
 # ^ external podman machine mounts /run/secrets/rhsm from its VM into every container; the suite's check_isolation test wants an empty /run/secrets
 cmd=("$timeout_bin" --foreground -k "$KILL_AFTER_SECONDS" "$TOTAL_TIMEOUT_SECONDS" podman run --rm --init --name "$name" --pull=never --http-proxy=false
-    --tmpfs /run/secrets -v "$copy:/src:ro" "$image" bash "/src/tests/platform/$distro-container.sh" --image "$image" --skip-isolation "$SKIP_REASON" "${passthru[@]}")
+    --tmpfs /run/secrets -v "$copy:/src:ro" "$image" bash "/src/tests/platform/$distro-container.sh" --image "$image" --skip-isolation "$SKIP_REASON"
+    "${RELEASE_FIXTURE_ARGS[@]}" "${passthru[@]}")
 
 if [ "$dry" -eq 1 ]; then
     printf 'arg: %s\n' "${cmd[@]}"
     printf 'copy-files: %s\n' "$(find "$copy" -type f | wc -l | tr -d ' ')"
     if [ -e "$copy/.git" ]; then printf 'copy-has-git: yes\n'; else printf 'copy-has-git: no\n'; fi
+    release_fixture_report "$copy" mac-linux.sh || exit 2
     exit 0
 fi
 

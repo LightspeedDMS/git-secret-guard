@@ -21,7 +21,8 @@ run_isolated() {
 mac_scratch() {
     local root="$SANDBOX/macproj"
     if [ -n "$MAC_SCRATCH_SCRIPT" ]; then return 0; fi
-    mkdir -p -- "$root/tests/platform" "$SANDBOX/tmp" && cp -- "$MAC_SH" "$root/tests/platform/mac-linux.sh" && gitx -C "$root" init -q . || return 1
+    mkdir -p -- "$root/tests/platform" "$SANDBOX/tmp" && cp -- "$MAC_SH" "$root/tests/platform/mac-linux.sh" \
+        && cp -- "$GSG_PROJECT/tests/platform/release-fixture.sh" "$root/tests/platform/release-fixture.sh" && gitx -C "$root" init -q . || return 1
     MAC_SCRATCH_SCRIPT="$root/tests/platform/mac-linux.sh"
 }
 
@@ -148,6 +149,26 @@ test_the_container_script_rejects_a_skip_reason_with_a_backslash_or_a_short_one(
     assert_rc 2 "backslash"
     run_isolated bash "$UBUNTU_CONTAINER_SH" --skip-isolation 'short'
     assert_rc 2 "too short"
+}
+
+test_the_mac_runner_copy_holds_a_git_archive_of_the_release_tag_and_says_when_it_is_missing() {
+    local root="$SANDBOX/macproj" commit
+    mac_scratch || return 1
+    gitx -C "$root" add -A && gitx -C "$root" commit -q -m release && gitx -C "$root" tag -a v1.5.1 -m v1.5.1 || return 1
+    commit="$(gitx -C "$root" rev-parse 'v1.5.1^{commit}')" || return 1
+    printf 'not the release\n' >"$root/.gsg-release-v1.5.1.tar" || return 1
+    mac_dry_run ubuntu || return 1
+    assert_rc 0 "dry run with the tag and a checkout file of the fixture's name"
+    assert_contains "$OUT" "copy-release: .gsg-release-v1.5.1.tar commit $commit" "a git archive of the tagged commit is in the copy"
+    assert_contains "$OUT" "copy-has-git: no" "and no history"
+    if ! mac_has_arg --release-tag || ! mac_has_arg v1.5.1; then fail "the launcher does not name the tag to the container script"; fi
+    gitx -C "$root" tag -d v1.5.1 >/dev/null || return 1
+    mac_dry_run ubuntu || return 1
+    assert_rc 0 "without the tag the run still starts; the suite test fails loudly in the container"
+    assert_contains "$OUT" "copy-release: none" "no release tar"
+    assert_contains "$ERR" "no tag v1.5.1" "the launcher says the tag is missing"
+    if mac_has_arg --release-tag; then fail "a tag is announced without a release tar"; fi
+    rm -f -- "$root/.gsg-release-v1.5.1.tar" || return 1
 }
 
 run_file_tests

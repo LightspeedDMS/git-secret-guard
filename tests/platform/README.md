@@ -7,6 +7,8 @@ The other scripts (`ubuntu-container.sh`, `rocky-container.sh`, `mac-linux.sh`, 
 VM launchers that CI calls by path; `run.sh` does not run them ([platform-testing.md](../../docs/platform-testing.md)).
 `e2e-builddir.sh` is sourced by `apt-upgrade-e2e.sh` and `rpm-upgrade-e2e.sh`: a check for a leftover git build directory that fails
 on a missing or unlistable folder (tested in `tests/project/test_platform_noexec.sh`).
+`release-fixture.sh` is sourced by `ubuntu.sh` and `mac-linux.sh`: it puts the `git archive` of the release tag the signed-update tests
+install into the container copy (tested in `tests/project/test_platform_release.sh`; rules in [platform-testing.md](../../docs/platform-testing.md)).
 
 - **Covers:** `lib/platform/`.
 - **Helpers owned:** none for the tests. The launchers are not helpers of the tests.

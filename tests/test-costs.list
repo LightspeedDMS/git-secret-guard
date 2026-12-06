@@ -102,6 +102,7 @@ test_platform_fill - 0
 test_platform_noexec - 1
 test_platform_once - 2
 test_platform_podman6 - 5
+test_platform_release - 2
 test_platform_rpm - 1
 test_platform_vm - 0
 test_prerequisites - 10

@@ -103,7 +103,7 @@ test_platform_podman6 - 5
 test_platform_rpm - 1
 test_platform_vm - 0
 test_prerequisites - 10
-test_quality 172 319
+test_quality 172 278
 test_real 367 84
 test_recorded_bash - 5
 test_regex_portability - 0

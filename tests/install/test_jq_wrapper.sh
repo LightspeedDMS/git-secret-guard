@@ -14,6 +14,8 @@ inst() {
 uname() { if [ "${1:-}" = -m ]; then echo x86_64; elif [ "$WINDOWS" = 1 ]; then echo MINGW64_NT-10.0-26200; else echo Linux; fi; }
 if [ "$WINDOWS" = 1 ]; then cygpath() { printf "%s\n" "${!#}"; }; fi
 for lib in platform/brew core/common install/tools install/install install/install_release_key inspect/doctor_repos; do source "$GSG_ROOT/lib/$lib.sh" || exit 9; done
+# ^ why a stand-in; the tests simulate Windows and check the shebang text, and doctor no longer uses the data directory for executables
+gsg_exec_dir() { REPLY="$DR_WORK/bin"; mkdir -p -- "$REPLY"; }
 '"$1"
     run_cap env -i "${GSG_ENV[@]}" WINDOWS="${WINDOWS:-0}" bash -c "$code" _ "$GSG_PROJECT" "${@:2}"
 }

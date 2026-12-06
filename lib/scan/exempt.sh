@@ -172,6 +172,13 @@ _load_gitleaks_files() {
         betterleaks_config_preflight "$work/$GSG_REPO_GITLEAKS_TOML" "$work" "${SCAN_TIMEOUT_SECONDS:-}"
         rc=$?
         if [ "$rc" -eq 1 ]; then return 1; fi
+        # ^ security a skipped config takes HEAD's .gitleaksignore with it => no repository betterleaks exemption applies (#115)
+        if [ "$rc" -eq 3 ]; then
+            betterleaks_config_skipped_text "$REPLY"
+            printf '%s: WARNING: %s; %s doctor records it as a finding of this repository\n' "$GSG_NAME" "$REPLY" "$GSG_NAME" >&2
+            rm -f -- "$work/$GSG_REPO_GITLEAKS_TOML" && [ ! -e "$work/$GSG_REPO_GITLEAKS_TOML" ] || return 1
+            return 0
+        fi
         printf '%s: using .gitleaks.toml from HEAD (this repository'"'"'s betterleaks rules and allowlists apply)\n' "$GSG_NAME" >&2
         if [ "$rc" -eq 2 ]; then
             printf '%s: WARNING: %s\n' "$GSG_NAME" "$GSG_MSG_BUILTIN_RULES_OFF" >&2
@@ -302,6 +309,7 @@ betterleaks_config_preflight() {
     )
     rc=$?
     # ^ invariant rc 0 = probe reported; rc 2 = loads, probe not reported (caller warns); rc 1 = block; a repo rule matching the probe counts as reported
+    # ^ invariant rc 3 = betterleaks refused to load the config, nothing printed, REPLY = its message words cut to 200 => caller skips the config
     if [ "$rc" -eq "$GSG_BETTERLEAKS_LEAK_RC" ]; then return 0; fi
     if [ "$rc" -eq 0 ]; then return 2; fi
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
@@ -318,9 +326,22 @@ betterleaks_config_preflight() {
     done
     msg="${msg//[^[:print:]]/?}"
     trunc_text "$msg" 200
+    # ^ why betterleaks' own "unable to load config", not a TOML parse; only the binary knows what it refuses (#115)
+    if [[ $msg == "unable to load config"* ]]; then return 3; fi
     printf '%s: .gitleaks.toml at HEAD does not load on its own (betterleaks said: %s); a base config reached through [extend] path must be inlined; commit blocked, nothing was scanned.\n' \
         "$GSG_NAME" "$REPLY" >&2
     return 1
+}
+
+# ^ coupled with lib/inspect/doctor_repos.sh:doctor_repo_betterleaks; the hook and doctor print this sentence for betterleaks_config_preflight rc 3
+# ^ invariant REPLY = the skip sentence for betterleaks' words $1; a known cause is named from those words, never from the TOML
+betterleaks_config_skipped_text() {
+    local words="$1" cause=""
+    case "$words" in
+        *"target rule ID "*" does not exist"*) cause="; it names a rule this betterleaks does not have" ;;
+        *"failed to load extended config"*) cause="; a base config reached through [extend] path must be inlined" ;;
+    esac
+    REPLY=".gitleaks.toml at HEAD does not load on its own and was skipped (betterleaks said: $words$cause): every commit is scanned with betterleaks' built-in rules and the rules of git-secret-guard, without this repository's .gitleaks.toml and .gitleaksignore; upgrading git-secret-guard does not help, fix .gitleaks.toml"
 }
 
 # ^ invariant the ignore file is never counted as excluded; it is always scanned

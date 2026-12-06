@@ -35,9 +35,22 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   [maintainer notes](install.md#maintainer-notes-git-upgrade), "Folders install runs programs from".
 - **If hit.** With such a state dir and an ASCII `TMPDIR`: a note and the install works. With such a `TMPDIR`: install refuses at
   the first download (`curl exit 23`), nothing changed. Set `TMPDIR` or `XDG_STATE_HOME` to an ASCII folder. A state dir with
-  accented letters that would have worked also gets the note and the `TMPDIR` fallback; when `TMPDIR` cannot run programs, that
-  install fails although the state dir would have worked (plausible, so filed: #118).
+  characters the code page does have gets the same fallback: [the next entry](#windows-an-accented-state-dir-falls-back-to-a-tmpdir-that-cannot-run-programs).
 - **Possible fix.** Pass short 8.3 names (`cygpath -s`) to `curl` and `tar.exe`, where the volume keeps them.
+
+## Windows: an accented state dir falls back to a TMPDIR that cannot run programs
+
+- **What.** The non-ASCII rule above is broader than the tools need: a character inside the code page (an accented letter on
+  code page 1252) reaches `curl` and `tar.exe` intact, yet such a state dir also gets the note and the `TMPDIR` fallback. When
+  `TMPDIR` cannot run programs (an execute deny or an AppLocker rule on the temp folder, the setup of #101), the program check
+  there fails (exit 126) and install stops before the download, although the state dir would have worked (#118).
+- **Why rare.** It needs two uncommon settings at once: an accented user name or a hand-set `XDG_STATE_HOME`, and a temp folder
+  where programs cannot run. With an executable `TMPDIR`, the default, the same install works.
+- **If hit.** Install announces the fallback and returns 1 before the download. Set `XDG_STATE_HOME` to an ASCII folder where
+  programs run, or point `TMPDIR` at one.
+- **Possible fix.** Decide by what the native tools can do, not by ASCII: run a real `curl --output` and `tar.exe -C` in the
+  candidate state dir (or check that every character maps through the ANSI code page) and stage there when they work; the note
+  then names the capability that failed.
 
 ## Windows: `cygpath` under `LC_ALL=C` drops such characters
 
@@ -60,6 +73,61 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **If hit.** Another local account with write access there could swap a staged scanner between its download check and its run.
 - **Possible fix.** Keep `TMPDIR` and `XDG_STATE_HOME` private; install could check the folder's effective ACL (`icacls`) before
   running staged files.
+
+## Windows: uninstall while the hourly update task is running
+
+- **What.** `schtasks_uninstall` (`lib/platform/schtasks.sh`) deletes the auto-update task with `schtasks /Delete /F`, which
+  removes the task but does not end an instance already running. An update the task started just before uninstall can reach the
+  update lock and write its record (`skipped/locked`, for example) after uninstall removed the state, so the state dir is left
+  behind although uninstall said it removed the state (#117). Found by reading the code, not reproduced on Windows; the macOS
+  LaunchAgent path (`lib/platform/launchd.sh`) was not checked.
+- **Why rare.** The task runs once an hour and an update run takes seconds; uninstall must start inside that window, on a
+  machine with auto-update on.
+- **If hit.** A leftover state dir holding one update record. Nothing runs from it any more (the task and the wrapper are gone).
+  Run uninstall again, or remove the state dir by hand.
+- **Possible fix.** Before the record and the state are removed, end the running instance (`schtasks /End`), then wait, with a
+  bound, for the update lock's holder to exit, as #104 does for the systemd service with `systemctl --user stop`; add a race test
+  like `test_uninstall_stops_a_service_run_the_timer_just_started`.
+
+## Doctor: a failed config comparison silences the hook's reminder
+
+- **What.** Before a `--recheck`, doctor compares the current global git config selection (`GIT_CONFIG_GLOBAL`) with the one
+  install recorded ([the findings record](doctor.md#the-findings-record-and---recheck)). Any failure inside that comparison (a
+  `cygpath` failure on Windows, for example) counts as "a different selection": the recheck exits 0 and the hook prints no
+  coverage reminder for that commit.
+- **Why rare.** The comparison is a settings read and one path conversion; neither fails on a working install.
+- **If hit.** No coverage reminder for that commit. The scan itself is unaffected, and a full `git-secret-guard doctor` still
+  prints the report.
+- **Possible fix.** Give "could not compare" its own status in `doctor_rec_config_matches` and let the recheck exit 2.
+
+## Install with a relative `GIT_CONFIG_GLOBAL`
+
+- **What.** Install records `GIT_CONFIG_GLOBAL` as given. Doctor shares findings only under an absolute selection, so after an
+  install run with a relative value, rechecks never run and full runs never update the shared findings record.
+- **Why rare.** Git resolves a relative `GIT_CONFIG_GLOBAL` against each command's working directory, so such a setup already
+  points different repositories at different files; `install --auto-update` refuses it.
+- **If hit.** No coverage reminder. A full doctor run prints its report and a note that the shared findings were not updated.
+- **Possible fix.** Refuse a relative `GIT_CONFIG_GLOBAL` in every install, as the auto-update setup does.
+
+## Doctor: a staging folder left by a killed run
+
+- **What.** Doctor stages its git wrapper in a `gsg-doctor.<hex>` folder inside an existing state dir (else in `TMPDIR`) and removes it on exit, HUP,
+  INT and TERM. A `SIGKILL` or a power loss during the run leaves the folder behind.
+- **Why rare.** It needs doctor to be killed without a signal it can catch while it runs.
+- **If hit.** An empty or one-file folder stays in the state dir; nothing reads it. Remove it by hand.
+- **Possible fix.** Let install's cleanup remove `gsg-doctor.*` folders older than a day.
+
+## Betterleaks: another error that starts like a config refusal
+
+- **What.** The hook skips a HEAD `.gitleaks.toml` when betterleaks' first error line starts with `unable to load config`
+  ([how](exemptions.md)). It accepts that wording on an `ERR` or an `FTL` line with any failing exit status other than a timeout,
+  so an unrelated betterleaks error worded that way would also take the skip path.
+- **Why rare.** The pinned betterleaks prints that wording only for a config it refuses (`FTL`, exit status 1), and no file a
+  commit stages can make it print a different first error.
+- **If hit.** The warning is printed and the commit is scanned as for a refused config: betterleaks' built-in rules and ours,
+  without the repository's `.gitleaks.toml` (neither its exemptions nor the detectors it defines) and `.gitleaksignore`;
+  `.secret-scan-ignore` still applies ([what runs](exemptions.md#the-repositorys-own-betterleaks-configuration)).
+- **Possible fix.** Require exit status 1 and the exact `FTL unable to load config, err:` prefix, and test that a lookalike blocks.
 
 ## A checkout with no git at all, with `--upgrade-git`
 

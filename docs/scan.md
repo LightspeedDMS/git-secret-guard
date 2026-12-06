@@ -39,8 +39,9 @@ how to run the tests, and the limits of the scan. Exemptions have their own page
    With neither eligible content nor paths (for example, an empty commit or deletions only), no scan starts. A content tree with no file
    after the extraction counted lines blocks with `the extraction counted N added lines in M files but the scan tree holds no
    file; nothing was scanned.` The exemptions are loaded before that point, so a repository with a
-   `.gitleaks.toml` at HEAD still gets its betterleaks pre-flight ([Exemptions](exemptions.md)), and a config that
-   does not load blocks even a commit with nothing to scan. A staged Git LFS pointer is replaced in that tree by its
+   `.gitleaks.toml` at HEAD still gets its betterleaks pre-flight ([Exemptions](exemptions.md)): a config betterleaks
+   refuses to load is skipped with a warning and the commit is scanned without it, and a load that times out or fails
+   for another reason blocks even a commit with nothing to scan. A staged Git LFS pointer is replaced in that tree by its
    object's content (or the commit is blocked), see "Files tracked by Git LFS" under Limits. Blocks of this step, each
    ending in `nothing was scanned.`: `neither TMPDIR nor HOME is set`, `cannot create the temp base directory ...`,
    `cannot create a private temp directory under ...`, `cannot make the temp directory private`, `git write-tree failed (an
@@ -56,7 +57,7 @@ how to run the tests, and the limits of the scan. Exemptions have their own page
    (always `match`: a pattern matched, nothing was verified), file and line. Only those are printed, never a value; log lines are
    reduced to their message words. No scanner tests a credential against a vendor: trufflehog runs with `--no-verification`
    and betterleaks never gets its `--validation` flag. Both also run with a dead proxy (`http://127.0.0.1:9`) in their
-   environment, see [No verification](#limits). A repository with its own `.gitleaks.toml` at HEAD gets a second, small
+   environment, see [No verification](#limits). A repository with its own `.gitleaks.toml` at HEAD that loads gets a second, small
    betterleaks run that enables only the `aws-access-key-id` rule (`--enable-rule`), see "A lone AWS access key ID" under Limits.
 5. Any finding, any scanner error (unexpected exit status, timeout, unreadable report, error-level log line, skipped
    file, an oversized betterleaks log (more than 5000 lines), a `.gitleaksignore` at HEAD of more than 20000 lines, or
@@ -109,7 +110,7 @@ To bypass this check for one commit: git commit --no-verify
 6. A passing commit prints one summary line on stderr, so a clean scan can be told from a hook that never ran (a
    repository-local `hook.git-secret-guard.enabled=false`, a git older than 2.54 that ignores config hooks; a
    `core.hooksPath` does not stop config hooks). Exemption notices and warnings (`using .gitleaks.toml from HEAD ...`,
-   `N staged file(s) excluded ...`) come before it and [the coverage reminder](#the-coverage-reminder) after it, when
+   `.gitleaks.toml at HEAD does not load on its own and was skipped ...`, `N staged file(s) excluded ...`) come before it and [the coverage reminder](#the-coverage-reminder) after it, when
    they apply:
    - **Scanned:** `git-secret-guard: scanned 3 files, 214 added lines (trufflehog 3.99.2, betterleaks 1.9.0): no findings, 1s`.
    - **Paths only** (for example, a pure rename or an added binary file): `git-secret-guard: scanned 1 file, 0 added lines (...): no findings, 1s`.
@@ -127,7 +128,7 @@ To bypass this check for one commit: git commit --no-verify
    candidate value and no scanner text. The counts are what was handed to both scanners; betterleaks' default config still skips some
    paths itself (`node_modules/`, lockfiles, `go.sum`, ...), see "Betterleaks' default config skips whole paths" under Limits. Findings and every block keep their output and print no pass line. The `commit-msg` run comes after
    `pre-commit`, so its findings or errors follow any pass line. In a repository with a `.gitleaks.toml` at HEAD its
-   `using .gitleaks.toml from HEAD ...` line is printed again after the pass line. There is no switch
+   `using .gitleaks.toml from HEAD ...` line (or, for a config betterleaks refuses, its skip WARNING) is printed again after the pass line. There is no switch
    to silence it: `settings` is rewritten by every install, so a hand edit would be lost.
 
 | Input | What the hook scans |
@@ -154,7 +155,8 @@ A commit message is pushed and published like code, so a token in it is a leak t
   fingerprint only on purpose.
 - **Output.** A clean message prints nothing of its own: the pass line of the commit is the only line, and the coverage reminder
   runs only from `pre-commit`. HEAD's betterleaks files are announced as in the lines run (`using .gitleaks.toml from HEAD`,
-  `using .gitleaksignore from HEAD`, the built-in-rules WARNING), also by the message run, because a merge and a reword never
+  `using .gitleaksignore from HEAD`, the built-in-rules WARNING, the WARNING that a config betterleaks refuses was skipped),
+  also by the message run, because a merge and a reword never
   run `pre-commit` and no other run would say what mutes; in a repository that has those files a commit therefore prints
   those lines twice. A finding blocks (exit 1) and prints, without the value, the file shown as `commit message` (real run, a
   fake GitHub token in the body, line 3 of the message file):
@@ -246,6 +248,8 @@ git-secret-guard: 2 coverage problems still open (doctor run 2026-11-03):
   the same `bash` the hook runs under), never by loading doctor code. Every recorded repository is re-checked, with no limit
   on their number and no total time limit; each git call keeps `DOCTOR_TIMEOUT_SECONDS`. The `GIT_*` variables git sets for
   a commit (`GIT_INDEX_FILE`, ...) are removed first, so the re-check of another repository reads that repository.
+  If the current `GIT_CONFIG_GLOBAL` selection differs from the installation, the recheck leaves the shared record alone
+  and the hook prints no coverage reminder.
 - **Nothing on record costs nothing.** No findings file, an empty one, or one that holds only its two header lines (a
   clean full run) starts no process. A damaged record is re-checked, so doctor says so.
 - **The commit never changes.** A pass stays a pass and a block stays a block with its own exit status, whatever the
@@ -373,7 +377,8 @@ Key Vault and secret-manager references (`@Microsoft.KeyVault(...)`, `arn:...`, 
 **Tests:** `tests/scan/test_bypass_formats_real.sh`, through the hook with both real scanners: a blocked case for every rule and form,
 the placeholders, templates, paths and prose above in a commit that must pass, and a plain UUID and hex hashes without vendor context.
 
-**Limit: a `.gitleaks.toml` at HEAD turns these rules off,** as it does the PII rules (below).
+**Limit: a `.gitleaks.toml` at HEAD turns these rules off,** as it does the PII rules (below). A HEAD config betterleaks
+refuses to load is skipped, so they run ([Exemptions](exemptions.md#the-repositorys-own-betterleaks-configuration)).
 
 ## PII rules
 
@@ -411,10 +416,12 @@ Accept one like any other finding: a `.secret-scan-ignore` entry with a reason, 
 marker on the line ([Exemptions](exemptions.md#accepting-a-pii-false-positive)). The tests are `tests/scan/test_pii_real.sh` (real betterleaks,
 every rule with positive and negative cases) and the PII tests of `tests/scan/test_adapter_betterleaks.sh`.
 
-**Limit: a `.gitleaks.toml` at HEAD turns the PII rules off** (and the [credential rules](#credential-rules)). A repository config runs
+**Limit: a `.gitleaks.toml` at HEAD that loads turns the PII rules off** (and the [credential rules](#credential-rules)). A repository config runs
 exactly as written and replaces our config, so the PII rules do not run. Only `aws-access-key-id` still runs, in its own isolated run ([A lone AWS access key ID](#limits)); a PII value
 is not reported by that run (`test_real_pii_the_isolated_aws_run_reports_no_pii_and_existing_detection_is_unchanged`). A repository that wants
-PII detection together with its own config can put the same rules into that config (not tested here).
+PII detection together with its own config can put the same rules into that config (not tested here). A HEAD config betterleaks refuses
+to load is skipped and replaces nothing, so the PII rules run ([Exemptions](exemptions.md#the-repositorys-own-betterleaks-configuration),
+`test_real_pii_rules_run_when_the_head_config_does_not_load`).
 
 ## Limits
 
@@ -547,8 +554,9 @@ PII detection together with its own config can put the same rules into that conf
   the regex with the `A3T` prefix (`A3T` plus one letter or digit, or
   `AKIA`, `ASIA`, `ABIA`, `ACCA`, followed by 16 characters from `A-Z` and `2-7`), `entropy = 3`, and an allowlist for values ending in `EXAMPLE` (so AWS's documented
   example ID and an all-`A` placeholder pass; `test_real_our_aws_rule_reports_a_lone_normal_id_and_passes_the_documented_example_and_a_placeholder`).
-  The hook always generates one config, the default rules plus this rule. With no `.gitleaks.toml` at HEAD that config is
-  the one betterleaks run. With one, the repository's config runs exactly as written and a second betterleaks run uses the
+  The hook always generates one config, the default rules plus this rule. With no `.gitleaks.toml` at HEAD, or one
+  betterleaks refuses and the hook skips ([exemptions](exemptions.md#the-repositorys-own-betterleaks-configuration)), that
+  config is the one betterleaks run. With one that loads, the repository's config runs exactly as written and a second betterleaks run uses the
   generated config with `--enable-rule aws-access-key-id`, so only this rule runs, under the same default skip list, with
   the same timeout, redaction and exit-code handling, the same neutralised ignore files and inline markers, and nothing
   read from the repository; its findings are printed as betterleaks findings. The verdict is the same with or without a

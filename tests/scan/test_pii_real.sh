@@ -305,6 +305,24 @@ test_real_pii_the_isolated_aws_run_reports_no_pii_and_existing_detection_is_unch
     no_leak "$(luhn_complete 4 16)"
 }
 
+# ^ invariant a HEAD .gitleaks.toml betterleaks cannot load is skipped => the main run keeps our rule file and its pii rules (#115)
+test_real_pii_rules_run_when_the_head_config_does_not_load() {
+    need_real_tools
+    new_repo piiu || return 1
+    cp -- "$GSG_PROJECT/tests/fixtures/gitleaks/unknown-target-rule.toml" .gitleaks.toml && gitx add -- .gitleaks.toml &&
+        gitx commit -q --no-verify -m config || return 1
+    stage_samples || return 1
+    commit_cap "skipped repo config"
+    no_leak "$(fake_aws_key)" || return 1
+    no_leak "$(fake_github_token)" || return 1
+    no_leak "$(ssn_dashed)" || return 1
+    no_leak "$(luhn_complete 4 16)" || return 1
+    assert_rc 1 "blocked"
+    assert_contains "$ERR" "does not load on its own and was skipped" "the config was skipped"
+    [[ "$ERR" =~ betterleaks\ +pii-us-ssn\ \(match\)\ +s/ssn\.txt:1 ]] || fail "pii-us-ssn row missing: ${ERR:0:PII_EXCERPT}"
+    [[ "$ERR" =~ betterleaks\ +pii-credit-card\ \(match\)\ +s/card\.txt:1 ]] || fail "pii-credit-card row missing: ${ERR:0:PII_EXCERPT}"
+}
+
 # ^ external strace -f follows the scanners the hook starts; a "connect(" line with AF_INET/AF_INET6 and a non-loopback address is an outbound connection
 # ^ invariant a skip names its reason => no strace or no ptrace permission leaves the zero-connect claim unproven on this host
 test_real_pii_a_commit_holding_the_samples_makes_no_connect_to_a_non_loopback_address() {

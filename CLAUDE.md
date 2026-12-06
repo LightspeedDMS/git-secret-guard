@@ -88,9 +88,9 @@ This file is an index: each topic states what must not break and links the doc h
   **no verification:** trufflehog runs `--no-verification` and its `--results` must list `unverified` (else a silent pass), the result
   label is always `match`, and both scanners run with the dead proxy of `scanner_dead_proxy_env` set only in their subshell:
   [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). Our `aws-access-key-id`
-  rule always runs, a second `--enable-rule` run when HEAD has a config: [scan.md#limits](docs/scan.md#limits).
+  rule always runs, a second `--enable-rule` run when HEAD has a config that loads: [scan.md#limits](docs/scan.md#limits).
 - **PII rules:** `pii-*` rules in `lib/scan/betterleaks-rule.toml`, offline (Luhn and mod-97 are rule `filter` expressions, never the
-  `validate` key); a HEAD `.gitleaks.toml` turns them off; samples in tests and docs are built from fragments, never written as a literal,
+  `validate` key); a HEAD `.gitleaks.toml` that loads turns them off; samples in tests and docs are built from fragments, never written as a literal,
   and a new rule means scanning the tree with that rule file too. Add every new `pii-*` rule ID to `GSG_BETTERLEAKS_PII_RULES`
   to exclude it from both forms of the identity scan. [scan.md#pii-rules](docs/scan.md#pii-rules).
 - **Credential rules:** ours in `lib/scan/betterleaks-rule.toml` only for a shape a real-scanner test shows both scanners miss (ours on the
@@ -110,7 +110,9 @@ This file is an index: each topic states what must not break and links the doc h
   [scan.md#the-commit-message](docs/scan.md#the-commit-message),
   [scan.md#the-commit-msg-event](docs/scan.md#the-commit-msg-event).
 - **A commit cannot mute itself:** exemptions and betterleaks config come from HEAD only, root ignore files are renamed, built-in-rule status
-  is judged by betterleaks' behaviour, never by parsing TOML: [exemptions.md#maintainer-notes](docs/exemptions.md#maintainer-notes).
+  is judged by betterleaks' behaviour, never by parsing TOML; a HEAD config betterleaks refuses (`unable to load config`) is skipped whole,
+  HEAD's `.gitleaksignore` with it, never applied in part, and a load timeout still blocks (#115):
+  [exemptions.md#maintainer-notes](docs/exemptions.md#maintainer-notes).
 - **Extraction:** added line N stays at line N (never count scan-tree lines); fixed diff flags and `-c` pins (new keys into
   `tests/scan/test_inherited_config.sh`). The ordinary patch is `diff-tree -M` of `write-tree` against HEAD. With `MERGE_HEAD`,
   the patch is `git diff -c` of the staged tree against HEAD and every merge parent, with only all-plus rows scanned.

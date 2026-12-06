@@ -19,15 +19,17 @@ commit_gitleaks_config() {
     gitx commit -q --no-verify -m "add the betterleaks config"
 }
 
-test_a_gitleaks_config_that_does_not_load_on_its_own_is_a_problem() {
+test_a_gitleaks_config_that_does_not_load_on_its_own_is_a_warning() {
     dr_real_betterleaks extends || return 1
     commit_gitleaks_config '[extend]' 'path = "base.toml"' || return 1
     doctor
-    assert_rc 1 "an [extend] path cannot resolve in the hook"
+    no_leak "$(probe_secret)" || return 1
+    assert_rc 0 "the hook skips the config and still scans every commit (#115)"
     assert_contains "$OUT" "  $DR_REAL/extends
-    PROBLEM  .gitleaks.toml at HEAD does not load on its own (betterleaks said: " "listed with betterleaks' own words"
-    assert_contains "$OUT" "commit blocked, nothing was scanned." "and the consequence"
-    assert_contains "$OUT" "summary: 1 repos, 0 covered" "not covered"
+    WARNING  .gitleaks.toml at HEAD does not load on its own and was skipped (betterleaks said: " "listed with the hook's sentence and betterleaks' own words"
+    assert_contains "$OUT" "upgrading git-secret-guard does not help" "and where the fix goes"
+    assert_not_contains "$OUT" "commit blocked" "no block is claimed"
+    assert_contains "$OUT" "summary: 1 repos, 1 covered" "covered"
 }
 
 test_a_config_without_use_default_warns_that_built_in_rules_are_off() {

@@ -12,6 +12,23 @@ GSG_FINDINGS_REPO_TABS=3
 DR_REC_OLD=()
 DR_REC_TIME=""
 
+# ^ invariant the shared record belongs to the install's global config selection; an explicit override must name the same absolute file
+# ^ invariant legacy settings select Git's default global lookup for the shared record
+doctor_rec_config_matches() {
+    local current expected="${GSG_INSTALLED_GLOBAL_CONFIG:-}" settings="$GSG_SHARE/settings"
+    # ^ external an empty GIT_CONFIG_GLOBAL skips the default files too; only an unset variable selects them
+    if [ "${GIT_CONFIG_GLOBAL+x}" != x ]; then [ -z "$expected" ]; return; fi
+    current="$(gsg_posix_path "$GIT_CONFIG_GLOBAL")" || return 1
+    [[ $current = /* ]] || return 1
+    if [ "${GSG_INSTALLED_GLOBAL_CONFIG+x}" != x ]; then
+        # ^ invariant an uninstalled machine can still record the findings of its first doctor run
+        [ ! -e "$GSG_STATE_FILE" ] && [ ! -L "$GSG_STATE_FILE" ] && [ ! -e "$settings" ] && [ ! -L "$settings" ]
+        return
+    fi
+    # ^ why compare paths, not inodes; relative includes resolve against the path Git opened, and a hard link can select different includes
+    [ "$current" = "$expected" ]
+}
+
 # ^ invariant a recheck acts on the record and refuses it, the user repairs it with a full run; a full run says it is replacing it
 doctor_rec_invalid() {
     if [ "${DR_RECHECK:-0}" -eq 1 ]; then
@@ -573,6 +590,7 @@ doctor_recheck() {
     doctor_rec_read || return 2
     DR_REC_TIME_SEEN="$DR_REC_TIME"
     if [ "${#DR_REC_OLD[@]}" -eq 0 ]; then return 0; fi
+    if ! (load_settings "$GSG_SHARE/settings" >/dev/null 2>&1 || :; doctor_rec_config_matches); then return 0; fi
     lifecycle_note_global_config
     doctor_require_git || return 2
     doctor_start || return 2

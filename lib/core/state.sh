@@ -377,7 +377,12 @@ gsg_exec_state_dir() {
             return 1
         }
     done
-    # ^ why follow a link, not refuse it; update-work and update-copy run from the same linked state dir, gsg_exec_state_usable checked where it leads
+    gsg_exec_existing_state_dir
+}
+
+# ^ invariant gsg_exec_dir with the optional second argument existing uses this check; doctor never creates the state dir or its parents for staging
+# ^ why follow a link, not refuse it; update-work and update-copy run from the same linked state dir, gsg_exec_state_usable checked where it leads
+gsg_exec_existing_state_dir() {
     if [ ! -d "$GSG_STATE_DIR" ] || { ! gsg_is_windows && [ ! -O "$GSG_STATE_DIR" ]; }; then
         REPLY="the state dir ${GSG_STATE_DIR//[[:cntrl:]]/?} is not a folder or not owned by this user"
         return 1
@@ -438,12 +443,13 @@ gsg_exec_mktemp() {
     return 1
 }
 
-# ^ invariant rc 0 = REPLY is a new private PREFIX.XXXXXX in the state dir, else TMPDIR; the caller drops it, install_cleanup on any exit
+# ^ invariant rc 0 = REPLY is a new private PREFIX.XXXXXX in the state dir, else TMPDIR; the caller drops it with gsg_exec_cleanup on exit
 # ^ why the state dir, not TMPDIR or a cache tree; update-work and update-copy already run from this private folder, a noexec /tmp stops programs (#101)
 # ^ why fall back to TMPDIR with a note, not refuse; a state dir unusable for programs worked before #101 when TMPDIR could run them
 gsg_exec_dir() {
-    local rc=1 tmp="${TMPDIR:-/tmp}"
-    if gsg_exec_state_usable && gsg_exec_state_dir; then
+    local rc=1 tmp="${TMPDIR:-/tmp}" prepare=gsg_exec_state_dir
+    if [ "${2:-}" = existing ]; then prepare=gsg_exec_existing_state_dir; fi
+    if gsg_exec_state_usable && "$prepare"; then
         gsg_exec_mktemp "$GSG_STATE_DIR" "$1" && return 0
         rc=$?
     fi

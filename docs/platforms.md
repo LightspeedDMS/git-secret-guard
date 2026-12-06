@@ -57,12 +57,12 @@ group and others cannot write, and the plan prints its full path (`as root: /usr
 
 **The source route** follows the procedure that worked on the reference host, in this order:
 
-1. Check the free space (at least 800 MB free in the build directory, because the build itself uses about 570 MB, and at least 300 MB free for `/usr/local`) before anything changes.
+1. Check the free space (at least 800 MB free in the build directory, because the build itself uses about 570 MB, and at least 300 MB free for `/usr/local`) before anything changes. The build directory is a new `gsg-git-build.*` folder in the state dir `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard`, not `/tmp`, because a hardened host mounts `/tmp` noexec (#101); it is in `TMPDIR`, with a note, when the state dir cannot be used (it lies inside `TMPDIR` or `/tmp`, or programs cannot run there; [the rules](install.md#what-install-does)). A program is run from it first, so a folder where nothing runs refuses here.
 2. Download `git-<version>.tar.xz` and `git-manpages-<version>.tar.xz` from kernel.org and check both SHA-256 digests against `tools.lock`
    (`git` and `git-manpages`, platform `source`). A mismatch stops here with the machine untouched. (The downloads come before the dependency
    install because a tampered tarball then changes nothing.)
 3. As root: `dnf install -y` with the names among `gcc make perl-interpreter xz tar openssl-devel zlib-devel libcurl-devel expat-devel pcre2-devel perl-ExtUtils-MakeMaker` that `rpm -q` does not know (none installed means no such step). `perl-interpreter`, not the `perl` metapackage, which pulled 141 packages on a host where the build only needs the interpreter and the modules named. A host with only `perl-interpreter` may lack the Perl modules that `git send-email` and similar scripts load at run time (the build itself passed without them); this is a behaviour change from `perl`, and `dnf install perl` adds them. **`dnf install -y` can still upgrade installed packages** when a missing name needs a newer build of one, and it cannot always be undone (an older build may no longer be in the repositories). The plan says so, with the counts of `dnf --assumeno install` of the missing names (no `-q`: dnf 4 hides its table under it). dnf 4 refuses that dry run to a user who is not root, and the plan then names that as the reason it did not count; a timeout is named as a timeout. The plan is computed once; the root commands that run are the ones it printed.
-4. As the invoking user, in a `mktemp` directory, under `env -i PATH=/usr/bin:/bin` with a scratch `HOME` and `TMPDIR`:
+4. As the invoking user, in that build directory, under `env -i PATH=/usr/bin:/bin` with a scratch `HOME` and `TMPDIR`:
    `make prefix=/usr/local NO_RUST=1 NO_TCLTK=1 NO_GETTEXT=1 USE_LIBPCRE2=1 sysconfdir=/etc INSTALL_SYMLINKS=1 all`, then the same with `DESTDIR=<stage> install` (INSTALL_SYMLINKS=1 makes git install its siblings as symlinks, see [CI on real platforms](platform-testing.md#rocky-vm-selinux-enforcing); `sysconfdir=/etc` makes the new git read `/etc/gitconfig`, as the distribution's git does, see [older source builds](#older-source-builds-without-sysconfdir); the plan prints these words); the man pages
    are unpacked into `<stage>/usr/local/share/man`. Homebrew's tools and libraries on the caller's `PATH` cannot reach the build (a Homebrew
    `PATH` made the linker fail on the reference host). `NO_RUST=1` is needed: without it git 2.56 wants cargo.
@@ -678,7 +678,9 @@ Result: not yet recorded.
   `uname -s` once. (5) **Tests that fake the platform** keep their two ways: a `uname` on `PATH` before the process starts (`lc_fake_uname`), or a `uname` function defined
   **before** the libraries are sourced. The libraries fill at the first check, never at load, so a `uname` function redefined after sourcing but before any check still wins
   (`tests/platform/test_windows.sh` does this in a fresh `bash -c` per call); one redefined after a check already ran in the same shell is not seen,
-  because the answer is cached. (6) **Load order:** `proc.sh`, `tools.sh` and `wsl.sh` call functions of `common.sh` and refuse to load without it
+  because the answer is cached. A faked platform still runs the host's own tools: the one check of a host tool, `gsg_host_msys` (the `mkdir` route
+  of `gsg_exec_mkdir`), reads bash's `BASH_VERSINFO`, not `GSG_UNAME_S`, and is no platform check
+  ([install.md](install.md#maintainer-notes-git-upgrade)). (6) **Load order:** `proc.sh`, `tools.sh` and `wsl.sh` call functions of `common.sh` and refuse to load without it
   (`return 1` with a message), so a missing `common.sh` never reads as "not Windows" or "not WSL"; every sourcer loads `lib/core/common.sh` first.
   Tests: `tests/core/test_platform_fill.sh` (one `uname` for eleven checks through subshells, the failure never cached, never exported, a replaced wrapper
   still wins, the load guards) and `tests/install/test_platform_once.sh` (install, commit and doctor counted through a `uname` on `PATH`, an inherited

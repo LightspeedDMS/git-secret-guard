@@ -936,7 +936,8 @@ install_run() {
     # ^ order before the first check => the config probe, the update lock and the state dir cannot hide what was missing (#74)
     install_created_snapshot
     lifecycle_note_global_config
-    trap install_cleanup EXIT
+    # ^ see lib/install/install_tools.sh:install_exit, the one EXIT trap (cleanup, own lock released, prune after a good release, 0 into 1 on a failure)
+    trap install_exit EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -969,7 +970,7 @@ install_run() {
     install_tools_ready || return 1
     install_record_rule_hash || return 1
     install_hash_staged || return 1
-    # ^ order after every refusable check, before the first state write => the record is read, judged and written under the lock, a first install too
+    # ^ order after the tool checks, before the judge (it can still refuse) and the first state write => the record is judged and written under the lock
     install_update_lock late || return 1
     # ^ order the signer compare before the hooks path backup => its refusal leaves the state dir as it was (Codex r4 finding 3)
     install_release_key_judge || return 1

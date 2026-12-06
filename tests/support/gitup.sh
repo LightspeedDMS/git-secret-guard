@@ -155,14 +155,15 @@ gu_rpm_setup() {
 }
 
 # ^ invariant gu_old_build VERSION leaves a build of ours in the sandbox /usr/local; a git wrapper reporting VERSION (hooks skipped when newgit.broken exists)
+# ^ invariant a commit with newgit.stall touches newgit.stalled and sleeps (a signal test's window)
 # ^ invariant one wrapper per sibling, an obsolete man page and the MANIFEST at share/doc/git-VERSION-local listing them
 gu_old_build() {
     local v="$1" b="$GU_ROOT/usr/local/bin" doc="$GU_ROOT/usr/local/share/doc/git-$1-local" s manifest
     manifest="$doc/MANIFEST"
     mkdir -p -- "$b" "$doc" "$GU_ROOT/usr/local/share/man/man1" || return 1
     # shellcheck disable=SC2016
-    printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "git version %s"; exit 0; fi\ncase " $* " in *" commit "*) if [ -f "%s/newgit.broken" ]; then exit 0; fi ;; esac\nexec %s "$@"\n' \
-        "$v" "$SANDBOX" "$GIT" >"$b/git" || return 1
+    printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "git version %s"; exit 0; fi\ncase " $* " in *" commit "*) if [ -f "%s/newgit.stall" ]; then : >"%s/newgit.stalled"; exec sleep 60; fi; if [ -f "%s/newgit.broken" ]; then exit 0; fi ;; esac\nexec %s "$@"\n' \
+        "$v" "$SANDBOX" "$SANDBOX" "$SANDBOX" "$GIT" >"$b/git" || return 1
     chmod 755 "$b/git" || return 1
     printf '%s\n' "$b/git" >"$manifest" || return 1
     for s in receive-pack upload-pack upload-archive; do
@@ -293,17 +294,24 @@ gu_pid_gone() { ! kill -0 "$1" 2>/dev/null; }
 # ^ security only the session this function started is signalled; setsid makes the child its own group leader; kill -SIG -- -PID reaches its group only
 # ^ invariant gu_interrupt_run TEXT SKIP SIGNAL CMD... stalls the sudo stand-in at call SKIP+1 with TEXT in its arguments, sends SIGNAL, waits; OUT = CMD output
 gu_interrupt_run() {
-    local text="$1" skip="$2" sig="$3" pid
+    local text="$1" skip="$2" sig="$3"
     shift 3
     if ! printf '%s' "$text" >"$SANDBOX/sudo.stall" || ! printf '%s' "$skip" >"$SANDBOX/sudo.stallskip"; then
         fail "could not arm the sudo stall knob"
         return 1
     fi
-    rm -f -- "$SANDBOX/sudo.stalled"
+    gu_interrupt_at "$SANDBOX/sudo.stalled" "the stalled privileged step [$text]" "$sig" "$@"
+}
+
+# ^ invariant gu_interrupt_at MARKER WHAT SIGNAL CMD... starts CMD in its own session, waits for MARKER, sends SIGNAL, waits; OUT = CMD output
+gu_interrupt_at() {
+    local marker="$1" what="$2" sig="$3" pid
+    shift 3
+    rm -f -- "$marker"
     (setsid env --default-signal=INT env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$@" >"$SANDBOX/int.out" 2>&1 </dev/null & echo $! >"$SANDBOX/int.pid")
     pid="$(<"$SANDBOX/int.pid")"
     if [ -z "$pid" ]; then fail "no pid for the started command"; return 1; fi
-    gu_poll "$GU_STALL_WAIT_TICKS" test -e "$SANDBOX/sudo.stalled" || { kill -KILL -- "-$pid" 2>/dev/null; fail "the command never reached the stalled privileged step [$text]"; return 1; }
+    gu_poll "$GU_STALL_WAIT_TICKS" test -e "$marker" || { kill -KILL -- "-$pid" 2>/dev/null; fail "the command never reached $what"; return 1; }
     kill "-$sig" -- "-$pid" 2>/dev/null
     if ! gu_poll "$GU_EXIT_WAIT_TICKS" gu_pid_gone "$pid"; then
         kill -KILL -- "-$pid" 2>/dev/null

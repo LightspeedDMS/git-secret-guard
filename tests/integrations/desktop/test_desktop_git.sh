@@ -556,11 +556,11 @@ dg_check_knob() {
     printf '%s\n' PRE=block MSG=block CLEAN=ok CHAIN=both PREVIEW=block COUNT=block "$@" >"$SANDBOX/ch.knob"
 }
 
-# ^ invariant dg_check_run OVERRIDE runs desktop_git_check_run on $SANDBOX/ch after the shell text OVERRIDE redefined some of the product's functions
+# ^ invariant dg_check_run OVERRIDE runs desktop_git_check_run on $SANDBOX/ch in a fresh $SANDBOX/ch.work after OVERRIDE redefined product functions
 dg_check_run() {
     printf '%s\n' "${1:-:}" >"$SANDBOX/ch.override" || return 1
-    rm -f -- "$SANDBOX/ch.n" || return 1
-    dg_run 'lifecycle_require_git && paths_init && desktop_git_paths && . "$2" && desktop_git_check_run "$1"' "$SANDBOX/ch" "$SANDBOX/ch.override"
+    rm -rf -- "$SANDBOX/ch.n" "$SANDBOX/ch.work" && mkdir -- "$SANDBOX/ch.work" || return 1
+    dg_run 'lifecycle_require_git && paths_init && desktop_git_paths && . "$2" && desktop_git_check_run "$1" "$3"' "$SANDBOX/ch" "$SANDBOX/ch.override" "$SANDBOX/ch.work"
 }
 
 # ^ invariant prints the shell text dropping the credential entries of Desktop's environment MODE (1 = the appended parameters, 2 = the count entries)
@@ -614,18 +614,15 @@ test_every_outcome_of_the_desktop_check_is_named_with_its_own_text() {
     done
 }
 
-test_a_hooks_directory_that_holds_every_step_of_the_desktop_check_passes_it_and_leaves_no_scratch_directory() {
+test_a_hooks_directory_that_holds_every_step_of_the_desktop_check_passes_it() {
     dg_begin || return 1
     dg_need_old_git
     dg_check_hooks && dg_check_knob || return 1
-    mkdir -p -- "$SANDBOX/tmp" || return 1
-    set_env TMPDIR="$SANDBOX/tmp"
     dg_check_run
     assert_rc 0 "the check passes ($ERR)"
     assert_contains "$OUT" "git-secret-guard: checked through GitHub Desktop's own git with the launcher's environment: a fake token in a file and in a message were blocked, a clean commit was scanned" "the success line names what held"
     assert_contains "$OUT" "Desktop's credential parameters coexist in its default (count) branch and in its preview (append) branch" "in both branches"
     assert_eq "$ERR" "" "nothing is said on stderr"
-    assert_eq "$(find "$SANDBOX/tmp" -mindepth 1 | wc -l)" 0 "the scratch directory is removed"
 }
 
 run_file_tests

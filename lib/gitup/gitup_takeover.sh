@@ -8,7 +8,7 @@ GITUP_TK_NAMES=()
 GITUP_TK_REC_NAMES=()
 GITUP_TK_REC_SHAS=()
 GITUP_TK_HASHES=()
-GITUP_TK_EXCLUDES="" GITUP_TK_NEVRA="" GITUP_TK_WORK="" GITUP_TK_REC_EXCLUDES=""
+GITUP_TK_EXCLUDES="" GITUP_TK_NEVRA="" GITUP_TK_WORK="" GITUP_TK_REC_EXCLUDES="" GITUP_TK_SCRATCH=""
 GITUP_TK_ACTIVE=0 GITUP_RPM_BIN=""
 GITUP_TK_TARGET=""
 GITUP_TK_LIMIT=50
@@ -518,23 +518,22 @@ gitup_tk_swap() {
 }
 
 # ^ invariant after the swap /usr/bin/git is >= 2.54, a commit through it reaches a hook in a scratch repo and git-upload-pack runs; the scratch dir always goes
+# ^ invariant the check runs in GITUP_TK_SCRATCH, a folder gsg_exec_dir made and ran a program from before the swap; gitup_tk_apply drops it
 gitup_tk_verify() {
-    local scratch rc=0
     install_git_is_new_enough "$GITUP_USRBIN/git" || gitup_tk_fail "$GITUP_USRBIN/git is not git 2.54 or newer after the swap" || return 1
-    scratch="$(mktemp -d)" || return 1
-    gitup_tk_verify_in "$scratch" || rc=$?
-    rm -rf -- "$scratch"
-    return "$rc"
+    gitup_tk_verify_in "$GITUP_TK_SCRATCH"
 }
 
 gitup_tk_verify_in() {
-    local s="$1" g="$GITUP_USRBIN/git"
+    local s="$1" g="$GITUP_USRBIN/git" cmd
     local -a run=(env -i HOME="$s" PATH="$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1)
     printf '#!/bin/sh\n: >%q\nexit 1\n' "$s/hook-ran" >"$s/hook.sh" || return 1
     chmod 755 "$s/hook.sh" || return 1
+    # ^ why %q, not the bare path; git runs a hook command through sh and a space in the state dir path splits it; sh is bash on every dnf system
+    printf -v cmd '%q' "$s/hook.sh"
     "${run[@]}" "$g" init -q "$s/repo" || gitup_tk_fail "$g cannot create a repository" || return 1
     "${run[@]}" "$g" -C "$s/repo" config hook.gsgverify.event pre-commit || return 1
-    "${run[@]}" "$g" -C "$s/repo" config hook.gsgverify.command "$s/hook.sh" || return 1
+    "${run[@]}" "$g" -C "$s/repo" config hook.gsgverify.command "$cmd" || return 1
     "${run[@]}" "$g" -C "$s/repo" -c user.name=gsg -c user.email=gsg@example.invalid commit --allow-empty -q -m probe >/dev/null 2>&1 || true
     if [ ! -e "$s/hook-ran" ]; then gitup_tk_fail "a commit through $g did not reach the hook, so commits would not be scanned" || return 1; fi
     "${run[@]}" "$GITUP_USRBIN/git-upload-pack" --stateless-rpc --advertise-refs "$s/repo" >/dev/null 2>&1 || gitup_tk_fail "git-upload-pack does not run through $GITUP_USRBIN" || return 1
@@ -668,6 +667,9 @@ gitup_tk_abort() {
 gitup_tk_apply_steps() {
     GITUP_TK_ACTIVE=0
     gitup_tk_names && gitup_tk_excludes && gitup_tk_hash_originals && gitup_tk_classify || return 1
+    # ^ order the check folder is made and run from before the first change => a folder where nothing runs refuses with /usr/bin untouched (#101)
+    gsg_exec_dir gsg-verify || gitup_tk_fail "cannot create a folder for the hook check where programs can run" || return 1
+    GITUP_TK_SCRATCH="$REPLY"
     GITUP_TK_ACTIVE=1
     if gitup_tk_conf_add && gitup_tk_backup && gitup_tk_swap && gitup_tk_verify; then
         GITUP_TK_ACTIVE=0
@@ -684,9 +686,12 @@ gitup_tk_apply() {
     local rc
     gitup_tk_dirs
     GITUP_TK_WORK="$(mktemp -d)" || return 1
+    GITUP_TK_SCRATCH=""
     gitup_tk_apply_steps "$1"
     rc=$?
     rm -rf -- "$GITUP_TK_WORK"
+    if [ -n "$GITUP_TK_SCRATCH" ]; then gsg_exec_drop "$GITUP_TK_SCRATCH" || rc=1; fi
+    GITUP_TK_SCRATCH=""
     return "$rc"
 }
 

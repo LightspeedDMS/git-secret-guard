@@ -65,6 +65,9 @@ The runner takes folders and files; an argument that is neither fails by name be
 `test_*.sh` one and two levels below `tests/`, ordered by base name (`tests/project/test_quality.sh` checks that no test file
 sits where it would not be found).
 
+Run the suite from a clone with the project's release tags (a plain `git clone` has them): a shallow clone (`--depth 1`) fails
+`tests/autoupdate/test_signed_update.sh`, which installs the real v1.5.1.
+
 With more than one job (`GSG_TEST_JOBS`, the CPU count on Windows) the runner starts the files with the highest known cost first, so a long file does
 not start behind short ones and stretch the end of the run. The costs are the seconds per file in `tests/test-costs.list` (Windows column on
 Windows, Linux column elsewhere and as the tie-break); a file missing from the list, or on a malformed line, starts first. Only the start order

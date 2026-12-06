@@ -13,7 +13,8 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
 PROJECT="${HERE%/tests/platform}"
 
 usage() {
-    printf 'usage: tests/platform/rpm.sh rocky|fedora [--dry-run] [--timeout SECONDS] [--offline-restore] [container script options]\n'
+    printf 'usage: tests/platform/rpm.sh rocky|fedora [--dry-run] [--timeout SECONDS] [--offline-restore] [--noexec-tmp] [container script options]\n'
+    printf -- '--noexec-tmp mounts /tmp in the container noexec, as a hardened host does (#101).\n'
     printf 'Runs the real git upgrade E2E (install --upgrade-git, takeover, restore) in a podman Rocky 9.7 or Fedora 44 container started from this Linux host.\n'
     printf 'Options it does not know go to rocky-container.sh or fedora-container.sh (--phase prepare|e2e|suite|upgrade on Rocky, --phase upgrade on Fedora;\n'
     printf 'also upgrade-root|password|bump|takeover|offline on Rocky and upgrade-old on Fedora, see docs/platform-testing.md#ci-on-real-platforms).\n'
@@ -35,12 +36,13 @@ case "$distro" in
 esac
 shift
 
-dry=0
+dry=0 noexec_tmp=0
 offline=0
 passthru=()
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --dry-run) dry=1 ;;
+        --noexec-tmp) noexec_tmp=1 ;;
         --offline-restore) offline=1 ;;
         --timeout)
             shift
@@ -137,7 +139,10 @@ make_cmd() {
     if [ "$remove" = rm ]; then cmd+=(--rm); fi
     cmd+=(--init --name "$cname" --pull=never --http-proxy=false)
     if [ -n "$network" ]; then cmd+=(--network "$network"); fi
-    cmd+=(-v "$copy:/src:ro,Z" "$cimage" bash "/src/tests/platform/$distro-container.sh" "${host_ns[@]}" --image "$image" "$@")
+    if [ "$noexec_tmp" -eq 1 ]; then cmd+=(--tmpfs "/tmp:rw,nosuid,nodev,noexec,mode=1777"); fi
+    cmd+=(-v "$copy:/src:ro,Z" "$cimage" bash "/src/tests/platform/$distro-container.sh" "${host_ns[@]}" --image "$image")
+    if [ "$noexec_tmp" -eq 1 ]; then cmd+=(--expect-noexec-tmp); fi
+    cmd+=("$@")
 }
 cmd=() stage2=()
 if [ "$offline" -eq 1 ]; then

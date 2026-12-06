@@ -199,9 +199,14 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   Where `ps -o ppid= -p` does not work nobody is let in. `install` takes the lock twice over
   (`install_update_lock`): the early call (end of `install_prepare_update`) only when the state dir exists, since
   `autoupdate_lock_take` creates that directory, a lasting change before the last refusable step; `install_update_lock late`, after
-  the last refusable check and before the first state, record or share write, takes it on a first install too (#104: the record is
-  judged under it), and does nothing when the lock is already held or the run is let in. Its EXIT trap is
-  `install_cleanup; autoupdate_lock_release`, `install_cleanup` first because it reads the exit status. `uninstall_run` takes
+  the tool checks and right before `install_release_key_judge` (#104: it reads the record again under the lock and can still
+  refuse, with no state, tools, share or record changed), then the first state, record or share write, takes it on a first
+  install too, and does nothing when the lock is already held or the run is let in. Its EXIT trap is
+  `install_exit` (`lib/install/install_tools.sh`, install's one EXIT trap, set before any check): `install_cleanup` first because
+  it reads the exit status, then `install_lock_drop`, which reads the lock link with its status checked before and after
+  `autoupdate_lock_release`: `$$` is released (also after a TERM inside the take), another pid is left (a child let in leaves its
+  parent's lock), an unreadable link or one still reading `$$` is named; `gsg_exec_prune` runs only after that succeeds so the lock
+  never keeps a state dir this run made, and a failure turns exit status 0 into 1 (#101). `uninstall_run` takes
   the update lock, then the findings lock, and releases both on every return path
   (`test_install_takes_the_update_lock_and_refuses_while_another_run_holds_it`,
   `test_uninstall_refuses_while_the_update_lock_is_held`).

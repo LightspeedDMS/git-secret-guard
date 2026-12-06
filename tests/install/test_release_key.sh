@@ -323,11 +323,12 @@ test_without_a_timeout_binary_the_poll_ends_the_verifier_under_git_too() {
     ri_checkout alpha && rk_tag "$RI_CO" alpha v1.0.0 && rk_signers alpha >"$SANDBOX/ri-signers" || return 1
     printf '#!/bin/sh\necho $$ >%q\nexec sleep 30\n' "$SANDBOX/ri-verifier.pid" >"$SANDBOX/ri-verifier" && chmod 755 "$SANDBOX/ri-verifier" || return 1
     # ^ invariant proc.sh is not sourced here => the poll loads it on demand from GSG_ROOT, as the CLI does (install_release_key_run)
+    # ^ hazard an MSYS path in -c name=PATH depends on MSYS argument conversion => git 2.56.1.windows.1 on CI could not spawn the verifier; rk_native
     env -i PATH="$TEST_BASE_PATH" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null bash -c 'set -u
         source "$1/lib/core/common.sh" && source "$1/lib/install/install_release_key.sh" || exit 99
         GSG_ROOT="$1" INSTALL_TIMEOUT_BIN="" GSG_RELEASE_GIT_SECONDS=1
         install_release_key_run /dev/null /dev/null /dev/null "$2" -C "$3" -c gpg.format=ssh -c "gpg.ssh.program=$4" -c "gpg.ssh.allowedSignersFile=$5" verify-tag v1.0.0
-        echo "rc=$?"' _ "$GSG_PROJECT" "$GIT" "$RI_CO" "$SANDBOX/ri-verifier" "$SANDBOX/ri-signers" </dev/null >"$SANDBOX/ri-poll.out" 2>&1
+        echo "rc=$?"' _ "$GSG_PROJECT" "$GIT" "$RI_CO" "$(rk_native "$SANDBOX/ri-verifier")" "$(rk_native "$SANDBOX/ri-signers")" </dev/null >"$SANDBOX/ri-poll.out" 2>&1
     assert_contains "$(<"$SANDBOX/ri-poll.out")" "rc=124" "the call ends with the timeout status"
     pid="$(cat -- "$SANDBOX/ri-verifier.pid" 2>/dev/null)"
     [ -n "$pid" ] || fail "control: git started the verifier" || return 1

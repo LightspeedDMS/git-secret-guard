@@ -321,6 +321,72 @@ Both run the whole suite and the install E2E as a non-root user, in a podman-mac
 - **Not covered in that run:** x86_64 (the `linux_x64` and `linux_amd64` rows of `tools.lock` are not exercised on an arm64 VM; the x86_64 containers run in CI, see [Results](#results)), and macOS itself, which
   `tests/run.sh` covers natively.
 
+## A temp folder mounted noexec
+
+Hardened Linux hosts mount `/tmp` with `noexec`, and hardened Windows hosts block programs started from `%TEMP%` (AppLocker, SRP). Install must
+not rely on running what it puts in `$TMPDIR` or `/tmp` ([#101](https://github.com/LightspeedDMS/git-secret-guard/issues/101)); it runs them from a new folder per step
+in the state dir, checked by running a program there first. When the state dir cannot be used (inside a temp folder, or a temp folder itself
+under another name such as a bind mount at the state dir, a control character in a path, nothing runs there) a note says why and a folder in `TMPDIR` gets the same check; when nothing runs there either,
+the step refuses ([install.md](install.md#what-install-does)). Where each scenario is tested
+(`suite (head)` is the Linux suite, `windows-suite` the Windows one; both run `tests/run.sh`):
+
+| Scenario | Test | Runs in |
+|---|---|---|
+| Install downloads and checks the scanners with a noexec `TMPDIR` | `test_install_noexec_tmp::test_install_downloads_and_checks_the_scanners_when_tmpdir_is_mounted_noexec` | `suite (head)`; a real install in `windows-noexec-temp` (`%TEMP%` denied execute); `containers-upgrade` row `upgrade-noexec` |
+| A state dir and `TMPDIR` where nothing runs refuse before any download | `test_install_noexec_tmp::test_a_state_dir_and_tmpdir_where_nothing_can_run_refuse_before_any_download` | `suite (head)`, `windows-suite` |
+| A state dir where nothing runs falls back to `TMPDIR` with a note | `test_install_noexec_tmp::test_a_state_dir_where_nothing_can_run_falls_back_to_tmpdir_with_a_note` | `suite (head)`, `windows-suite` |
+| A state dir inside `TMPDIR` or `/tmp`, also through a link, is never run from | `test_state::test_a_state_dir_inside_the_temp_folder_is_not_used_for_programs`, `..._through_a_link_...` | `suite (head)`; the first also `windows-suite` |
+| A state dir with more missing folders than the bound is refused, nothing made | `test_state::test_a_state_dir_deeper_than_the_bound_is_refused_and_nothing_is_made` | `suite (head)`, `windows-suite` |
+| A folder that cannot be removed stays recorded and goes at exit | `test_state::test_a_folder_that_cannot_be_removed_stays_recorded_for_the_exit_cleanup` | `suite (head)` (not as root) |
+| A TERM the moment the staging folder exists leaves nothing | `test_install_noexec_tmp::test_a_term_right_after_the_staging_folder_is_made_leaves_no_folder` | `suite (head)`, `windows-suite` |
+| A refusal after the source build took the update lock leaves no state parents | `test_gitup_rpm::test_a_refusal_after_the_source_build_took_the_update_lock_leaves_no_state_parents` | `suite (head)` |
+| The dnf takeover check reaches its probe hook | `test_gitup_takeover::test_the_takeover_check_reaches_its_probe_hook_when_tmpdir_is_mounted_noexec` | `suite (head)`; `platforms.yml` row `rocky-noexec` |
+| A check folder where nothing runs refuses the takeover before the swap | `test_gitup_takeover::test_a_check_folder_where_nothing_can_run_refuses_the_takeover_before_the_swap` | `suite (head)` |
+| The git source build | `test_gitup_rpm::test_the_source_build_works_when_tmpdir_is_mounted_noexec` | `suite (head)`; `platforms.yml` row `rocky-noexec` |
+| `install --upgrade-git` takes the package route with a noexec `/tmp` (no source build) | (container only) | `platforms.yml` row `fedora-noexec` |
+| A missing `TMPDIR` written `<state dir>/` still holds the state dir; `.` components below a missing folder are made once and pruned | `test_state::test_an_absent_temp_folder_with_a_trailing_slash_that_names_the_state_dir_is_not_used`, `test_state::test_dot_components_below_a_missing_folder_are_made_once_and_pruned` | `suite (head)`, `windows-suite` |
+| A state dir or `TMPDIR` holding a control character takes the announced `TMPDIR` fallback; the note prints it as `?` | `test_state::test_a_temp_folder_with_a_control_character_takes_the_announced_fallback` | `suite (head)` (NTFS refuses the name) |
+| A TERM right after the update lock is taken still releases it | `test_install_noexec_tmp::test_a_term_right_after_the_update_lock_is_taken_releases_it` | `suite (head)`, `windows-suite` |
+| A wrong version cut by the 4096-character output limit is refused | `test_install_noexec_tmp::test_a_wrong_version_cut_at_the_output_limit_is_refused` | `suite (head)` (the Windows asset is a `.zip`) |
+| A word cut by the limit never matches, a vertical tab at the cut included | `test_tools::test_a_word_cut_by_the_output_limit_never_matches` | `suite (head)`, `windows-suite` |
+| A state dir that is a bind mount of `TMPDIR` takes the announced fallback | `test_state::test_a_state_dir_that_is_a_bind_mount_of_the_temp_folder_takes_the_announced_fallback` | `suite (head)` where `unshare -rm` works (skipped otherwise) |
+| A state dir reached through a link inside `TMPDIR` to a folder outside it is used | `test_state::test_a_state_dir_through_a_link_in_the_temp_folder_to_a_folder_outside_is_used` | `suite (head)` (`ln -s` copies on Windows) |
+| A state dir that is itself a link is used when it leads outside `TMPDIR` (no fallback to a noexec `TMPDIR`) and refused when it leads into it | `test_state::test_a_state_dir_that_is_a_link_is_used_unless_it_leads_into_the_temp_folder`, `test_install_noexec_tmp::test_a_state_dir_that_is_a_link_to_a_folder_outside_tmpdir_is_used` | `suite (head)`, the second where a noexec mount is found (`ln -s` copies on Windows) |
+| An update lock install cannot read at exit fails an otherwise good install | `test_install_noexec_tmp::test_an_update_lock_install_cannot_read_at_exit_fails_an_otherwise_good_install` | `suite (head)`, `windows-suite` |
+| Uninstall with a `gsg-*` folder in the state dir names it, changes nothing (CLI and state stay), says to run the same uninstall command again with the same options and exits 1; after its removal the rerun with the same `--remove-tools` removes everything, the state parents install made too | `test_install_noexec_tmp::test_uninstall_names_a_staging_folder_changes_nothing_and_a_rerun_after_removal_finishes` | `suite (head)`, `windows-suite` |
+| Uninstall without a state file names a leftover `gsg-*` folder and exits 1; after its removal the rerun has nothing to do | `test_install_noexec_tmp::test_uninstall_without_a_state_file_names_a_leftover_folder_and_fails` | `suite (head)`, `windows-suite` |
+| A check folder that cannot be removed refuses before any `TMPDIR` folder | `test_state::test_a_check_folder_that_cannot_be_removed_refuses_before_the_temp_folder` | `suite (head)`, `windows-suite` |
+| A staging folder left at exit, or an update lock not released, fails an otherwise good install | `test_install_noexec_tmp::test_a_staging_folder_install_cannot_remove_fails_an_otherwise_good_install`, `..._update_lock_install_cannot_release_...` | `suite (head)`, `windows-suite` |
+| A build directory where nothing runs refuses before the dependencies | `test_gitup_rpm::test_a_build_directory_where_nothing_can_run_refuses_before_the_dependencies` | `suite (head)` |
+| A TERM leaves no check folder (takeover, GitHub Desktop) | `test_gitup_takeover::test_a_term_during_the_probe_commit_rolls_back_and_leaves_no_check_folder`, `test_desktop_git_install` | `suite (head)` |
+| The container check of a `--noexec-tmp` run | `test_platform_noexec` (wrong flags, fstype, duplicate, missing `/tmp`) | `suite (head)` |
+
+- **The noexec folder of a unit test** comes from `noexec_dir_or_skip` in `tests/support/noexec.sh`, in this order:
+  1. `GSG_TEST_NOEXEC_DIR`, a folder on a noexec mount. The Linux suite action mounts a tmpfs at `/mnt/gsg-noexec` and sets it.
+  2. On Linux, the first writable, sticky mount marked `noexec` in `/proc/self/mountinfo` (`/run/lock` on systemd hosts), never `/tmp`
+     or one below it: the tests put the state dir there, and install never runs from a state dir inside `/tmp`.
+  3. On Windows, a sandbox folder with `icacls <dir> /deny *S-1-1-0:(OI)(X)`.
+
+  Otherwise the test skips with the reason. A folder that still runs a copied `true` (`whoami.exe` on Windows) fails the test when it came from
+  `GSG_TEST_NOEXEC_DIR`, and skips it otherwise, so a CI mount gone wrong never passes as covered.
+- **On Windows** the deny blocks an `.exe` but not a `#!` script. Install's folder check runs a copy of `whoami.exe` there, so the two
+  state-dir tests above run in `windows-suite` on the icacls folder. The test with a noexec `TMPDIR` stays skipped
+  (`tests/windows-skips.list`): the fixture scanners are scripts the deny does not stop. The `windows-noexec-temp` job covers it with the
+  real scanners: its first step checks that a copy of `whoami.exe` runs from the folder before the deny and fails with access denied after
+  it, then a real `install` runs with that folder as `TMPDIR`. These two steps run only in CI.
+- **Containers:** `tests/platform/ubuntu.sh --noexec-tmp` and `tests/platform/rpm.sh DISTRO --noexec-tmp` add
+  `--tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777` to `podman run` and `--expect-noexec-tmp` to the container script, and nothing else
+  (`test_platform`, `test_platform_rpm`). With `--expect-noexec-tmp` the isolation check accepts one tmpfs at `/tmp` mounted
+  `rw,nosuid,nodev,noexec`, names any other `/tmp`, and fails when there is none (`test_platform_noexec`); without it a `/tmp`
+  mount stays outside the allow-list.
+- **On a machine without a noexec mount,** mount one outside `/tmp` (a state dir inside `/tmp` is never used) and point the tests at it:
+
+```sh
+sudo mkdir -p /mnt/gsg-noexec
+sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,mode=1777 tmpfs /mnt/gsg-noexec
+GSG_TEST_NOEXEC_DIR=/mnt/gsg-noexec tests/run.sh FILE
+```
+
 ## CI on real platforms
 
 `.github/workflows/platforms.yml` runs what no unit test can: real containers, a real VM and real Windows installs, on disposable GitHub-hosted runners. It is not a pull request check

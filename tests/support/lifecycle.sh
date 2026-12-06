@@ -252,10 +252,17 @@ printf '%s\n' "make $*" >>"$d/gitup.log"
 { echo "PATH=$PATH"; env | cut -d= -f1 | LC_ALL=C sort | tr '\n' ' '; echo; echo "cwd=$(pwd)"; } >>"$d/make.env"
 if [ -f "$d/make.hang" ]; then : >"$d/make.started"; exec sleep 60; fi
 if [ -f "$d/make.fail" ]; then echo "make: *** injected failure" >&2; exit 2; fi
-destdir="" prefix=""
+destdir="" prefix="" cdir="" prev=""
 for a in "$@"; do
     case "$a" in DESTDIR=*) destdir="${a#DESTDIR=}" ;; prefix=*) prefix="${a#prefix=}" ;; esac
+    if [ "$prev" = -C ]; then cdir="$a"; fi
+    prev="$a"
 done
+if [ -n "$cdir" ]; then
+    printf '#!/bin/sh\nexit 0\n' >"$cdir/gsg-make-probe" && chmod 755 "$cdir/gsg-make-probe" || { echo "make: cannot write a program into $cdir" >&2; exit 1; }
+    "$cdir/gsg-make-probe" || { echo "make: cannot run a program from $cdir" >&2; exit 126; }
+    echo "built-in=$cdir tmpdir=$TMPDIR" >>"$d/make.env"
+fi
 case " $* " in
     *" install "*)
         ver="$(cat "$d/make.version" 2>/dev/null || echo 2.56.0)"
@@ -473,7 +480,7 @@ lc_begin() {
     rm -rf -- "$LC_HOME" "$SANDBOX/xdg" "$SANDBOX/pathbin" "$LC_FIX" "$SANDBOX/systemctl.log" "$SANDBOX/systemctl.fail" \
         "$SANDBOX/schtasks.log" "$SANDBOX/schtasks.fail" "$SANDBOX/schtasks.tasks" \
         "$SANDBOX/launchctl.log" "$SANDBOX/launchctl.fail" "$SANDBOX/launchctl.failonce" "$SANDBOX/launchctl.nodomain" "$SANDBOX"/launchctl.loaded.* "$SANDBOX/brew.map" "$SANDBOX/dscl.log" "$SANDBOX/dscl.shell" \
-        "$SANDBOX"/gitup.log "$SANDBOX"/sudo.fail "$SANDBOX"/dnf.* "$SANDBOX"/make.* "$SANDBOX"/rpm.* "$SANDBOX"/sudo.failon "$SANDBOX"/sudo.skip "$SANDBOX"/newgit.broken "$SANDBOX"/df.avail "$SANDBOX"/df.avail.dirs "$SANDBOX"/ldd.out "$SANDBOX"/apt.* "$SANDBOX/root" "$SANDBOX/os-release" || return 1
+        "$SANDBOX"/gitup.log "$SANDBOX"/sudo.fail "$SANDBOX"/dnf.* "$SANDBOX"/make.* "$SANDBOX"/rpm.* "$SANDBOX"/sudo.failon "$SANDBOX"/sudo.skip "$SANDBOX"/newgit.* "$SANDBOX"/df.avail "$SANDBOX"/df.avail.dirs "$SANDBOX"/ldd.out "$SANDBOX"/apt.* "$SANDBOX/root" "$SANDBOX/os-release" || return 1
     mkdir -p -- "$LC_HOME" "$SANDBOX/xdg/data" "$SANDBOX/xdg/state" "$SANDBOX/pathbin" || return 1
     lc_brew_reset || return 1
     lc_systemctl_standin || return 1
@@ -693,6 +700,18 @@ lc_git_wrapper() {
 lc_file_url() { if [ "$TEST_IS_WINDOWS" -eq 1 ]; then printf 'file:///%s' "$(cygpath -m "$1")"; else printf 'file://%s' "$1"; fi; }
 lc_fixture_url() { lc_file_url "$LC_FIX"; }
 lc_use_fixtures() { set_env GSG_TOOLS_BASE_URL="$(lc_fixture_url)" GSG_TOOLS_LOCK="$LC_FIX/fixture.lock"; }
+
+# ^ invariant lc_betterleaks_file FILE copies FILE over the betterleaks fixture, packs it again and fixes its lock row (after lc_make_fixtures)
+# ^ why a file the test wrote, not a string; $(...) drops the NUL bytes of a binary fixture
+lc_betterleaks_file() {
+    local plat tar sha
+    cp -- "$1" "$LC_FIX/src/betterleaks/betterleaks" || return 1
+    plat="$(lc_platform betterleaks)" || return 1
+    tar="$LC_FIX/$(lc_asset_name betterleaks 1.9.0 "$plat")"
+    tar -czf "$tar" -C "$LC_FIX/src/betterleaks" betterleaks LICENSE README.md || return 1
+    sha="$(sha256sum -- "$tar")" && sha="${sha%% *}" && [ -n "$sha" ] || return 1
+    sed -i "s/^betterleaks 1.9.0 $plat .*/betterleaks 1.9.0 $plat $sha/" "$LC_FIX/fixture.lock"
+}
 
 # ^ invariant the template holds home, xdg and the global config, what install changes, plus fixtures (a restored copy needs GSG_TOOLS_* back)
 LC_TEMPLATE_ITEMS=(home xdg gitconfig fixtures)

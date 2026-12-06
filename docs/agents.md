@@ -17,7 +17,7 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
 - Feature, fix, docs, test and CI pull requests never touch `VERSION`; a release is a separate pull request that changes only `VERSION`,
   its merge commit is tagged, and a tag is never moved: [CONTRIBUTING.md#versions](../CONTRIBUTING.md#versions).
 - **A tag is a deploy.** Auto-update moves every install that follows a checkout to the newest released tag within the hour
-  ([install.md](install.md#auto-update---auto-update-and-update)). A tag goes only on a commit whose `main` CI is green.
+  ([install.md](auto-update.md#auto-update---auto-update-and-update)). A tag goes only on a commit whose `main` CI is green.
 - **The steps:**
   1. Nothing meant for this release is still open: `gh pr list --state open`, `gh issue list --state open`.
   2. `main` CI is green on the commit you release: `gh run list --workflow tests.yml --branch main --event push --limit 3`. Every
@@ -29,9 +29,25 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
   4. Choose the bump by [CONTRIBUTING.md#versions](../CONTRIBUTING.md#versions); docs, tests and CI alone need no release.
   5. Branch `release/<x.y.z>` from `origin/main`, change only `VERSION`, commit `Release <x.y.z>` signed off, open the pull request
      `Release <x.y.z>`: its description lists the merged pull requests (number and title) and the bump with its reason. Watch its checks.
-  6. After it is merged: `git fetch origin`, then tag its merge commit and push the tag:
-     `git tag -a v<x.y.z> -m "v<x.y.z>" <merge commit> && git push origin v<x.y.z>`; check with `git ls-remote --tags origin v<x.y.z>`
-     that the tag peels to that merge commit.
+  6. After it is merged: `git fetch origin`, then tag its merge commit with a **signed** tag and push it. Release tags are
+     checked against the SSH release key ([auto-update.md](auto-update.md#signed-releases)): from the first signed release on, no
+     automatic update installs an unsigned tag, and an install from a clean checkout at a release tag with a working `ssh-keygen`
+     refuses one; any other install (an export, a changed checkout, no `ssh-keygen` without auto-update) is only `not a verified
+     release` and records the key later updates check; installs of 1.5.1 and older check nothing. The maintainer holds the encrypted private key; the decrypted key lives only in `ssh-agent`, never on disk:
+     1. `ssh-add -t 600 <encrypted private key file>` (asks for the passphrase; the agent drops the key after 10 minutes).
+     2. `git -c gpg.format=ssh -c user.signingkey=<public key file> tag -s v<x.y.z> -m "v<x.y.z>" <merge commit>` (a public
+        key file as `user.signingkey` makes git sign through the agent).
+     3. Check the tag with the key file of the **previous** release, the one existing installs recorded, never the new tree's
+        (a transition tree lists the new key too and would pass a tag signed with it):
+        `git show v<previous>:lib/install/allowed_signers > <temp file>`, then
+        `git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=<temp file> verify-tag v<x.y.z>` says `Good "git"
+        signature for git-secret-guard-release`; anything else: do not push, delete the local tag and sign again.
+        **The first signed release** has no previous one to check against: first confirm that the fingerprint of the tree's
+        own key file, `grep -v '^#' lib/install/allowed_signers | cut -d' ' -f3- | ssh-keygen -l -E sha256 -f -` at
+        `v<x.y.z>`, equals the one in the README and in the maintainer's own record of the key, then check the tag with that
+        file (`git show v<x.y.z>:lib/install/allowed_signers > <temp file>`, the same `verify-tag`).
+     4. `ssh-add -D`, then `git push origin v<x.y.z>`; check with `git ls-remote --tags origin v<x.y.z>` that the tag peels to
+        that merge commit.
      The push starts `.github/workflows/release.yml`, which creates the Release page of the tag (title `v<x.y.z>`, notes the description of
      the release pull request and a link to it) after checking the tag name, that the commit is on `main`, `VERSION`, the release pull
      request and that no Release exists yet. Check it: `gh run list --workflow release.yml --limit 1`, `gh release view v<x.y.z>`. When it
@@ -39,6 +55,12 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
      tag, first as a dry run: `gh workflow run release.yml --ref main -f tag=v<x.y.z> -f dry_run=true`, then with `-f dry_run=false`.
      The tag stays where it is.
   7. A wrong tag is never moved, deleted or re-created: the fix is the next version.
+- **A new release key** goes into `lib/install/allowed_signers` in an ordinary pull request, the README fingerprint with it.
+  That transition file lists the old **and** the new key, and the release that carries it is still signed with the **old**
+  key: installs accept it with the key they recorded, then record both. The following release lists the new key only and
+  is signed with it (step 3 checks it against the transition file). An install offline across them tries every newer release,
+  newest first, and installs the transition release first ([install.md](auto-update.md#signed-releases), Rotation). A release signed with the new key before
+  a transition release exists is refused by every existing install.
 
 ## Repository settings (maintainers)
 
@@ -47,6 +69,8 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
 - **A check is required only after it was seen reporting on a pull request.** A required check that never reports blocks every pull
   request with all other checks green ("Expected — Waiting for status to be reported"). Read a blocked pull request's
   `mergeStateStatus` and the check names on its head commit before suspecting the code.
+- The tag ruleset `release tags v*` covers `refs/tags/v*`: creating, moving and deleting such a tag is blocked for everyone but the
+  maintainers' team it lets through (who still never move or delete one, step 7). It does not check signatures; installs do ([install.md](auto-update.md#signed-releases)).
 - CodeQL runs as GitHub's default setup for the language `actions` (the workflows); its language is set explicitly: enabled on an
   empty repository, it detects none and never runs.
 

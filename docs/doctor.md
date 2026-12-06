@@ -76,7 +76,7 @@ outer bound.
 
 **GitHub Desktop.** On Linux one line, and only when Desktop's bundled git is found or a link of ours exists. Not linked and the bundled git older than 2.54: `info`, `GitHub Desktop: git 2.45.3 is not linked, so commits made in Desktop are not scanned; run: git-secret-guard install` (never a PROBLEM or a WARNING; a plain install links it unless it refused or was given `--dont-link-desktop-git`; the install warning about the old git stays). A bundled git of 2.54 or newer: `info`, no link needed. Linked and current: `ok` (27 wrappers, no `reference-transaction` one: a repository's own hook of that name does not run in Desktop), and the old-git WARNING of the `git` row above is not printed for Desktop's bundled git then. Linked with a wrapper or the shared file missing, changed or not executable, a launcher entry missing, the system launcher entry it is made from unreadable, or Desktop gone while its link is left: a PROBLEM that says `MISMATCH`, names up to three files and gives the command (`install`, or `unlink-desktop-git` when Desktop is gone). A launcher entry that only differs from what would be written now (a Desktop update changed the system entry) is a WARNING with the same text, and only when the entry still has an `Exec=` line and every `Exec=` line starts with our exact `env "GIT_CONFIG_PARAMETERS='core.hooksPath=<our hooks directory>'"` argument (`desktop_git_launcher_sets_path`; a line counts as an `Exec` key in every spelling GLib reads, with blanks before the key or around `=`, because the last duplicate key wins there): then commits are still scanned (`status` still exits 1 on it). An entry that lost the argument, names another directory, has an `Exec=` line without it or has no `Exec=` line starts Desktop unscanned: a PROBLEM, `MISMATCH the launcher entry no longer sets core.hooksPath for Desktop`, like a missing entry. On macOS and Windows one `info` line when Desktop is found in the default place, recommending the latest release ([install.md](install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git)).
 
-**Auto-update** ([install.md](install.md#auto-update---auto-update-and-update)). Judged from the state, the update record and plain files only: doctor never runs `systemctl`, `loginctl`, `launchctl` (macOS) or `schtasks` (Windows). A state file without `source_checkout` (an install whose state predates that key, or one run from a copy that is no checkout) gets no finding of any kind.
+**Auto-update** ([install.md](auto-update.md#auto-update---auto-update-and-update)). Judged from the state, the update record and plain files only: doctor never runs `systemctl`, `loginctl`, `launchctl` (macOS) or `schtasks` (Windows). A state file without `source_checkout` (an install whose state predates that key, or one run from a copy that is no checkout) gets no finding of any kind.
 
 | `auto_update` | Line | Severity |
 |---|---|---|
@@ -85,9 +85,10 @@ outer bound.
 | `yes` | `auto-update: the recorded checkout <path> is missing; ...` | PROBLEM |
 | `yes` | `auto-update: timer inactive: <why>`, at most one: an update unit is missing or not ours, `timers.target.wants/git-secret-guard-update.timer` is missing (the timer is not enabled), the timer unit has no `OnUnitActiveSec` line install writes, the record cannot be read or its `checked_at` is not a UTC time, or the last check is older than 3 × the interval + 1h (the interval comes from the timer unit: `1h`, or the test value `<n>s`). Without a record the timer unit's modification time stands in for the last check, so a timer that never ran is reported once the same limit has passed. `status` applies the same age rule as a WARNING ([install.md](install.md#status-and-version)) | PROBLEM |
 | `yes` | `auto-update: linger is off for <user> (/var/lib/systemd/linger/<user> is missing); ... run: loginctl enable-linger` | WARNING |
+| any, the update record a signature skip (`bad-signature`, `bad-signing-key`, `no-signing-key`, `no-ssh-keygen`) | `auto-update: the last update refused a release (<reason>): <detail>; nothing was installed` ([signed releases](auto-update.md#signed-releases)) | WARNING |
 | `yes`, none of the PROBLEMs | `auto-update: on, following <checkout> every 1h; last check <checked_at> <result> <reason>` (or `no update run is recorded yet`) | ok |
 
-**On macOS** the update LaunchAgent plist (`com.lightspeeddms.git-secret-guard.update.plist`) takes the place of the two units: the same `timer inactive` finding names the plist, the interval is its `StartInterval`, the age rule reads its mtime when no run is recorded and its hint names `update.log`, and there is no `timers.target.wants` check and no linger warning ([install.md](install.md#auto-update---auto-update-and-update)).
+**On macOS** the update LaunchAgent plist (`com.lightspeeddms.git-secret-guard.update.plist`) takes the place of the two units: the same `timer inactive` finding names the plist, the interval is its `StartInterval`, the age rule reads its mtime when no run is recorded and its hint names `update.log`, and there is no `timers.target.wants` check and no linger warning ([install.md](auto-update.md#auto-update---auto-update-and-update)).
 
 **On Windows** the update wrapper `update-task.cmd` takes the place of the two units: `auto-update: timer inactive: <path> is missing` (or `was not written by git-secret-guard`) is the unit finding, the interval is always `1h`, the age rule reads the wrapper's mtime when no run is recorded and its hint names `update.log`, there is no linger line, and `schtasks` is never run.
 
@@ -302,7 +303,7 @@ the machine has a finding, which is what a timer can act on.
   (`test_systemctl_is_looked_up_only_in_lib_install_sh`). A missing `systemctl` refuses the install before anything changes.
 - Before any change `install --with-timer` asks your systemd user manager a read-only `systemctl --user show --property=Version`;
   without an answer (no session bus, no linger) it refuses with `--with-timer needs your systemd user manager, and it cannot be
-  reached`, the probe `--auto-update` makes too, run once when both flags are given ([install.md](install.md#auto-update---auto-update-and-update)).
+  reached`, the probe `--auto-update` makes too, run once when both flags are given ([install.md](auto-update.md#auto-update---auto-update-and-update)).
 - The state records `timer_installed=yes` before the units are written, so an interrupted install can still be uninstalled.
   A plain `install` over an installed timer **keeps it recorded and leaves its enablement alone**: a timer you disabled
   stays disabled, `systemctl` is never called and is not needed (a machine that lost it can still upgrade the hook; the
@@ -314,7 +315,8 @@ the machine has a finding, which is what a timer can act on.
   `%`, `$` or a control character is refused (a unit file cannot carry it safely); spaces are quoted.
 - A failing `systemctl --user enable --now` leaves the hook installed and scanning and says so; run
   `install --with-timer` again once the cause (usually no user manager reachable) is fixed.
-- `uninstall` runs `systemctl --user disable --now git-secret-guard-doctor.timer`, removes both unit files, then runs
+- `uninstall` runs `systemctl --user disable --now git-secret-guard-doctor.timer`, then `systemctl --user stop
+  git-secret-guard-doctor.service` (a run the timer has just started ends first), removes both unit files, then runs
   `systemctl --user daemon-reload`, all before the share dir goes (the settings that name `systemctl` live there). If a
   step fails it stops and says what to run: the share dir and the state are kept, and so are the units when the failure
   comes before their removal (a failed `daemon-reload` comes after it, so the units are already gone); running
@@ -362,7 +364,7 @@ was powered off, so unlike `Persistent=true` on Linux a week can pass without a 
 starts with a bare environment). Stdout and stderr go to `doctor.log` in the state directory, which uninstall removes.
 
 - **Without `--with-timer` no doctor plist is installed**, and `launchctl` is called only for `--auto-update` (its own
-  LaunchAgent, [auto-update](install.md#auto-update---auto-update-and-update)).
+  LaunchAgent, [auto-update](auto-update.md#auto-update---auto-update-and-update)).
 - `launchctl` is looked up on `PATH` only by install, and its absolute path is written to the settings file as
   `LAUNCHCTL_BIN`, like `SYSTEMCTL_BIN` on Linux. Uninstall and doctor use that path and never search `PATH`
   (`test_launchctl_is_looked_up_only_in_lib_install_sh`). A missing `launchctl` refuses the install before anything changes.

@@ -17,7 +17,7 @@ every `v*` Release as `install.sh` and `install.ps1`, with a `SHA256SUMS` file; 
   in the CLI. The flag of a follow-up command is the one install wrote to `GSG_INSTALL_HINT_FILE` (a file in the script's own temporary
   folder), never one parsed from install's output.
 - **The clone must pass auto-update's owner checks:** full, `origin` present, on `main`, clean, `HEAD` at the newest valid tag
-  ([install.md](../docs/install.md#what-one-run-does)).
+  ([install.md](../docs/auto-update.md#what-one-run-does)).
 - **A cut download runs nothing:** only definitions until the last line, which is the bare call of the one entry function.
 - `install.sh` parses and runs under macOS `/bin/bash` 3.2 and uses no GNU-only flag; it follows the repository's bash rules
   (shellcheck, coded comments, `set -u`, checked return values). `install.ps1` never calls `exit` when run through `iex`.

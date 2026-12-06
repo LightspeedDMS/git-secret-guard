@@ -405,12 +405,44 @@ test_uninstall_removes_the_update_units_the_record_and_the_state_dir() {
     au_reset_systemctl_log
     gsg uninstall
     assert_rc 0 "uninstall"
-    assert_eq "$(systemctl_log)" $'--user disable --now '"$UPD_TIMER"$'\n--user daemon-reload' "disable first, a reload after the files are gone"
+    assert_eq "$(systemctl_log)" $'--user disable --now '"$UPD_TIMER"$'\n--user stop '"$UPD_SERVICE"$'\n--user daemon-reload' "disable, stop a started run, a reload after the files are gone"
     assert_no_file "$(unit_dir)/$UPD_TIMER" "timer removed"
     assert_no_file "$(unit_dir)/$UPD_SERVICE" "service removed"
     assert_no_file "$LC_DATA" "the share dir is removed"
     assert_no_file "$LC_STATE" "the record and the lock are gone, so the state dir is removed"
     assert_contains "$OUT" "disabled and removed the auto-update timer" "reported"
+}
+
+# ^ invariant the stand-in models systemd; disable --now leaves a run the timer just started going, it writes skipped/locked once the state is gone; stop ends it
+# ^ see the VM platform E2E step 9 (the record was written 12 ms after uninstall removed the state)
+test_uninstall_stops_a_service_run_the_timer_just_started() {
+    local polls=100 pid
+    au_install --auto-update || return 1
+    printf 'RACE_%s=%q\n' TIMER "$UPD_TIMER" SERVICE "$UPD_SERVICE" STATE "$LC_STATE" POLLS "$polls" >"$SANDBOX/race.conf" || return 1
+    cat >"$SANDBOX/pathbin/systemctl" <<'EOF' || return 1
+#!/bin/sh
+d="${0%/*}/.."
+. "$d/race.conf"
+printf '%s\n' "$*" >>"$d/systemctl.log"
+case "$*" in
+    *"disable --now $RACE_TIMER"*)
+        ( i=0
+          while [ -e "$RACE_STATE/state" ] && [ "$i" -lt "$RACE_POLLS" ]; do sleep 0.1; i=$((i + 1)); done
+          [ -e "$RACE_STATE/state" ] || { mkdir -p "$RACE_STATE" && printf 'result=skipped\nreason=locked\n' >"$RACE_STATE/update"; } ) </dev/null >/dev/null 2>&1 &
+        echo "$!" >"$d/race.pid" ;;
+    *"stop $RACE_SERVICE"*)
+        p="$(cat "$d/race.pid" 2>/dev/null)"
+        [ -z "$p" ] || { kill "$p" 2>/dev/null; i=0; while kill -0 "$p" 2>/dev/null && [ "$i" -lt "$RACE_POLLS" ]; do sleep 0.1; i=$((i + 1)); done; } ;;
+esac
+exit 0
+EOF
+    au_reset_systemctl_log
+    gsg uninstall
+    assert_rc 0 "uninstall"
+    pid="$(cat "$SANDBOX/race.pid")" || return 1
+    lc_wait_until 15 lc_gone "$pid" || fail "control: the run the timer started has ended"
+    assert_contains "$(systemctl_log)" "--user stop $UPD_SERVICE" "uninstall stops a run the timer started"
+    assert_no_file "$LC_STATE" "no record of a run the timer started came back"
 }
 
 # ^ coupled lib/autoupdate/autoupdate.sh makes update-work.XXXXXX (a directory holding the export) and update-tmp.XXXXXX (the record before its rename)

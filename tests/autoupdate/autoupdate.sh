@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash disable=SC2016,SC2034
 # ^ order sourced after tests/support/lib.sh and tests/support/lifecycle.sh by the update tests; real git, a local bare origin, real tags
+# shellcheck source=tests/support/release_key.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/release_key.sh"
 
 HOLDER_SECONDS=300
 # ^ coupled lib/autoupdate/autoupdate.sh cuts the detail of the record at this many characters, the cut mark included
@@ -15,7 +17,7 @@ AU_SRC="" AU_ORIGIN="" AU_CO=""
 
 # ^ invariant the libraries one update cycle needs, loaded in a clean shell from the tree given as $1 (the project, or the installed copy)
 AU_PRELUDE='set -u; GSG_ROOT="$1"; shift
-for lib in platform/brew core/common core/state install/tools install/hookspath install/install gitup/gitup inspect/doctor_findings autoupdate/autoupdate platform/winupdate; do source "$GSG_ROOT/lib/$lib.sh" || exit 9; done
+for lib in platform/brew core/common core/proc core/state install/tools install/hookspath install/install install/install_release_key gitup/gitup inspect/doctor_findings autoupdate/autoupdate platform/winupdate; do source "$GSG_ROOT/lib/$lib.sh" || exit 9; done
 '
 AU_TAKE='paths_init || exit 9; autoupdate_lock_take; echo "take=$? link=$(readlink -- "$GSG_UPDATE_LOCK" 2>/dev/null) pid=$$"'
 
@@ -51,11 +53,17 @@ rec() {
 
 assert_record() { assert_eq "$(rec result)/$(rec reason)" "$1/$2" "$3"; }
 
+# ^ invariant au_release VERSION [KEY] commits VERSION and tags vVERSION signed with sandbox key KEY (default release, the key au_setup ships); "-" = unsigned
 au_release() {
+    local key="${2:-release}"
     printf '%s\n' "$1" >"$AU_SRC/VERSION" || return 1
     gitx -C "$AU_SRC" add -A || return 1
     gitx -C "$AU_SRC" commit -q --no-verify -m "release $1" || return 1
-    gitx -C "$AU_SRC" tag -a "v$1" -m "v$1"
+    if [ "$key" = - ]; then
+        gitx -C "$AU_SRC" tag -a "v$1" -m "v$1"
+        return
+    fi
+    rk_tag "$AU_SRC" "$key" "v$1"
 }
 
 au_publish() { gitx -C "$AU_SRC" push -q origin main --tags; }
@@ -90,6 +98,7 @@ au_template_restore() {
 au_setup() {
     local item
     AU_SRC="$SANDBOX/au-src" AU_ORIGIN="$SANDBOX/au-origin.git" AU_CO="$SANDBOX/au-checkout"
+    rk_require || return 1
     if [ "$AU_TEMPLATE" = 1 ] && [ -d "$SANDBOX/au-template" ]; then
         au_template_restore
         return
@@ -99,6 +108,8 @@ au_setup() {
     rm -rf -- "$AU_SRC" "$AU_ORIGIN" "$AU_CO" "$SANDBOX"/au-extra-* "$SANDBOX"/au-child.* || return 1
     gitx init -q "$AU_SRC" || return 1
     for item in bin lib hooks tools.lock VERSION; do cp -a -- "$GSG_PROJECT/$item" "$AU_SRC/" || return 1; done
+    # ^ why a sandbox key in place of the project's, not the shipped file; the tags here are signed by the test, install checks them with this file
+    rk_put "$AU_SRC" release || return 1
     au_release 1.0.0 || return 1
     gitx clone -q --bare "$AU_SRC" "$AU_ORIGIN" || return 1
     gitx -C "$AU_SRC" remote add origin "$AU_ORIGIN" || return 1
@@ -116,14 +127,6 @@ au_setup_with_release() { au_setup && au_release 1.1.0 && au_publish; }
 au_setup_follower_at_release() {
     au_setup_with_release || return 1
     gitx -C "$AU_CO" fetch -q origin && gitx -C "$AU_CO" merge -q --ff-only 'refs/tags/v1.1.0^{commit}'
-}
-
-# ^ invariant prints the share files with hashes, the state, the global git config and the tool files with hashes; equal output = nothing changed
-au_share_state() {
-    (cd -- "$LC_DATA" && find . -type f -exec sha256sum {} + | LC_ALL=C sort) || return 1
-    cat -- "$LC_STATE/state" || return 1
-    cat -- "$SANDBOX/gitconfig" || return 1
-    (cd -- "$LC_BIN" && find . -type f -exec sha256sum {} + | LC_ALL=C sort)
 }
 
 # ^ invariant one hash over au_share_state and the refs, HEAD and status of checkout $1; equal hashes = nothing of these changed

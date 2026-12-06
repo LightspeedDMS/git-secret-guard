@@ -60,3 +60,14 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **If hit.** Another local account with write access there could swap a staged scanner between its download check and its run.
 - **Possible fix.** Keep `TMPDIR` and `XDG_STATE_HOME` private; install could check the folder's effective ACL (`icacls`) before
   running staged files.
+
+## A checkout with no git at all, with `--upgrade-git`
+
+- **What.** `install --upgrade-git` run from a clone (a folder with `.git`) on a machine with no git on `PATH`. The release-tag
+  check needs a git and runs before the git upgrade offers ([signed releases](auto-update.md#signed-releases)), so install
+  refuses with the missing-git hint, and that hint itself suggests `install --upgrade-git`, the flag already given.
+- **Why rare.** A folder with `.git` normally comes from a git: the one-line installer clones with git. A tag export (no `.git`)
+  is not affected, and neither is an old git, which is checked first and then upgraded.
+- **If hit.** Exit 1 before any change. Install any git (an old one is enough), then run `install --upgrade-git` again.
+- **Possible fix.** Name this case in the hint, for example "the release check needs a git first; install any git, then run
+  install --upgrade-git".

@@ -3,8 +3,12 @@
 CLI only. `install.sh` (the install flow and share copy), `install_tools.sh` and `tools.sh` (scanner and jq binaries from
 `tools.lock`), `uninstall.sh`, `hookspath.sh` (`core.hooksPath` handling and the hook listing probe), `install_path.sh` (the CLI folder
 on `PATH`: the one comparison, install's plan, apply and report, and uninstall's undo), `install_created.sh` (the files and directories
-install brings into being: their record in the state and uninstall's removal of the empty ones) and `install_cmd.sh` (the
-Windows `.cmd` front end text written at install time).
+install brings into being: their record in the state and uninstall's removal of the empty ones), `install_cmd.sh` (the
+Windows `.cmd` front end text written at install time) and `install_release_key.sh` (#104: reading the release key lines, one or more
+(a rotation lists two), the isolated `git verify-tag` arguments `update` uses too, and install's ssh-keygen probe, key precheck,
+release-tag check, record and report, every git and ssh-keygen call bounded). `allowed_signers` is data, not code: the project's
+public release key or keys, which install records and checks a release tag at HEAD with
+([install.md](../../docs/auto-update.md#signed-releases)).
 
 - **May depend on:** `lib/core/` and the other CLI contexts as `bin/git-secret-guard` loads them.
 - **Never loaded by the hook.**

@@ -68,7 +68,7 @@ uninstall_timer() {
 # ^ invariant $1 = doctor or update (timer_unit_set), $2 = yes when the state records the pair; anything else leaves the pair alone
 # ^ security only units carrying the pair's marker are disabled or removed; systemctl comes from the settings file, never from PATH
 uninstall_units() {
-    local unit msg bin rc timer_mine=0
+    local unit msg bin rc timer_mine=0 service_mine=0
     local -a mine=()
     if [ "$ST_EXISTS" -ne 1 ] || [ "$2" != yes ]; then return 0; fi
     timer_unit_set "$1" || return 1
@@ -78,6 +78,7 @@ uninstall_units() {
         if timer_unit_is_ours "$unit" "$TU_MARKER"; then
             mine+=("$unit")
             if [ "${unit##*/}" = "$TU_TIMER" ]; then timer_mine=1; fi
+            if [ "${unit##*/}" = "$TU_SERVICE" ]; then service_mine=1; fi
         else
             printf '%s: %s was not written by git-secret-guard; left in place\n' "$GSG_NAME" "$unit" >&2
         fi
@@ -96,6 +97,17 @@ uninstall_units() {
             printf '%s: could not disable %s (systemctl exit %s); the units, the share dir and the state are kept; fix the cause and run uninstall again\n' \
                 "$GSG_NAME" "$TU_TIMER" "$rc" >&2
             return 1
+        fi
+        # ^ hazard disable --now leaves a run the timer just started => it writes skipped/locked after uninstall_state (VM platform E2E step 9)
+        # ^ invariant stop waits for the started run; test:test_uninstall_stops_a_service_run_the_timer_just_started
+        if [ "$service_mine" -eq 1 ]; then
+            "$bin" --user stop "$TU_SERVICE"
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+                printf '%s: could not stop %s (systemctl exit %s); the units, the share dir and the state are kept; fix the cause and run uninstall again\n' \
+                    "$GSG_NAME" "$TU_SERVICE" "$rc" >&2
+                return 1
+            fi
         fi
     fi
     rm -f -- "${mine[@]}" || return 1
@@ -347,7 +359,10 @@ uninstall_update_record() {
     # ^ coupled GSG_UPDATE_AGENT_LOG is this same path on macOS; uninstall_agent update owns it there (it leaves a foreign plist's or a linked log)
     # ^ coupled the wrapper of schtasks.sh moves a long log to update.log.1; it goes with the log
     if tools_is_windows; then logf="$GSG_UPDATE_LOG" logf1="$GSG_UPDATE_LOG.1"; fi
-    for f in "$GSG_UPDATE_RECORD" "$logf" "$logf1" "$GSG_STATE_DIR"/update-tmp.??????; do
+    # ^ coupled lib/install/install_release_key.sh records the release key beside the update record (#104); it goes with it
+    # ^ coupled install_release_key_stage makes allowed_signers.staged.XXXXXX; a KILL during the share swap leaves it (review r6 N1)
+    # ^ security the staged shape only => a user's allowed_signers.backup is never taken (review r7 N3)
+    for f in "$GSG_UPDATE_RECORD" "$GSG_RELEASE_KEY_RECORD" "$logf" "$logf1" "$GSG_STATE_DIR"/update-tmp.?????? "$GSG_STATE_DIR"/allowed_signers.staged.??????; do
         [ -n "$f" ] || continue
         if [ -f "$f" ] || [ -L "$f" ]; then
             rm -f -- "$f" || {

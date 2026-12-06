@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -u
+# shellcheck source=tests/platform/e2e-builddir.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/e2e-builddir.sh"
+declare -F no_build_dir_in >/dev/null || exit 2
 # ^ external runs as a non-root user with sudo in an Ubuntu or Debian container; every step is real; arguments ID VERSION_ID
 # ^ security the fake credential is built at runtime from fragments and never printed; the output is checked for its absence before any of it is shown
 # ^ external not run by the author of this file (no container runtime on the development host); the first real run may need its expectations adjusted
@@ -125,7 +128,8 @@ ubuntu_ppa() {
     check "apt-cache policy names the PPA" bash -c 'LC_ALL=C apt-cache policy git | grep -q ppa.launchpadcontent.net'
     check "nothing was built into /usr/local" test ! -e /usr/local/bin/git
     check "no warning about another old git" not has "ignores config-based hooks"
-    check "no build directory is left in /tmp" test -z "$(find /tmp -maxdepth 1 -name 'gsg-git-build.*' | head -n 1)"
+    check "no build directory is left in /tmp" no_build_dir_in /tmp
+    check "nor in the state dir" no_build_dir_in "${XDG_STATE_HOME:-$HOME/.local/state}/git-secret-guard"
     check "a commit with a fake key is blocked and a clean one passes" blocked_commit git
     run "$GSG" install --upgrade-git </dev/null
     check "a rerun exits 0" rc_is 0
@@ -152,7 +156,8 @@ debian_source() {
     check "it comes first on PATH" test "$(command -v git)" = /usr/local/bin/git
     check "the built git reads the system config from /etc" test "$(/usr/local/bin/git var GIT_CONFIG_SYSTEM)" = /etc/gitconfig
     check "the distribution package is untouched" test "$(git_pkg_version)" = "$git_pkg_version_before"
-    check "no build directory is left in /tmp" test -z "$(find /tmp -maxdepth 1 -name 'gsg-git-build.*' | head -n 1)"
+    check "no build directory is left in /tmp" no_build_dir_in /tmp
+    check "nor in the state dir" no_build_dir_in "${XDG_STATE_HOME:-$HOME/.local/state}/git-secret-guard"
     check "a commit with a fake key is blocked and a clean one passes" blocked_commit git
     run "$GSG" install --upgrade-git </dev/null
     check "a rerun exits 0" rc_is 0

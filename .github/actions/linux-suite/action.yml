@@ -60,6 +60,15 @@ runs:
         git config --global --unset-all hook.git-secret-guard.event || true
         git config --global --unset-all hook.git-secret-guard.command || true
 
+    # A hardened host mounts /tmp noexec (#101). The tests of tests/support/noexec.sh point TMPDIR here; a mount that still runs programs fails them.
+    - name: A noexec folder for the noexec TMPDIR tests
+      shell: bash
+      run: |
+        sudo mkdir -p /mnt/gsg-noexec
+        sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,mode=1777,size=256m tmpfs /mnt/gsg-noexec
+        findmnt -no OPTIONS /mnt/gsg-noexec
+        echo "GSG_TEST_NOEXEC_DIR=/mnt/gsg-noexec" >>"$GITHUB_ENV"
+
     # head and base never fail here: the compare job decides, so a failure that is already on the base is not a regression.
     # docs fails on any failure, there is nothing to compare it with.
     - name: Run the suite

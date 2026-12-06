@@ -20,11 +20,12 @@ This file is an index: each topic states what must not break and links the doc h
 - One-line installers `bootstrap/install.sh` and `install.ps1` (release assets; thin wrappers, bash 3.2, last-line call): [README](bootstrap/README.md),
   [install.md#the-one-line-install](docs/install.md#the-one-line-install); tests `tests/bootstrap/`.
 - Behaviour per area: [install.md](docs/install.md) (install, status, uninstall, git upgrade), [doctor.md](docs/doctor.md),
-  [exemptions.md](docs/exemptions.md), [platforms.md](docs/platforms.md), [smartgit.md](docs/smartgit.md) (`lib/integrations/smartgit/`).
+  [exemptions.md](docs/exemptions.md), [platforms.md](docs/platforms.md), [smartgit.md](docs/smartgit.md) (`lib/integrations/smartgit/`);
+  rare oddities go into [rarities.md](docs/rarities.md), never into an issue.
 - Tests: `tests/run.sh [FOLDER|FILE...]`, one folder per `lib/` context like `lib/` (`tests/{core,scan,install,inspect,autoupdate,gitup,
   integrations/smartgit,integrations/desktop,platform,cli}`, a README in each), `tests/project/` for gates on the repository itself, and no
   test or helper directly in `tests/` (`test_no_test_file_or_helper_sits_directly_in_tests`). Harness `tests/support/lib.sh`, helpers
-  `tests/support/{lifecycle,doctor,gitup,gitup_macos,apt,gitup_windows,smartgit,autoupdate_units}.sh` (knobs: their header comments and the
+  `tests/support/{lifecycle,doctor,gitup,gitup_macos,apt,gitup_windows,smartgit,autoupdate_units,noexec}.sh` (knobs: their header comments and the
   docs' maintainer notes); a helper only one folder loads lives in that folder. Stand-ins `tests/stubs/`; container and VM runs in `tests/platform/`, not in `run.sh`
   ([platform-testing.md](docs/platform-testing.md)). Runner and CI:
   [CONTRIBUTING.md#running-the-tests](CONTRIBUTING.md#running-the-tests), [CONTRIBUTING.md#pull-requests](CONTRIBUTING.md#pull-requests).
@@ -130,6 +131,12 @@ This file is an index: each topic states what must not break and links the doc h
 - **Install order:** refusable checks before any lasting change, state before config, unset `core.hooksPath` last, uninstall restores it
   first; our scanner files are known by hash (recorded, or a kept file equal to the lock's binary-hash column); `/etc/os-release` is data:
   [install.md#maintainer-notes](docs/install.md#maintainer-notes).
+- **Folders install runs programs from** (#101: staging, takeover check, source build, Desktop check) come only from `gsg_exec_dir` of
+  `lib/core/state.sh`: a per-run folder in the state dir (never one inside `TMPDIR` or `/tmp`, links resolved), else `TMPDIR` with a note, a
+  check program run there first (a `#!` script; `whoami.exe` on Windows); made in install's own shell (never inside `$(...)`), its name recorded
+  before its `mkdir`; `gsg_exec_drop` forgets it only after `rm` succeeded; the EXIT trap is `install_exit` (`install_cleanup` runs
+  `gsg_exec_cleanup`, `gsg_exec_prune` runs last and only after a good lock release; a folder left or a lock kept turns status 0 into 1):
+  [install.md#what-install-does](docs/install.md#what-install-does).
 - **One verdict, git's:** `status` and doctor share `hooklist_probe_line` (a bare repo written by hand, never `git init`; one `git hook list` per
   event of `GSG_HOOK_EVENTS`, `pre-commit` and `commit-msg`); `status` exits 1 on any `MISMATCH`/`MISSING`, also a missing or disabled `commit-msg`;
   `install` writes the exact two-event set and leaves a set that is already exact untouched: [install.md#maintainer-notes](docs/install.md#maintainer-notes).

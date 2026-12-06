@@ -363,3 +363,49 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'uninstall failed' }
           $left = Get-ChildItem (Join-Path $HOME '.local\bin') -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(git-secret-guard|trufflehog|betterleaks)' }
           if ($left) { throw "uninstall left files behind: $($left.Name -join ', ')" }
+
+  # A hardened Windows host blocks programs started from %TEMP% (AppLocker, SRP), as a hardened Linux host mounts /tmp noexec (#101).
+  # An inherited deny of execute for Everyone on the temp folder blocks an .exe the same way; install must still download, check and install the scanners.
+  windows-noexec-temp:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: A temp folder where no program can run
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'noexec-temp'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $probe = Join-Path $dir 'probe.exe'
+          Copy-Item "$env:WINDIR\System32\whoami.exe" $probe
+          if (-not (Test-Path -LiteralPath $probe -PathType Leaf)) { throw "the probe copy is missing from $dir" }
+          & $probe | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "the probe does not run from $dir before the deny; the check would prove nothing" }
+          icacls $dir /deny '*S-1-1-0:(OI)(X)' | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'icacls could not deny execute' }
+          $probe2 = Join-Path $dir 'probe2.exe'
+          Copy-Item "$env:WINDIR\System32\whoami.exe" $probe2
+          foreach ($p in @($probe, $probe2)) {
+            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "the probe copy $p is missing" }
+            $denied = $false
+            try { & $p | Out-Null } catch {
+              $e = $_.Exception
+              if (($e.InnerException -is [System.ComponentModel.Win32Exception] -and $e.InnerException.NativeErrorCode -eq 5) -or $e.Message -match 'Access is denied') { $denied = $true }
+              else { throw "the probe $p failed, but not with access denied: $($e.Message)" }
+            }
+            if (-not $denied) { throw "a program still runs from $dir; the job would prove nothing" }
+          }
+          Remove-Item -LiteralPath $probe, $probe2
+          "TEMP=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "TMP=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Install with that temp folder
+        shell: bash
+        run: |
+          if [ -z "${TEMP:-}" ]; then echo "::error::TEMP is not set"; exit 1; fi
+          TMPDIR="$(cygpath -u "$TEMP")" || { echo "::error::cygpath could not convert TEMP"; exit 1; }
+          if [ -z "$TMPDIR" ] || [ ! -d "$TMPDIR" ]; then echo "::error::TMPDIR [$TMPDIR] is not a folder"; exit 1; fi
+          export TMPDIR
+          echo "TMPDIR=$TMPDIR"
+          bin/git-secret-guard install

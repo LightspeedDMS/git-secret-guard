@@ -6,6 +6,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../../support/lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../../support/lifecycle.sh"
 # shellcheck source=tests/integrations/desktop/desktop_git.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/desktop_git.sh"
+# shellcheck source=tests/support/noexec.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../support/noexec.sh"
 
 # ^ external the Desktop feature is Linux only; the install flows run the real scanners and Desktop's real bundled git where it exists
 if [ "$TEST_IS_WINDOWS" -eq 1 ]; then FILE_SKIP_REASON="GitHub Desktop on Linux"; fi
@@ -60,6 +62,8 @@ test_install_with_the_flag_links_desktop_and_a_desktop_commit_of_a_fake_token_is
     assert_contains "$OUT" "restart GitHub Desktop" "the output says Desktop must be restarted"
     assert_contains "$OUT" "not covered" "and that other ways of starting it are not covered"
     assert_contains "$OUT" "checked through" "and that the check ran with Desktop's own git"
+    assert_eq "$(noexec_left "$LC_STATE" 'gsg-desktop-check.*')" 0 "the check folder is gone from the state dir"
+    assert_eq "$(noexec_left "$SANDBOX/tmp" 'gsg-desktop-check.*')" 0 "and none is in TMPDIR"
     assert_contains "$(<"$DG_LAUNCHER_USER")" "core.hooksPath=$DG_HOOKS" "the launcher names the hooks directory"
     dg_repo linked || return 1
     printf 'k = "%s"\n' "$key" >a.txt || return 1
@@ -461,6 +465,8 @@ test_a_run_killed_during_the_check_leaves_wrappers_only_and_a_rerun_completes() 
     wait "$pid"
     status=$?
     assert_eq "$status" 143 "the run ended on the signal"
+    assert_eq "$(noexec_left "$LC_STATE" 'gsg-desktop-check.*')" 0 "the check folder went with the run"
+    assert_eq "$(noexec_left "$SANDBOX/tmp" 'gsg-desktop-check.*')" 0 "and none is in TMPDIR"
     assert_eq "$(grep -c -F 'it is the git GitHub Desktop bundles' "$SANDBOX/kill.out")" 1 "the unscanned warning is printed once on the way out: Desktop was not linked"
     rm -f -- "$SANDBOX/dg.stall" || return 1
     assert_file "$DG_HOOKS/pre-commit" "the wrappers were written before the check"

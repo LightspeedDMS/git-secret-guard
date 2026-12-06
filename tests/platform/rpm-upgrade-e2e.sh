@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -u
+# shellcheck source=tests/platform/e2e-builddir.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/e2e-builddir.sh"
+declare -F no_build_dir_in >/dev/null || exit 2
 # ^ external runs as a non-root user with sudo in a Rocky or Fedora container; every step is real (dnf, make, sudo, downloads); argument rocky or fedora
 # ^ security the fake credential is built at runtime from fragments and never printed; the output is checked for its absence before any of it is shown
 
@@ -225,7 +228,8 @@ rocky_upgrade() {
     check "the RPM git-core is the same version" test "$(rpm -q git-core)" = "$PKG_BEFORE"
     check "rpm -V git-core reports nothing" rpm_clean
     check "/usr/bin is untouched" test "$(usrbin_sums)" = "$SUMS_BEFORE"
-    check "no build directory is left in /tmp" test -z "$(find /tmp -maxdepth 1 -name 'gsg-git-build.*' | head -n 1)"
+    check "no build directory is left in /tmp" no_build_dir_in /tmp
+    check "nor in the state dir" no_build_dir_in "${XDG_STATE_HOME:-$HOME/.local/state}/git-secret-guard"
     check "a commit with a fake key is blocked and a clean one passes" blocked_commit git
     run "$GSG" install --upgrade-git </dev/null
     check "a rerun exits 0" rc_is 0

@@ -155,18 +155,49 @@ install_warn_old_git() {
 }
 
 # shellcheck disable=SC2329
+# ^ invariant $1 = the exit status (install_exit passes it), else $?; rc 1 = a gsg_exec_dir folder is left (named), the other steps keep their own reports
 install_cleanup() {
-    local rc=$?
+    local rc="${1:-$?}" bad=0
     gitup_abort_cleanup "$rc"
     # ^ invariant DG_WARN_HELD=1 = the report held back Desktop's warning for a link still to be made; the Desktop step clears it after a good link only
     if [ "${DG_WARN_HELD:-0}" -eq 1 ]; then
         DG_WARN_HELD=0
         install_warn_old_git "$DG_GIT"
     fi
-    if [ -n "${GSG_STAGE:-}" ]; then rm -rf -- "$GSG_STAGE"; fi
     if [ -n "${GITUP_BUILD_DIR:-}" ]; then gitup_source_cleanup; fi
+    # ^ invariant the one owner of every gsg_exec_dir folder (staging GSG_STAGE included); one it cannot remove is named
+    gsg_exec_cleanup || bad=1
     # ^ invariant GSG_SHARE_NEW is "" once the tree is renamed to the share dir => this never deletes the live share
     if [ -n "${GSG_SHARE_NEW:-}" ]; then rm -rf -- "$GSG_SHARE_NEW"; fi
+    return "$bad"
+}
+
+# ^ invariant the EXIT trap of install; a refusal or signal status stays, a failed cleanup or lock release makes 0 into 1
+# ^ order install_cleanup first (it reads the status), the lock release next, gsg_exec_prune last and only after a good release; the lock is in the state dir
+install_exit() {
+    local rc=$? bad=0
+    install_cleanup "$rc" || bad=1
+    if install_lock_drop "${GSG_UPDATE_LOCK:-}"; then gsg_exec_prune; else bad=1; fi
+    if [ "$rc" -eq 0 ] && [ "$bad" -eq 1 ]; then exit 1; fi
+}
+
+# ^ invariant rc 0 = no link at $1, a link naming another pid (an update parent's, another run's), or ours released; rc 1 = unreadable or still ours, named
+# ^ invariant the lock is ours only when its link reads $$ => a TERM inside the lock take still releases it; the same checked read runs before and after
+install_lock_drop() {
+    local lock="$1" owner pass
+    for pass in before after; do
+        if [ -z "$lock" ] || [ ! -L "$lock" ]; then return 0; fi
+        if ! owner="$(readlink -- "$lock")"; then
+            printf '%s: cannot read the update lock %s; remove it once no other run is active\n' "$GSG_NAME" "$lock" >&2
+            return 1
+        fi
+        if [ "$owner" != "$$" ]; then return 0; fi
+        if [ "$pass" = after ]; then
+            printf '%s: the update lock %s still names this run; remove it once no other run is active\n' "$GSG_NAME" "$lock" >&2
+            return 1
+        fi
+        AU_LOCK_HELD=1 autoupdate_lock_release || return 1
+    done
 }
 
 # ^ invariant always returns 1; the closing line of a staging refusal, true before and after a brew install
@@ -186,13 +217,34 @@ install_check_binary_sha() {
     return 1
 }
 
+GSG_STAGE_QUOTE_MAX_CHARS=200
+
+# ^ invariant rc 0 when the staged binary of TOOL ($1, index $2) exits 0 reporting its pinned version, as tools_has_version judges; else one message, rc 1
+# ^ why one run with its status and output kept, not a second probe for the message; a slow wrong binary delayed the refusal by a whole deadline
+# ^ external GNU timeout exits 126 when exec is denied (noexec mount, Windows execute deny); a binary of another machine goes to /bin/sh => bash 126, dash 127
+install_stage_check_version() {
+    local tool="$1" i="$2" bin out rc=0
+    bin="$GSG_STAGE/out/$(tools_binary_name "$tool")"
+    out="$("$INSTALL_TIMEOUT_BIN" "$GSG_VERSION_PROBE_SECONDS" "$bin" --version 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ] && tools_version_matches "$out" "${GSG_TOOL_VER[$i]}"; then return 0; fi
+    if [ "$rc" -eq 126 ]; then
+        printf '%s: the extracted %s cannot be executed from %s: the folder is on a filesystem mounted noexec, or the binary is not for this machine. Set XDG_STATE_HOME to a folder where programs can run\n' \
+            "$GSG_NAME" "$tool" "${GSG_STAGE//[[:cntrl:]]/?}" >&2
+        return 1
+    fi
+    out="${out:0:GSG_STAGE_QUOTE_MAX_CHARS}"
+    printf '%s: the extracted %s does not report version %s (it said: %s)\n' "$GSG_NAME" "$tool" "${GSG_TOOL_VER[$i]}" "${out//[^[:print:]]/?}" >&2
+    return 1
+}
+
 # ^ order every needed tool is downloaded, verified and version-checked before any file leaves the staging dir => a bad second tool installs nothing
 install_stage_tools() {
-    local i tool tarball out bin
+    local i tool tarball bin
     GSG_STAGE=""
     if [[ " ${GSG_TOOL_NEED[*]} " != *" 1 "* ]]; then return 0; fi
     install_require_curl || install_stage_refused || return 1
-    GSG_STAGE="$(mktemp -d)" || return 1
+    gsg_exec_dir gsg-stage || install_stage_refused || return 1
+    GSG_STAGE="$REPLY"
     mkdir -p -- "$GSG_STAGE/out" || return 1
     for i in "${!GSG_TOOL_NAMES[@]}"; do
         if [ "${GSG_TOOL_NEED[$i]}" -ne 1 ]; then continue; fi
@@ -202,11 +254,7 @@ install_stage_tools() {
         tools_extract_binary "$tarball" "$tool" "$GSG_STAGE/out" || install_stage_refused || return 1
         bin="$GSG_STAGE/out/$(tools_binary_name "$tool")"
         install_check_binary_sha "$tool" "$bin" "${GSG_TOOL_BSHA[$i]:-}" || install_stage_refused || return 1
-        if ! tools_has_version "$bin" "${GSG_TOOL_VER[$i]}" "$INSTALL_TIMEOUT_BIN"; then
-            out="$("$INSTALL_TIMEOUT_BIN" "$GSG_VERSION_PROBE_SECONDS" "$bin" --version 2>&1 | head -c 200)"
-            printf '%s: the extracted %s does not report version %s (it said: %s)\n' "$GSG_NAME" "$tool" "${GSG_TOOL_VER[$i]}" "${out//[^[:print:]]/?}" >&2
-            install_stage_refused || return 1
-        fi
+        install_stage_check_version "$tool" "$i" || install_stage_refused || return 1
     done
 }
 

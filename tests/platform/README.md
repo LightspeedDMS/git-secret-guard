@@ -5,6 +5,8 @@ Two kinds of file live here. `test_*.sh` files are run by `tests/run.sh` like an
 and `test_ubuntu_container.sh` (the PPA wrapper of `ubuntu-container.sh` over the apt module, which loads the gitup helper of `tests/support/`).
 The other scripts (`ubuntu-container.sh`, `rocky-container.sh`, `mac-linux.sh`, `wsl-ci.sh` and their phases) are the container and
 VM launchers that CI calls by path; `run.sh` does not run them ([platform-testing.md](../../docs/platform-testing.md)).
+`e2e-builddir.sh` is sourced by `apt-upgrade-e2e.sh` and `rpm-upgrade-e2e.sh`: a check for a leftover git build directory that fails
+on a missing or unlistable folder (tested in `tests/project/test_platform_noexec.sh`).
 
 - **Covers:** `lib/platform/`.
 - **Helpers owned:** none for the tests. The launchers are not helpers of the tests.

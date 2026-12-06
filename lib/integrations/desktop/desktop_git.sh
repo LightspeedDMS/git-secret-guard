@@ -283,7 +283,7 @@ desktop_git_rollback() {
 # ^ invariant $1 = 1 when the user asked (the check always runs), 0 for a refresh of a link; rc 1 = a step failed and the link was rolled back
 # ^ order the hooks directory is written before the check and the check runs before the launcher => the launcher only points at a checked directory
 desktop_git_apply() {
-    local asked="${1:-}" ver verified=""
+    local asked="${1:-}" ver verified="" work rc=0
     case "$asked" in 0 | 1) ;; *)
         printf '%s: internal error: desktop_git_apply needs 0 or 1, got [%s]\n' "$GSG_NAME" "$asked" >&2
         return 1
@@ -296,10 +296,19 @@ desktop_git_apply() {
         return 1
     }
     if [ "$asked" -eq 1 ] || [ "$DG_CHANGED" -eq 1 ] || [ ! -f "$DG_USER_LAUNCHER" ]; then
-        verified="$(desktop_git_check_run "$DG_HOOKS")" || {
+        # ^ why the folder made here, not inside the check; a folder made in the $(...) subshell is unknown to install_cleanup, a TERM left it (#101)
+        gsg_exec_dir gsg-desktop-check || {
+            printf '%s: cannot create a scratch directory for the GitHub Desktop check\n' "$GSG_NAME" >&2
             desktop_git_rollback
             return 1
         }
+        work="$REPLY"
+        verified="$(desktop_git_check_run "$DG_HOOKS" "$work")" || rc=1
+        gsg_exec_drop "$work" || rc=1
+        if [ "$rc" -ne 0 ]; then
+            desktop_git_rollback
+            return 1
+        fi
     fi
     desktop_git_launcher_write || {
         desktop_git_rollback

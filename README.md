@@ -55,7 +55,7 @@ the hook to your global git config. It refuses to replace an existing global `co
 `--replace-hooks-path`. Every flag and step: [docs/install.md](docs/install.md).
 
 **`--auto-update` is the recommended install** (Linux, macOS and Windows): an hourly job of your own user fetches this clone,
-fast-forwards it to the newest released tag and installs that, so keep the clone where it is: [how](docs/install.md#auto-update---auto-update-and-update).
+fast-forwards it to the newest released tag and installs that, so keep the clone where it is: [how](docs/auto-update.md#auto-update---auto-update-and-update).
 Where the job cannot run (WSL without systemd, no `systemctl`, `launchctl` or `schtasks`), install refuses before changing
 anything: run plain `install`, and run it again from a newer checkout to upgrade.
 
@@ -116,7 +116,7 @@ The full list: [docs/scan.md#limits](docs/scan.md#limits).
 | Doc | Covers |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | how the parts fit together: the commit path, the CLI, `lib/`, the trust model, the platforms |
-| [docs/install.md](docs/install.md) | install, upgrade, uninstall, `status`, the `core.hooksPath` takeover, GitHub Desktop on Linux |
+| [docs/install.md](docs/install.md) | install, upgrade, uninstall, `status`, the `core.hooksPath` takeover, GitHub Desktop on Linux; auto-update and signed releases: [docs/auto-update.md](docs/auto-update.md) |
 | [docs/scan.md](docs/scan.md) | how a scan runs, its output, the settings file, signals, Git LFS, the scan's limits |
 | [docs/exemptions.md](docs/exemptions.md) | `.secret-scan-ignore`, inline markers, betterleaks config, local switches |
 | [docs/doctor.md](docs/doctor.md) | the coverage report, its checks and exit status, the weekly timer |
@@ -124,7 +124,7 @@ The full list: [docs/scan.md#limits](docs/scan.md#limits).
 | [docs/smartgit.md](docs/smartgit.md) | using SmartGit with a git 2.54+ instead of its bundled git, and installing Git LFS |
 | [docs/platform-testing.md](docs/platform-testing.md) | how each platform is tested: containers, VMs, CI on real platforms, recorded results |
 | [docs/bypass-detection-scenarios.md](docs/bypass-detection-scenarios.md) | the bypass and detection scenario catalog and what the hook answers |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | development setup, running the tests, rules for changes, signing off commits ([DCO.txt](DCO.txt)) |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | development setup, running the tests, rules for changes, signing off commits ([DCO.txt](DCO.txt)); known oddities too rare to fix now: [docs/rarities.md](docs/rarities.md) |
 | [SECURITY.md](SECURITY.md) | how to report a vulnerability privately |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | how people working on the project treat each other, and how to report a problem privately |
 | [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) | the third-party components `install` downloads |
@@ -132,4 +132,4 @@ The full list: [docs/scan.md#limits](docs/scan.md#limits).
 ## License and maintainers
 
 Licensed under the terms in [LICENSE](LICENSE). Maintained by [jsbattig](https://github.com/jsbattig) (Lightspeed DMS) and
-[juanpio](https://github.com/juanpio). Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in a public issue.
+[juanpio](https://github.com/juanpio). Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in a public issue. Release tags are signed with the SSH release key `SHA256:DKB1cIwLk+isQU9zjk+Xu4vCaAgwljl91HCYw5oK7m4` ([verifying a release](docs/auto-update.md#signed-releases)).

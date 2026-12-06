@@ -198,6 +198,8 @@ paths_init() {
     # ^ coupled lib/autoupdate/autoupdate.sh writes the record on every update run and holds the lock for a whole run; install and uninstall take the same lock
     GSG_UPDATE_RECORD="$GSG_STATE_DIR/update"
     GSG_UPDATE_LOCK="$GSG_STATE_DIR/update.lock"
+    # ^ security the release key install recorded (#104); every update checks a tag with this file, never with the key file of the release itself
+    GSG_RELEASE_KEY_RECORD="$GSG_STATE_DIR/allowed_signers"
     GSG_UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     GSG_AGENT_DIR="$HOME/Library/LaunchAgents"
     GSG_AGENT_PLIST="$GSG_AGENT_DIR/$GSG_LAUNCHD_LABEL.plist"

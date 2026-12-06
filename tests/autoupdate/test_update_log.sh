@@ -282,25 +282,6 @@ test_a_rotation_that_cannot_happen_is_said_and_the_run_goes_on() {
 # ^ invariant UL_START_WAIT and UL_STOP_WAIT are only upper bounds of the polls; the signal goes out as soon as the stand-in has started
 UL_INSTALLER_SLEEP=8 UL_START_WAIT=40 UL_STOP_WAIT=40
 
-# ^ invariant ul_wait_until SECONDS CMD... polls CMD every tenth of a second; rc 1 = it still failed after SECONDS
-ul_wait_until() {
-    local i limit=$(($1 * 10))
-    shift
-    for ((i = 0; i < limit; i++)); do
-        if "$@"; then return 0; fi
-        sleep 0.1
-    done
-    return 1
-}
-
-# ^ why the state from ps, not kill -0; a child ended and not yet waited for is a zombie and still answers kill -0
-ul_gone() {
-    local state
-    state="$(ps -o stat= -p "$1" 2>/dev/null)" || return 0
-    state="${state//[[:space:]]/}"
-    [ -z "$state" ] || [ "${state:0:1}" = Z ]
-}
-
 # ^ invariant ul_signal_case SIGNAL RC runs a logged update in its own process group, held in the child install, and sends SIGNAL to the group
 # ^ why env --default-signal, not a plain env; a background job starts with SIGINT ignored, and a shell cannot trap a signal ignored at start
 ul_signal_case() {
@@ -312,13 +293,13 @@ ul_signal_case() {
     sbin="${sbin:-${TEST_SETSID:-setsid}}"
     "$sbin" env --default-signal=INT,HUP,TERM env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$LC_DATA/bin/git-secret-guard" update </dev/null >>"$LC_STATE/update.log" 2>&1 &
     pid=$!
-    ul_wait_until "$UL_START_WAIT" test -e "$SANDBOX/au-child.args" || {
+    lc_wait_until "$UL_START_WAIT" test -e "$SANDBOX/au-child.args" || {
         kill -KILL -- "-$pid" 2>/dev/null
         fail "the child install never started; setsid=[$sbin] executable=[$([ -x "$sbin" ] && echo yes || echo no)] env=[$(command -v env)] output of the update: [$(head -c 1500 "$LC_STATE/update.log" 2>&1 | tr '\n' '|')] $(ul_report)"
         return 1
     }
     kill "-$sig" -- "-$pid"
-    if ! ul_wait_until "$UL_STOP_WAIT" ul_gone "$pid"; then
+    if ! lc_wait_until "$UL_STOP_WAIT" lc_gone "$pid"; then
         fail "$sig did not end the logged update within $UL_STOP_WAIT s; left in its session: $(ps -o pid=,ppid=,stat=,args= -s "$pid" 2>&1 | cut -c1-110 | tr '\n' '|')"
         kill -KILL -- "-$pid" 2>/dev/null
         return 1

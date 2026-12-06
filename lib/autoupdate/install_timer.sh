@@ -230,11 +230,15 @@ install_update_no_checkout() {
     return 1
 }
 
-# ^ why only with a state dir, not always; the lock lives there, and with no state dir no update run of this user can exist to collide with
+# ^ invariant the early call needs a state dir; $1 = late (before the state, record and share writes) takes the lock on a first install too, once per run
 # ^ coupled lib/autoupdate/autoupdate.sh owns the lock; install_cleanup of lib/install/install_tools.sh stays first in the trap, it reads the exit status
 # ^ invariant the lock is released on every exit of install, also a refusal or a signal; the child install of an update run is let in by the lock
 install_update_lock() {
-    if [ ! -d "$GSG_STATE_DIR" ]; then return 0; fi
+    if [ "${1:-}" = late ]; then
+        if [ "$AU_LOCK_HELD" -eq 1 ] || [ "$AU_LET_IN" -eq 1 ]; then return 0; fi
+    elif [ ! -d "$GSG_STATE_DIR" ]; then
+        return 0
+    fi
     # ^ invariant autoupdate_lock_take names the cause on stderr (a live run, a directory in the way, no lock made); install stops
     if ! autoupdate_lock_take; then
         printf '%s: install did not get the update lock %s and stops here; run install again once no other run is active; %s\n' \

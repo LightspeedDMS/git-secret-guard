@@ -301,7 +301,7 @@ test_uninstall_disables_and_removes_the_units_before_the_share_dir() {
     : >"$SANDBOX/systemctl.log"
     gsg uninstall
     assert_rc 0 "uninstall"
-    assert_eq "$(systemctl_log)" $'--user disable --now '"$TIMER"$'\n--user daemon-reload' "disable first, a reload after the files are gone"
+    assert_eq "$(systemctl_log)" $'--user disable --now '"$TIMER"$'\n--user stop '"$SERVICE"$'\n--user daemon-reload' "disable, stop a started run, a reload after the files are gone"
     assert_no_file "$(unit_dir)/$TIMER" "timer removed"
     assert_no_file "$(unit_dir)/$SERVICE" "service removed"
     assert_no_file "$LC_DATA" "the share dir is removed too"

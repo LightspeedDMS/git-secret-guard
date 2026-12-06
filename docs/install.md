@@ -83,7 +83,7 @@ no terminal):
    files, a clone of another repository, a clone that is shallow, not on `main` or has changes to tracked files) is refused with exit 1
    before anything changes, and the message names the folder.
 3. Leaves the clone **full, on `main`, clean and at the newest release tag** (`vX.Y.Z` merged into `origin/main` whose `VERSION` is
-   exactly `X.Y.Z` and one newline, the rule of auto-update), by a fast-forward on an existing clone. That is exactly what [auto-update](#what-one-run-does) needs, so the hourly job
+   exactly `X.Y.Z` and one newline, the rule of auto-update), by a fast-forward on an existing clone. That is exactly what [auto-update](auto-update.md#what-one-run-does) needs, so the hourly job
    keeps following this clone. A clone with commits the tag does not have is refused.
 4. Runs `bin/git-secret-guard install --auto-update` (Windows `bin\git-secret-guard.cmd`) from the clone, with no other flag. A plain
    install sets up SmartGit and GitHub Desktop when present, so this one does too. Its questions (the git upgrade `[y/N]`) still reach
@@ -134,9 +134,10 @@ refusal named.
 | Scanners | `~/.local/bin/trufflehog` and `~/.local/bin/betterleaks` (`trufflehog.exe` and `betterleaks.exe` on Windows, where a missing `jq` is downloaded the same way as `jq.exe`). A tool that already reports the pinned version (`trufflehog` 3.99.2, `betterleaks` 1.9.0) is **kept**. Otherwise the platform tarball is downloaded from the vendor's GitHub release, its **SHA-256 is checked against `tools.lock`**, only the tool binary is extracted, and its `--version` is checked against the pin. A checksum mismatch deletes the download, installs nothing (neither scanner) and refuses. curl runs with `-q` as its first argument, so a `~/.curlrc` (proxy, protocol, output or `head` settings) cannot change a verified download. **A file already at that path that does not report the pinned version (your own build, a symlink, an older release) is never overwritten:** it is moved aside to `<tool>.gsg-replaced-<UTC stamp>` in the same directory (byte-identical, same mode), the output says where, and the state records the aside name with the SHA-256 of what install put in its place. Such a tool is never recorded as downloaded by install, so it is never "ours to delete". Install also records the SHA-256 of **every** file it places (`tools_placed` in the state), also on an empty path. On an upgrade that bumps the pins, a file that still has that hash is install's own and is **replaced in place** (no aside file, and a downloaded tool stays removable with `--remove-tools`); only a file install did not place is moved aside, and the first original ever moved aside is the one uninstall restores. The aside names and hashes are written to the state **before** the file is moved, so a failure afterwards (state write, second tool, share dir) cannot lose the original: a later uninstall, or a rerun of install, still finds it. |
 | Files | `hooks/`, `lib/`, `bin/`, `tools.lock`, `VERSION` copied to `${XDG_DATA_HOME:-~/.local/share}/git-secret-guard/` with every group and other write bit removed (a checkout on a WSL drive is mode 777), and an existing `desktop-hooks/` directory carried over (the new tree is built complete beside the old one and swapped in with two renames, old out, new in, so a commit during an upgrade runs the old or the new hook, never half of either; in the instant between the two renames the hook path is missing and a commit started then fails. If the second rename fails the previous tree is moved back; if that fails too, the message names where it is, `<share>.old.XXXXXX/previous`), plus the generated `settings` file with absolute `TRUFFLEHOG_BIN`, `BETTERLEAKS_BIN`, `JQ_BIN`, `SETSID_BIN`, `TIMEOUT_BIN`, the pinned `TRUFFLEHOG_VERSION` and `BETTERLEAKS_VERSION` (the hook prints them on a passing commit) and `SCAN_TIMEOUT_SECONDS=300` (the absolute `BASH_BIN`, the bash that ran install, on every platform, and on macOS also `GNUBIN_DIR`; the hook command is a check of that bash and an `exec` of it with the hook, so the script's shebang never picks the interpreter; an install from before this is upgraded by the next `install`, which an auto-update runs; on Windows `TASKKILL_BIN` in place of `SETSID_BIN`, and `JQ_BIN` names a small wrapper in the share dir whose shebang is the recorded bash (rewritten by every install; an install refuses a bash path with whitespace or over 100 characters there); with `--with-timer` or `--auto-update`, or a timer or auto-update the state records, also the absolute `SYSTEMCTL_BIN`, `LAUNCHCTL_BIN` on macOS, `SCHTASKS_BIN` on Windows for `--auto-update`). `settings` also records `BETTERLEAKS_RULE_SHA256`, the SHA-256 of the `lib/scan/betterleaks-rule.toml` the share holds (#26): the hook blocks the commit, `status` and `doctor` flag it, when that file no longer matches. Run from the installed copy, install keeps the recorded value only while the share's rule file still matches it; an edited file **refuses the install** (exit 1, nothing changed by this step: install from a checkout or a release; a git upgrade you accepted earlier in the same run may already have happened, as for the other refusals), and the first install after an upgrade from before this check records the file as it is on disk. `settings` is rewritten by every install. |
 | Global git config | `hook.git-secret-guard.event` twice, `pre-commit` (staged changes) and `commit-msg` (final staged changes, message and identity), and `hook.git-secret-guard.command=[ -f '<recorded bash>' ] && [ -x '<recorded bash>' ] || { <message>; exit 1; }; exec '<recorded bash>' '<installed hooks/secret-scan>'` (see [scan.md](scan.md#how-it-works) step 2), written with `git config --global --replace-all`. The event set is exactly those two, in that order, however often you run `install`: an old install that has `pre-commit` only gets the second, a stale or duplicate event is removed, and a set that is already exact is not rewritten (the file stays byte for byte as it was). The command stays single-valued. The command is the same form on every platform, so the hook runs under the recorded bash (4.4 or newer) whatever `PATH` the git client has; a relative bash is refused (nothing is written). On Windows both paths are in the mixed form `C:/Users/...`, the form native git keeps. |
-| CLI | `~/.local/bin/git-secret-guard` is a symlink to the installed copy. On Windows it is a small wrapper script instead, next to `git-secret-guard.cmd` for PowerShell and cmd. Install then prints `git-secret-guard: CLI: <folder>/git-secret-guard` and one `PATH:` line, and puts the folder on `PATH` where a new shell would not find the CLI otherwise. **Nothing is changed when the folder is already on `PATH`** (`PATH: <folder> is already on PATH; nothing was changed`; trailing slashes do not matter, nor case and the drive-letter spelling on Windows), and your own entry is never duplicated or reordered. **Linux:** no file is changed (most distributions add `~/.local/bin` themselves); when it is missing install says `PATH: <folder> is not on PATH (install changes no file on this platform); to run git-secret-guard by name, add this line to your shell startup file: export PATH="$HOME/.local/bin:$PATH"`. **macOS:** one marked block (`# begin git-secret-guard PATH`, that same `export` line, `# end git-secret-guard PATH`) is appended to `~/.zprofile` for zsh or `~/.bash_profile` for bash, the login shell of the account as `dscl` reports it (not `$SHELL`): `PATH: added a marked block to <file>`. A file that is a symbolic link, not a regular file of yours, over 1 MiB, holding a NUL byte, or already holding our marker without a record of ours is left alone, and so is any other login shell or one `dscl` cannot name: the `is not on PATH (<reason>); ...` line above is printed instead. **Windows:** the folder is appended to the `Path` of your Windows user (never the machine `Path`, no administrator rights; the registry type and every other entry stay as they were): `PATH: added <folder> to the user Path`; when that cannot be done the hint reads `add <folder as a Windows path> to the Path of your Windows user (System Properties, Environment Variables)`; details in [platforms.md](platforms.md#windows-git-for-windows). After a change a second line says `PATH: a shell opened before this install does not see the change; open a new one`; when the user `Path` already held the folder, install prints `PATH: the user Path already holds <folder>; nothing was changed` and no second line (`status` then names the folder as not on the `PATH` of that shell). **`--dont-change-path`** leaves `PATH` alone for that run (`... is not on PATH (--dont-change-path was given); to run ...`), and so does [the unattended install of auto-update](#what-one-run-does) (`the unattended install of update never changes PATH`). A change that fails is reported with its reason and the same hint (marked `▲` in a terminal, `•` for a refusal) and does not make install fail or undo anything else. What install adds is recorded in the state (`cli_path`) right before it is made, never earlier (an install that stops before that step leaves no record), and the earlier record or none comes back when nothing was written; `uninstall` removes exactly what is recorded ([Uninstall](#uninstall)). A file at that path that is not a symlink (on Windows: not the wrapper install writes, at either name) is refused before any change: `... exists and is not a symlink; remove it and run install again`. The CLI finds its share by following that link with `readlink` and `cd -P`, never `realpath` (macOS 12 has none), in at most 40 steps (39 links); a chain that does not end at a file exits 1 with `cannot resolve the location of this script`. |
-| Timer | Only with `--with-timer`: two systemd **user** units and `systemctl --user enable --now git-secret-guard-doctor.timer`, see [The weekly timer](doctor.md#the-weekly-timer). Without the flag no doctor unit is written, and `systemctl` is called only for `--auto-update` (when the state already records a timer, its own units or plist are only refreshed if their text changed, never enabled). On macOS the flag installs a LaunchAgent plist in `~/Library/LaunchAgents` and loads it with `launchctl bootstrap gui/<uid>`, see [the launchd section](doctor.md#the-weekly-timer-on-macos-launchd). Before any change the flag needs the systemd user manager (`systemctl --user show --property=Version`), on macOS the `gui/<uid>` launchd domain (`launchctl print gui/<uid>`; an SSH-only login has none), and install refuses without it, as for `--auto-update` ([the refusals](#auto-update---auto-update-and-update)). On Windows install refuses `--with-timer` before any change (`--with-timer needs systemd, which Windows does not have`): see [the Task Scheduler recipe](doctor.md#a-weekly-run-on-windows-task-scheduler). In WSL `--with-timer` needs systemd running and is refused before any change without it, see [WSL](platforms.md#wsl-windows-subsystem-for-linux). |
-| Auto-update | Only with `--auto-update` (Linux, macOS, Windows): one more scheduled job of your own user that runs `git-secret-guard update` hourly, two systemd **user** units enabled with `systemctl --user enable --now git-secret-guard-update.timer` on Linux, a LaunchAgent plist loaded with `launchctl bootstrap gui/<uid>` on macOS, one hourly Task Scheduler task on Windows (see [Auto-update on Windows](#auto-update-on-windows)), see [Auto-update](#auto-update---auto-update-and-update) (the per-platform table). Without the flag no job file is written (when the state already records auto-update, its own files are only refreshed if their text changed, never enabled). Refused before any change in WSL without systemd, when the systemd user manager or (macOS) the `gui/<uid>` launchd domain cannot be reached, and without `systemctl`, `launchctl` or `schtasks`. |
+| CLI | `~/.local/bin/git-secret-guard` is a symlink to the installed copy. On Windows it is a small wrapper script instead, next to `git-secret-guard.cmd` for PowerShell and cmd. Install then prints `git-secret-guard: CLI: <folder>/git-secret-guard` and one `PATH:` line, and puts the folder on `PATH` where a new shell would not find the CLI otherwise. **Nothing is changed when the folder is already on `PATH`** (`PATH: <folder> is already on PATH; nothing was changed`; trailing slashes do not matter, nor case and the drive-letter spelling on Windows), and your own entry is never duplicated or reordered. **Linux:** no file is changed (most distributions add `~/.local/bin` themselves); when it is missing install says `PATH: <folder> is not on PATH (install changes no file on this platform); to run git-secret-guard by name, add this line to your shell startup file: export PATH="$HOME/.local/bin:$PATH"`. **macOS:** one marked block (`# begin git-secret-guard PATH`, that same `export` line, `# end git-secret-guard PATH`) is appended to `~/.zprofile` for zsh or `~/.bash_profile` for bash, the login shell of the account as `dscl` reports it (not `$SHELL`): `PATH: added a marked block to <file>`. A file that is a symbolic link, not a regular file of yours, over 1 MiB, holding a NUL byte, or already holding our marker without a record of ours is left alone, and so is any other login shell or one `dscl` cannot name: the `is not on PATH (<reason>); ...` line above is printed instead. **Windows:** the folder is appended to the `Path` of your Windows user (never the machine `Path`, no administrator rights; the registry type and every other entry stay as they were): `PATH: added <folder> to the user Path`; when that cannot be done the hint reads `add <folder as a Windows path> to the Path of your Windows user (System Properties, Environment Variables)`; details in [platforms.md](platforms.md#windows-git-for-windows). After a change a second line says `PATH: a shell opened before this install does not see the change; open a new one`; when the user `Path` already held the folder, install prints `PATH: the user Path already holds <folder>; nothing was changed` and no second line (`status` then names the folder as not on the `PATH` of that shell). **`--dont-change-path`** leaves `PATH` alone for that run (`... is not on PATH (--dont-change-path was given); to run ...`), and so does [the unattended install of auto-update](auto-update.md#what-one-run-does) (`the unattended install of update never changes PATH`). A change that fails is reported with its reason and the same hint (marked `▲` in a terminal, `•` for a refusal) and does not make install fail or undo anything else. What install adds is recorded in the state (`cli_path`) right before it is made, never earlier (an install that stops before that step leaves no record), and the earlier record or none comes back when nothing was written; `uninstall` removes exactly what is recorded ([Uninstall](#uninstall)). A file at that path that is not a symlink (on Windows: not the wrapper install writes, at either name) is refused before any change: `... exists and is not a symlink; remove it and run install again`. The CLI finds its share by following that link with `readlink` and `cd -P`, never `realpath` (macOS 12 has none), in at most 40 steps (39 links); a chain that does not end at a file exits 1 with `cannot resolve the location of this script`. |
+| Timer | Only with `--with-timer`: two systemd **user** units and `systemctl --user enable --now git-secret-guard-doctor.timer`, see [The weekly timer](doctor.md#the-weekly-timer). Without the flag no doctor unit is written, and `systemctl` is called only for `--auto-update` (when the state already records a timer, its own units or plist are only refreshed if their text changed, never enabled). On macOS the flag installs a LaunchAgent plist in `~/Library/LaunchAgents` and loads it with `launchctl bootstrap gui/<uid>`, see [the launchd section](doctor.md#the-weekly-timer-on-macos-launchd). Before any change the flag needs the systemd user manager (`systemctl --user show --property=Version`), on macOS the `gui/<uid>` launchd domain (`launchctl print gui/<uid>`; an SSH-only login has none), and install refuses without it, as for `--auto-update` ([the refusals](auto-update.md#auto-update---auto-update-and-update)). On Windows install refuses `--with-timer` before any change (`--with-timer needs systemd, which Windows does not have`): see [the Task Scheduler recipe](doctor.md#a-weekly-run-on-windows-task-scheduler). In WSL `--with-timer` needs systemd running and is refused before any change without it, see [WSL](platforms.md#wsl-windows-subsystem-for-linux). |
+| Auto-update | Only with `--auto-update` (Linux, macOS, Windows): one more scheduled job of your own user that runs `git-secret-guard update` hourly, two systemd **user** units enabled with `systemctl --user enable --now git-secret-guard-update.timer` on Linux, a LaunchAgent plist loaded with `launchctl bootstrap gui/<uid>` on macOS, one hourly Task Scheduler task on Windows (see [Auto-update on Windows](auto-update.md#auto-update-on-windows)), see [Auto-update](#auto-update---auto-update-and-update) (the per-platform table). Without the flag no job file is written (when the state already records auto-update, its own files are only refreshed if their text changed, never enabled). Refused before any change in WSL without systemd, when the systemd user manager or (macOS) the `gui/<uid>` launchd domain cannot be reached, and without `systemctl`, `launchctl` or `schtasks`. |
+| Release key | The key file of the tree (`lib/install/allowed_signers`, one or more ed25519 lines) is read before any change; a release tag at HEAD is checked against it (with `--signing-key-fingerprint`, against the pinned key alone), and the pin against its fingerprints, both refusing before any change. An install with auto-update needs a working `ssh-keygen` and refuses before any change without one. After the state, the key is recorded in `allowed_signers` of the state dir: [Signed releases](auto-update.md#signed-releases). |
 | State | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/state` (mode 600 in a 700 directory): version, the previous `core.hooksPath` (or `unset`), which tools install itself downloaded, the backup path, the originals it moved aside (`tools_replaced`), the SHA-256 of every file it placed (`tools_placed`), `timer_installed` (`yes` or `no`), `auto_update` (`yes` or `no`), `source_checkout` (the real path of the git checkout install last ran from, empty when it never ran from one) and `cli_path` (what install added to `PATH`: empty, `macos-block <created 0|1> <no final newline 0|1> <file>` or `windows-user-path <text>`; see the CLI row and [the maintainer notes](#maintainer-notes)). |
 | Last | The summary (`installed git-secret-guard <x.y.z>`, the hook command, one line per tool: downloaded or kept), the `CLI:` and `PATH:` lines (and the WSL notice, see [WSL](platforms.md#wsl-windows-subsystem-for-linux)), then the timer, auto-update, [SmartGit](#smartgit---dont-configure-smartgit-and-restore-smartgit) and [GitHub Desktop](#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git) steps. All four run even when one fails, and any failure makes the exit status 1; the hook is installed by then. A SmartGit or Desktop refusal in a plain install is a notice, not a failure ([exit status per mode](#exit-status-of-the-smartgit-and-github-desktop-steps)). |
 
@@ -238,321 +239,9 @@ of install made it). `status` keeps its `MISMATCH` and `doctor` its PROBLEM for 
 
 ## Auto-update: `--auto-update` and `update`
 
-An install is a copy: it does not move when the checkout it came from does. On a development machine a second user's install
-was found several releases behind the checkout. `install --auto-update` (Linux, macOS and Windows) adds an hourly job of your own user that
-keeps your install at the newest **released tag** of the checkout it was installed from.
-
-```bash
-/path/to/checkout/bin/git-secret-guard install --auto-update   # from the checkout the install is to follow
-git-secret-guard update                                      # one cycle by hand: the command the timer runs
-cat ~/.local/state/git-secret-guard/update                   # what the last run decided
-journalctl --user -u git-secret-guard-update.service         # Linux: the output of every run
-systemctl --user list-timers git-secret-guard-update.timer   # Linux: when it runs next
-cat ~/.local/state/git-secret-guard/update.log               # macOS: the output of every run, each line stamped with its UTC time
-```
-
-`install --auto-update` does the normal install and then:
-
-- **Records** `auto_update=yes` and `source_checkout=<the real path of the checkout>` in the state, before the units are
-  written. Every install run from a checkout (a directory with a `.git`) records `source_checkout`, with or without the
-  flag; one run from a copy that is no checkout (the installed copy, a tag export) keeps the recorded one. Whenever
-  auto-update is on and the recorded checkout changes, also on the first `--auto-update`, install prints
-  `auto-update now follows <path>`.
-- **Writes one scheduled job of its own** (the table below): two systemd user units on Linux, one LaunchAgent plist on macOS (on Windows a Task Scheduler task, below). Both
-  run exactly `"<share>/bin/git-secret-guard" update`, with the `PATH` of the git install found first, then the directories of the recorded tools (see the table), and the same variables as
-  [the weekly doctor job](doctor.md#the-weekly-timer) plus the test knob. Every job file carries a marker line, and only files
-  with it are ever rewritten, unloaded or removed. Then it enables the job and prints
-  `auto-update timer enabled (<job file>); read its output with: <command>`. The absolute path of `systemctl` (`launchctl` on
-  macOS) goes into the settings file as `SYSTEMCTL_BIN` (`LAUNCHCTL_BIN`; `SCHTASKS_BIN` on Windows).
-- **Prints the linger hint** on Linux only, and does not act on it, see [Linger](#linger).
-- **On Windows** a Task Scheduler task takes the place of the two systemd units and of the linger hint, see [Auto-update on Windows](#auto-update-on-windows).
-
-| | Linux | macOS |
-|---|---|---|
-| Job files | `git-secret-guard-update.service` (one-shot, `TimeoutStartSec=1h`) and `git-secret-guard-update.timer` (`WantedBy=timers.target`) in `${XDG_CONFIG_HOME:-~/.config}/systemd/user/` | `com.lightspeeddms.git-secret-guard.update.plist` in `~/Library/LaunchAgents`, label `com.lightspeeddms.git-secret-guard.update` (the doctor agent's label with `.update` for `.doctor`) |
-| Marker | first line `# generated by git-secret-guard install --auto-update; uninstall removes this file` | line 3 `<!-- generated by git-secret-guard install auto-update; uninstall removes this file -->` (an XML comment holds no double hyphen) |
-| Schedule key | `OnBootSec=5min`, `OnUnitActiveSec=1h` | `StartInterval` 3600, `RunAtLoad` true |
-| First run | right after enable when the machine has been up for 5 minutes, else 5 minutes after boot; then every hour | when the agent is loaded (at install and at each login); then every hour |
-| Test knob | `GSG_TEST_UPDATE_INTERVAL_SECONDS=<n>` gives `OnUnitActiveSec=<n>s` | the same knob gives `StartInterval` `<n>` |
-| PATH of the job | the same on both: the git directory, the directories of the recorded `jq`, `setsid` and `timeout` (and `bash` on macOS) once each, then `/usr/local/bin:/usr/bin:/bin`; with the tools in those directories the text is what it always was | |
-| Enabled with | `systemctl --user enable --now git-secret-guard-update.timer` | `launchctl bootstrap gui/<uid> <plist>`, a loaded agent booted out first |
-| Output of a run | the journal: `journalctl --user -u git-secret-guard-update.service` | `update.log` in the state dir: `cat <state dir>/update.log`; runs are appended, each starts with a line `<UTC time> git-secret-guard: update: run started, <version> is installed` and the lines of the run carry their time (not the few bash prints before the update starts, such as a failure to start; [maintainer notes](autoupdate-maintainer.md#maintainer-notes-auto-update)); a log over 1 MiB becomes `update.log.1` before the next run (one earlier file is kept) |
-| Linger | yes: the hint at install, a warning in `doctor` ([Linger](#linger)) | none, the agent belongs to the login session |
-| Refused before any change | WSL without systemd; no `systemctl`; user manager not reachable | no `launchctl`; `gui/<uid>` domain not reachable (an SSH-only login) |
-
-`--auto-update` and `--with-timer` are independent: each has its own job files and its own marker line, and neither implies
-the other. A later plain `install` keeps `auto_update=yes`, rewrites a job file only when it is ours and its text changed (it
-then says to run `systemctl --user daemon-reload`, or names the `launchctl bootout` and `bootstrap` commands), enables nothing
-and never calls the manager. If enabling fails, install says `could not enable <timer unit or label> (<systemctl or launchctl> exit <n>); the hook is installed and scanning; fix the cause and run install --auto-update again`
-and exits 1; the state already says `auto_update=yes`, so `uninstall` still removes the job.
-
-`status` and `doctor` report all platforms the same way, from files only: the interval is the schedule key of the job file
-(`every 1h`, `every <n>s` under the test knob; a missing or foreign file gives `interval unknown, <file> is missing or not
-ours`; on Windows the job file is the wrapper `update-task.cmd`, ours by its marker line, and the interval is the fixed hour), doctor's timer-inactive problem checks that every job file is ours and the schedule key is there (on Linux also the
-`timers.target.wants` link), and the age check falls back to the modification time of the schedule file and points at the
-output of a run. They read the files, not the manager's loaded state: none of `systemctl`, `loginctl`, `launchctl` and `schtasks` is run,
-so a job the user stopped by hand is noticed only when its record goes stale. The linger warning is the one Linux-only item (neither macOS nor Windows has it).
-
-**Refusals, before any change** (exit 1, each message says `nothing was changed`, or names the only change of the run, such
-as the Homebrew install of bash on a Mac that had only the system bash; they are decided before the git
-upgrade offers, and the unit checks are repeated with the final git after an upgrade you accepted, where the message says
-what that upgrade changed). The manager is probed once per install: with `--with-timer` and `--auto-update` together the
-`--with-timer` probe runs and its refusal names that flag; a plain install over a recorded timer or auto-update runs no probe:
-
-| Case | Message |
-|---|---|
-| WSL without systemd | the `--with-timer` text naming `--auto-update`, see [WSL](platforms.md#wsl-windows-subsystem-for-linux); on WSL 1 it ends `install without --auto-update and run git-secret-guard update by hand` |
-| No `systemctl` on `PATH` (`launchctl` on macOS) | `systemctl is required for --auto-update but was not found on PATH` |
-| A file at an update unit or plist path that install did not write (also one with the doctor marker) | `<path> exists and was not written by git-secret-guard; move it away and run install again` |
-| A path or variable a unit cannot carry (a quote, a backslash, `%`, `$`, a control character; a relative `GIT_CONFIG_GLOBAL`) | as for `--with-timer` |
-| Your systemd user manager does not answer `systemctl --user show --property=Version` (an error, or no answer within 30 seconds) | `--auto-update needs your systemd user manager, and it cannot be reached (systemctl --user exit <n>: <its first line>)`, or with `(systemctl --user gave no answer within 30 seconds)`, then `; log in with a full session, or have loginctl enable-linger run for your user, then run install --auto-update again` |
-| macOS: `launchctl print gui/<uid>` fails (no login to the Mac's desktop, for example an account that only logs in over SSH) | `--auto-update needs the launchd domain gui/<uid> of a login to this Mac's desktop, and it cannot be reached (launchctl print gui/<uid> exit <n>: <its output on one line>); an SSH-only login has no such domain; log in to the desktop as this user, then run install --auto-update again` |
-| `--with-timer`: the same user manager probe fails (the weekly doctor timer needs the manager as the updater does) | `--with-timer needs your systemd user manager, and it cannot be reached (systemctl --user exit <n>: <its first line>)`, or with `(systemctl --user gave no answer within 30 seconds)`, then `; log in with a full session, or have loginctl enable-linger run for your user, then run install --with-timer again` |
-| `--with-timer` on macOS: the same `launchctl print gui/<uid>` fails | `--with-timer needs the launchd domain gui/<uid> of a login to this Mac's desktop, and it cannot be reached (launchctl print gui/<uid> exit <n>: <its output on one line>); an SSH-only login has no such domain; log in to the desktop as this user, then run install --with-timer again` |
-| macOS, `--with-timer` or `--auto-update`: `id -u` fails before the domain probe | `<flag> needs the launchd domain gui/<uid> of a login to this Mac's desktop, and the user id cannot be read (id -u failed)` |
-| No checkout is recorded and the installer does not run from one | `--auto-update needs a git checkout of git-secret-guard to follow: none is recorded and <dir> is not one; run install --auto-update from the checkout` |
-
-### Owner and follower
-
-The role is decided on every run from the two paths alone: you are the **owner** when your user owns both the checkout
-directory and its `.git` directory, and a **follower** otherwise. Nothing records the role and no user acts for another:
-there is no root service and no `sudo`, each user's timer runs `update` as that user.
-
-On Windows "owns" is git's own answer, not `[ -O ]`, which is true for a checkout of any account under MSYS (probed with Guest, SYSTEM and
-half-owned repositories): the owner is a user for whom `git -c safe.directory= -C <checkout> rev-parse --git-dir` succeeds, that is, the
-checkout and its `.git` belong to that user (or to the Administrators group, as git itself accepts for an elevated user). Anyone else is a
-follower. A `safe.directory=*` of your own config cannot make another account's checkout yours.
-
-- The **owner** fetches `origin` and fast-forwards the checkout to the newest released tag, then installs.
-- A **follower** never fetches, merges or writes to the checkout. It reads it with `git rev-parse`, `git show` and
-  `git archive`, each with `-c safe.directory=<the recorded checkout>` on the command line (the exact path, never `*`, never
-  written to a config file), and installs only its own copy. It therefore gets a new release on its first run after the
-  owner's run has moved the checkout.
-
-A checkout whose `.git` is a file (a linked worktree or a submodule) is recorded by install and skipped by every `update`
-(`not-a-plain-checkout`).
-
-### What one run does
-
-1. With `auto_update` not `yes` (or nothing installed) `update` prints `git-secret-guard: auto-update is off`, takes no
-   lock, writes no record and exits 0.
-2. It takes [the update lock](#the-update-lock); a live holder is the skip `locked`.
-3. The recorded checkout must exist and have a `.git` directory, and the installed version (the state's and the installed
-   copy's `VERSION`) must be `x.y.z`; this is judged before any fetch.
-4. **Owner only.** In this order, the first that holds names the skip: a shallow repository (`shallow`), no `origin` remote
-   (`no-origin`), `HEAD` not on `refs/heads/main` (`not-on-main`), changes to tracked files (`dirty`; untracked files do
-   not count). Then one bounded fetch (120 seconds, no terminal, `GIT_TERMINAL_PROMPT=0`) of `origin`'s `main` and its `v*`
-   tags, never forcing a tag: a failure is `fetch-failed`. A tag moved on `origin` is such a failure (git rejects it, the
-   local tag stays), every hour until the local tag is corrected by hand.
-5. **Owner only.** The target is the highest **valid** tag that still needs installing. A tag is valid when its name is
-   `vX.Y.Z` (digits only), it is merged into `origin/main`, and the `VERSION` file at the tag says `X.Y.Z`. Signed tags are
-   not required. None: the result is `current`, and commits on `origin/main` that no tag covers are never merged. If `HEAD`
-   is not an ancestor of the tag (local commits, or a checkout pulled past it), the skip is `ahead-of-tag`. Otherwise
-   `git merge --ff-only` moves the checkout to the tag's commit: no merge commit, `HEAD` ends exactly at the tag and never
-   past it, and the owner's own git hooks run as in any merge.
-6. **Every user.** `X` is read from git (`HEAD:VERSION`), never from the work tree. `HEAD` must be the commit of tag `vX`,
-   or the skip is `not-at-tag` (the owner is mid-way, or `HEAD` is past a tag). `X` needs installing when it is newer than
-   the version the state records **or** newer than the installed copy's `VERSION` (an install that failed while copying
-   leaves the two apart); otherwise the result is `current`.
-7. The tag is exported with `git archive` into a private directory in the state dir, and the installer **of that export**
-   runs as a child: `install` with no flags and no input, for at most 30 minutes. It can therefore never upgrade git, take
-   over the system git or replace a `core.hooksPath`, and it never changes `PATH` (its `PATH:` line says `the unattended install of update never changes PATH`,
-   and the line is in the child's output; a person's own `install` adds the entry). The result is `updated` only when the child exits 0 **and** the
-   installed `VERSION` is `X`; anything else is `failed` with `install-failed`, the previous copy stays live (a commit with a
-   secret is still blocked) and the next run tries again. There is no backoff.
-   The child does set up SmartGit and GitHub Desktop as a plain install does: it can edit SmartGit's `preferences.yml`
-   (backup and manifest first) and, on Linux, write the Desktop hooks directory and launcher entry. Having no terminal, it
-   never starts a package manager (a missing Git LFS is a notice naming the command) and refuses the SmartGit Flatpak (no
-   sandbox consent). A refusal, a running SmartGit for example, is a notice in the output of that run (the journal on
-   Linux, `update.log` on macOS and Windows) and does not fail the child, so the run is `updated` and the following runs
-   are `current`: the step is tried again by the next install only, the one of the next release or one you run. Of these
-   steps only an undo that did not finish, or a failed refresh of an existing Desktop link, fails the child (`install-failed`).
-8. The record is written, one line is printed (`update: updated 1.0.0 -> 1.1.0`, `update: current, 1.0.0 is installed`,
-   `update: skipped (dirty):  M lib/cli/usage.md`; a failure goes to stderr), and the lock is released. The installer's own
-   output and git's error lines are in the journal too.
-
-**Exit status of `update`.** 0 for `current`, `updated` and `skipped` (a skip is a decision, not an error; the unit is not
-shown as failed); 1 for `failed`, and when the record cannot be written or the lock not released; 2 for a usage error
-(`update` takes no arguments); 129, 130 or 143 when a signal stopped it (no record is written then; a signal during the
-child install is acted on only when that install returns or times out).
-
-### The update record
-
-`${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/update` (mode 600) is replaced by every run that gets past step 1,
-skips included, by renaming a temp file over it; the `state` file is never written by `update` itself. `status` and `doctor`
-judge its age by one rule ([doctor.md](doctor.md#machine-checks)). While the job file's interval is known, `status` shows a recent record as
-the `last check:` line; a record past the limit, or one it cannot judge, appears only in the `update job:` WARNING that takes that line's place,
-with its `checked_at` when the record was read (a clock that cannot be read or a record that cannot be read gives no time). With the interval
-unknown, nothing is judged and any readable record is shown as `last check:`, whatever its age ([status](#status-and-version)).
-
-```
-checked_at=2026-11-15T17:00:04Z
-role=owner
-result=updated
-reason=
-detail=
-from=1.0.0
-to=1.1.0
-```
-
-| Key | Value |
-|---|---|
-| `checked_at` | when the record was written, UTC |
-| `role` | `owner` or `follower`; empty when the run ended before the checkout could be judged |
-| `result` | `updated`, `current`, `skipped` or `failed` |
-| `reason` | one word from the table below; empty for `updated` and `current`, and for a `failed` the list has no word for |
-| `detail` | one line, control characters replaced by `?`, at most 160 characters: git's or the installer's first error line, or a sentence of ours |
-| `from` | the `VERSION` of the installed copy when the run started |
-| `to` | the version aimed at, empty when the run ended before one was known |
-
-| `reason` | `result` | Means | Who |
-|---|---|---|---|
-| `locked` | skipped | another `update`, `install` or `uninstall` of this user holds the lock | all |
-| `checkout-missing` | skipped | no checkout is recorded, or it is gone or has no `.git` | all |
-| `not-a-plain-checkout` | skipped | `.git` is not a directory (a worktree or a submodule), the detail reads `<co>/.git is not a directory or no repository`; on Windows also a directory git does not take as a repository (an empty or damaged `.git`) | all |
-| `bad-version` | skipped | the state's version, the installed `VERSION` or `VERSION` at `HEAD` is not `x.y.z` (`1.0.0-rc2`), or `HEAD:VERSION` cannot be read | all |
-| `shallow` | skipped | the checkout is a shallow clone | owner |
-| `no-origin` | skipped | there is no `origin` remote | owner |
-| `not-on-main` | skipped | `HEAD` is detached or on another branch | owner |
-| `dirty` | skipped | tracked files are changed or staged; the detail is the first `git status` line | owner |
-| `fetch-failed` | skipped | the fetch failed or ran out of time; the detail is git's first error line | owner |
-| `ahead-of-tag` | skipped | `HEAD` is not an ancestor of the target tag | owner |
-| `not-at-tag` | skipped | `HEAD` is not the commit of the tag its `VERSION` names | all |
-| `install-failed` | failed | the export failed, the child install exited non-zero, or it exited 0 and the installed `VERSION` is not the target | all |
-| (empty) | failed | a git command that should not fail did (`merge --ff-only`, `merge-base`, `status`, `tag`), `HEAD` is not at the tag after the fast-forward, the settings, `timeout` or `setsid` are unusable, or the lock could not be made; the detail says which | all |
-
-After every skip the installed copy, the checkout's `HEAD` and work tree and the `state` file are as they were. A failed
-fetch can still have moved `refs/remotes/origin/main` (observed with a rejected tag).
-
-### The update lock
-
-`update.lock` in the state dir is a symbolic link named after the pid of its holder, held for a whole run. `update` makes
-one attempt and never waits: a live holder is the skip `locked`, and so is a directory (or a link to one) at the lock
-path (detail `a directory, not a lock, is at <path>`; move it away, nothing is created inside it). A lock whose holder
-is dead, or that is older than 120 minutes, is taken over. `install` (once a state dir exists) and `uninstall` take the
-same lock, so a hand install during an update run is refused (`install did not get the update lock <path> and stops here; run install again once no other run is active`),
-and so is an uninstall. Only the child install of the run that holds the lock is let in.
-
-### Auto-update on Windows
-
-On Windows (Git for Windows bash) `install --auto-update` registers one hourly **Task Scheduler** task of your own user in place of the
-systemd units, and the rest is the same: the cycle above, the update record, the lock, `status` and `doctor`.
-
-```bash
-bin/git-secret-guard install --auto-update           # from the checkout; Git Bash
-git-secret-guard update                              # one cycle by hand (cmd and PowerShell: git-secret-guard.cmd update)
-schtasks /Run /TN git-secret-guard-update            # one cycle through the task (only while you are logged on, see below)
-type %USERPROFILE%\.local\state\git-secret-guard\update.log   # the output of the runs, each line stamped with its UTC time (cmd)
-```
-
-- **The task** is `git-secret-guard-update`, created with `schtasks /Create /TN git-secret-guard-update /SC HOURLY /TR "<wrapper>" /F`.
-  `/F` is always given (without it schtasks asks a question). The task has no password and no elevation: it runs as you, **only while you
-  are logged on**, the Windows counterpart of [Linger](#linger). Task Scheduler's defaults also apply (no start on battery power).
-- **What install prints.** On Windows the `auto-update timer enabled` line is replaced by two:
-  `auto-update task registered (git-secret-guard-update, every hour); its output goes to <state dir>/update.log` and
-  `the task runs only while you are logged on`.
-- **The first scheduled run is one hour after install.** The task's trigger starts at the minute of the install and repeats every hour;
-  `schtasks /Query /TN git-secret-guard-update /V /FO LIST` shows the `Next Run Time`.
-- **With nobody logged on nothing runs, and for the first hours nothing says so** (measured on Windows Server 2019 with the real Task Scheduler,
-  [platform-testing.md](platform-testing.md#auto-update-through-the-real-task-scheduler)). `schtasks /Run /TN git-secret-guard-update` still answers
-  `SUCCESS: Attempted to run the scheduled task "git-secret-guard-update".` and exits 0, but the task is not started: its `Last Run Time` and
-  `Last Result` do not change and no `update.log` is written. A trigger time is skipped the same way (seen with a replaced trigger). 13 minutes
-  after such an install `status` still showed `ok` and no `last check:` line, and `doctor` `ok` with `no update run is recorded yet`, both with
-  exit 0. Doctor's age rule (no run recorded and the wrapper older than 3 × the interval + 1h, [doctor.md](doctor.md#machine-checks)) is there to
-  report such a task as `timer inactive`, and `status` now applies the same rule (`last check: no update run is recorded yet` inside the
-  limit, then `auto-update: installed` and an `update job:` WARNING); these runs did not last long enough to see it. A run that happened is known by its lines in
-  `update.log` and by the record's time in `status`, in its `last check: <UTC time> <result>` line or, once that time is past the limit, in
-  its `update job: the last check was at <UTC time>, ...` WARNING; while the log and the record are both missing there is no evidence of a
-  run (an old run whose log and record were removed looks the same), not a proof that none happened. A login over ssh with
-  a key is not a logon in this sense, so the task of a machine reached only that way never runs.
-- **This is an accepted limit on Windows, not a bug to be fixed.** The task is not registered with a logon type that runs without a session
-  (that would need a stored password, or a logon type a standard user may not be allowed to set). On a machine that nobody
-  logs on to, update by hand from any session, an ssh one included: `git-secret-guard update` (cmd and PowerShell:
-  `git-secret-guard.cmd update`). Or log on at the console now and then: the next hourly run then moves the install to the newest release.
-- **The action is a wrapper**, `update-task.cmd` in the state dir, because a task runs no shell. It sets `HOME` (the logon profile's may differ, and the child install writes the CLI link under it), the XDG variables and
-  `GIT_CONFIG_GLOBAL` this install ran with, runs `"<Git for Windows>\bin\bash.exe" "<share>/bin/git-secret-guard" update` and
-  appends both streams to `update.log` beside it. After the run a line of `cmd` moves a log over 1 MiB to `update.log.1` (one earlier file is kept,
-  an older one is replaced), so the log never grows without bound; the wrapper exits with the status of `update` either way. `update` itself stamps the lines of its output with its UTC time and starts a run with
-  a line `<UTC time> git-secret-guard: update: run started, <version> is installed` (lines bash prints before `update` starts carry no time; see the
-  [maintainer notes](autoupdate-maintainer.md)). A directory at `update.log.1` defeats the rotation (`cmd`'s `move` would put the log inside it): remove it. A wrapper of an earlier install overwrote the log of the last run; the
-  child install of the update that brings this version rewrites it (a plain install does too). The
-  wrapper lives in the state dir, not in the share: a running wrapper would hold the share directory. Line 2 is the marker
-  `rem generated by git-secret-guard install --auto-update; uninstall removes this file`; only a file with it is ever rewritten or removed. Line 3 is `setlocal DisableDelayedExpansion`, so a `!` in a path survives a cmd with delayed expansion on; a wrapper of an earlier install lacks it and a plain install writes it again.
-- **`GSG_TEST_UPDATE_INTERVAL_SECONDS` is ignored.** `/SC HOURLY` cannot express seconds, so install announces
-  `GSG_TEST_UPDATE_INTERVAL_SECONDS is ignored on Windows; the update task runs every hour` on stderr and the schedule stays hourly.
-- **Refusals, before any change** (in addition to the ones above): no `schtasks` on `PATH`; a task named `git-secret-guard-update` that
-  does not run our wrapper; a file at the wrapper path without the marker; a task action longer than the 261 characters `schtasks /TR`
-  takes (shorten the state dir with `XDG_STATE_HOME`); a path or variable the wrapper cannot carry (a quote or a control character).
-  `--with-timer` stays refused on Windows, and `--auto-update` stays independent of it.
-- **A plain install** over a recorded auto-update rewrites the wrapper when it is ours and its text changed, and never calls `schtasks`.
-- **`status` and `doctor` run no `schtasks`.** They read files: the wrapper and its marker (the interval is always `1h`), the update
-  record and its age, and the age of the wrapper when no run is recorded. A missing or foreign wrapper is the timer-inactive problem; its fix is `install --auto-update` (a foreign file is to be moved away first), and only the age
-  findings name `update.log`. There is no linger warning on Windows.
-- **`uninstall`** deletes the task (`schtasks /Delete /TN git-secret-guard-update /F`, with the `SCHTASKS_BIN` of the settings) only when it
-  runs our wrapper, then removes the wrapper, the log and `update.log.1`, the record and the state dir. A task or wrapper that is not ours is named and left; a
-  refused delete keeps everything for a rerun. A task you deleted yourself is not an error. Real `schtasks` exits 1 both for a missing task
-  and for a failed query, so the task is looked up in the list of all tasks (`/Query /FO CSV /NH`, which succeeds while Task Scheduler
-  answers) by its exact name. When that list cannot be read, `install` refuses before any change (`could not ask Task Scheduler whether the
-  task ... exists`) and `uninstall` keeps the wrapper, the share dir and the state and exits 1.
-
-### Linger
-
-A systemd user manager, and with it the timer, runs only while the user has a session. Install prints
-
-```
-git-secret-guard: the updater runs only while you have a session; to keep it running after you log out, run: loginctl enable-linger
-```
-
-and never runs `loginctl` itself. Without linger an install is not updated while its user is logged out. Where no user
-manager answers at install time, `install --auto-update` refuses with the "cannot be reached" message above.
-
-### The two-checkout setup
-
-On a development machine keep **two checkouts**: one you work in, and one used **only to run the installer**
-(`install --auto-update` from it, by every user who is to follow it). The updater needs its checkout on `main`, clean and
-never ahead of the tags: a work checkout on a branch, with edits or with local commits answers `not-on-main`, `dirty` or
-`ahead-of-tag` every hour and nothing is updated. Do not `git pull` the installer checkout by hand either: a `HEAD` past the
-last tag makes every follower skip with `not-at-tag`, and the owner with `ahead-of-tag`, until a newer tag exists. The
-updater moves it itself, to tags only.
-
-Other users need read access to the checkout and its `.git` (and search permission on the directories above it). They run
-its `bin/git-secret-guard install --auto-update` themselves; `update` never acts on another user's install.
-
-### Trust
-
-- **The owner of the checkout is trusted by every follower.** A follower runs the installer the owner's repository holds,
-  as the follower. `git archive` **does run the filters the checkout's own configuration names** (observed with git
-  2.56.0: a filter set in `.git/config` and assigned in `.git/info/attributes` ran during `git archive --format=tar <tag>`;
-  `export-subst` was expanded and `export-ignore` files left out, too). A follower's git reads that same configuration,
-  because it is given `safe.directory` for the checkout. An export is therefore not "just the tag".
-- **A group-writable `.git` (mode 775) makes every member of the group trusted.** Any member can plant a tag, a filter or a
-  hook there; the owner's `update` runs the checkout's hooks during the fast-forward, and every follower's `update` runs the
-  filters and the installer. A follower does not check tags against the remote. Keep `.git` writable by the owner alone
-  unless you trust the whole group as you trust the owner.
-- **Whoever can push a `vX.Y.Z` tag that is merged into `origin/main` decides what gets installed.** Tags are not required
-  to be signed and no signature is checked.
-- A moved tag is never followed: the fetch does not force tags, so it fails (`fetch-failed`) and nothing is installed.
-
-### An SSH origin
-
-The fetch has no terminal and `GIT_TERMINAL_PROMPT=0`, and the unit passes on only `PATH`, the `XDG_*` variables and
-`GIT_CONFIG_GLOBAL` that were set at install time, not your shell's `SSH_AUTH_SOCK`. An SSH `origin` whose key needs an
-agent or a passphrase therefore cannot authenticate from the timer: every run is `skipped` with `fetch-failed` and git's
-first error line as the detail, and the origin URL is never rewritten. Use an **HTTPS origin** for the installer checkout, or
-a **deploy key without a passphrase** that ssh finds by itself (an `IdentityFile` in `~/.ssh/config`). `git-secret-guard update`
-typed in your own shell keeps that shell's environment, its agent included, so a run by hand can fetch where the timer cannot.
-
-### Uninstalling it
-
-`uninstall` takes the update lock before it changes anything, and with `auto_update=yes` recorded it disables and removes
-the update units (and a dangling `timers.target.wants` link to our timer) before the doctor timer and the share dir, then
-the update record with the state: see [Uninstall](#uninstall). There is no command that only turns auto-update off;
-`systemctl --user disable --now git-secret-guard-update.timer` stops the runs and leaves it recorded (on Windows, `schtasks /Change /TN git-secret-guard-update /DISABLE`).
-
-**Test-only override.** `GSG_TEST_UPDATE_INTERVAL_SECONDS=<1..999999>` at install time makes the timer run every that many
-seconds; it is announced on stderr (`TEST OVERRIDE active (GSG_TEST_UPDATE_INTERVAL_SECONDS=[20]); the update timer runs every 20 seconds, not hourly`),
-written into the update job (an `Environment=` line of the service, an `EnvironmentVariables` entry of the plist on macOS) so that the child install keeps it, and any other value refuses
-before any change. For users the hour is fixed. On Windows the knob is ignored, see [Auto-update on Windows](#auto-update-on-windows). Internals: [maintainer notes](autoupdate-maintainer.md).
+`install --auto-update` (Linux, macOS and Windows) adds an hourly job of your own user that keeps the install at the newest
+signed release tag of the checkout it came from. Everything about it, the update cycle, its record and lock, Windows, trust
+and [signed releases](auto-update.md#signed-releases), is in [auto-update.md](auto-update.md).
 
 ## An existing global `core.hooksPath`
 
@@ -614,7 +303,7 @@ trusted. Without the base-URL variable curl is restricted to `https` (`--proto =
 set either in production: they change which lock you trust and where you download from. The other test seams are
 announced the same way: `GSG_GITUP_ROOT`, `GSG_GITUP_BUILD_PATH`, `GSG_GITUP_QUERY_TIMEOUT` and `GSG_OS_RELEASE` (the git upgrade: system
 paths move and the current user counts as the trusted owner), `GSG_WSL_OSRELEASE`, `GSG_WSL_INTEROP` and `GSG_WSL_SYSTEMD_DIR` (WSL detection), `GSG_WINPATH_ROOT` (a directory whose `windows/System32` holds the Windows PowerShell that changes the user `Path`; it skips no check),
-`GSG_TEST_UPDATE_INTERVAL_SECONDS` (the interval of [the auto-update timer](#auto-update---auto-update-and-update)), and
+`GSG_TEST_UPDATE_INTERVAL_SECONDS` (the interval of [the auto-update timer](auto-update.md#auto-update---auto-update-and-update)), and
 the SmartGit ones listed [above](#smartgit---dont-configure-smartgit-and-restore-smartgit).
 
 ## Uninstall
@@ -633,7 +322,7 @@ Removes the `hook.git-secret-guard` section from the global config, restores the
 **verbatim** (or leaves it unset when none was recorded), and removes the share dir, the CLI link and the state file, together with doctor's findings record (`findings`), its
 leftover `findings.XXXXXX` temp files, and the update record (`update`) with the leftovers of a killed `update` run. Uninstall takes `update.lock` and then `findings.lock`
 **before it changes anything** (a dead or old lock is
-taken over). When a live doctor run holds the findings lock, or a live `update` or `install` run [the update lock](#the-update-lock)
+taken over). When a live doctor run holds the findings lock, or a live `update` or `install` run [the update lock](auto-update.md#the-update-lock)
 (`uninstall changed nothing: it did not get the update lock <path>; run git-secret-guard uninstall again once no other run is active`),
 uninstall changes nothing (the hook section, the CLI link, the share dir and
 the state all stay), exits 1 and says to run `git-secret-guard uninstall` again; the installed CLI is still there, and the
@@ -702,11 +391,13 @@ As for `jq`, the test is the hash alone, so a byte-identical copy you put there 
   uninstall never calls `systemctl`.
 - **The auto-update timer** (only when the state records `auto_update=yes`) goes the same way, just before the weekly
   timer, so the updater is stopped before anything else of the install is removed: `systemctl --user disable --now
-  git-secret-guard-update.timer` with the recorded `systemctl`, then the two unit files, only those carrying the
-  `--auto-update` marker line (another file at that path is named and left; a `timers.target.wants` link to our timer whose
-  unit file is already gone is removed). A failing `disable` stops uninstall with the units, the share dir and the state in
+  git-secret-guard-update.timer` with the recorded `systemctl`, then `systemctl --user stop git-secret-guard-update.service`
+  (it ends a run the timer has just started and waits for it, so no record comes back after the state is gone), then the two
+  unit files, only those carrying the `--auto-update` marker line (another file at that path is named and left; a
+  `timers.target.wants` link to our timer whose unit file is already gone is removed). A failing `disable` or `stop` stops uninstall with the units, the share dir and the state in
   place. The update record goes with the state, whatever `auto_update` says, and with it what a killed `update` run left
-  beside it: `update-tmp.XXXXXX` files and `update-work.XXXXXX` directories (the export of a tag). Only a real directory of
+  beside it: `update-tmp.XXXXXX` files and `update-work.XXXXXX` directories (the export of a tag), and an
+  `allowed_signers.staged.XXXXXX` file a killed `install` left (the release key record before its rename). Only a real directory of
   that name is removed; a link or a file there is named (`... is not a directory an update run made; left in place`) and
   kept, and the state dir then stays too.
 - **On macOS** the same order holds with the LaunchAgents: with `auto_update=yes` recorded, the update agent is booted out
@@ -721,7 +412,7 @@ lives in, also from the XDG config and included files; informational, config hoo
 path, the tools installed by us, the originals install moved aside, and each tool's path with its detected and
 pinned version, followed by the `system git takeover`, `SmartGit install`, `SmartGit settings` and `GitHub Desktop` lines where they apply,
 the auto-update lines (`auto-update: off`, or `auto-update: on (checkout <path>, every 1h)` with the interval read from the job file
-(the timer unit, the plist on macOS, or the wrapper on Windows), `<n>s` under the test knob, followed by `last check: <checked_at> <result> <reason>` from [the update record](#the-update-record)
+(the timer unit, the plist on macOS, or the wrapper on Windows), `<n>s` under the test knob, followed by `last check: <checked_at> <result> <reason>` from [the update record](auto-update.md#the-update-record)
 when one exists, or `last check: no update run is recorded yet`. When the interval is known, `on` needs a recent check, judged by doctor's
 age rule (one function, `autoupdate_report_age`): the record's `checked_at`, or the job file's modification time when no run is recorded, at
 most 3 × the interval + 1h ago. Past that, or when the clock, the record, its `checked_at` or the job file's modification time cannot be read,

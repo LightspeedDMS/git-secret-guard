@@ -6,7 +6,7 @@ through a git config hook (git >= 2.54, events pre-commit and commit-msg).
 commands:
   install [--replace-hooks-path] [--with-timer] [--auto-update] [--upgrade-git] [--take-over-system-git]
           [--dont-configure-smartgit] [--allow-smartgit-sandbox-removal] [--dont-link-desktop-git]
-          [--configure-smartgit] [--link-desktop-git] [--dont-change-path]
+          [--configure-smartgit] [--link-desktop-git] [--dont-change-path] [--signing-key-fingerprint SHA256:...]
         Install, or upgrade when already installed. Needs git >= 2.54 first on PATH, jq, setsid, timeout and (Linux) awk
         (on Windows taskkill replaces setsid and a missing jq is downloaded; on macOS missing Homebrew tools are
         installed with brew after the other checks), and curl when something has to be downloaded. Puts the pinned
@@ -78,6 +78,11 @@ commands:
         add is printed). --dont-change-path leaves PATH alone for that run and prints the line. The unattended install
         of update never changes PATH. A change that fails is reported with the step to do by hand and does not fail
         install. uninstall takes out exactly what install added and names what the user changed.
+        Install records the release signing key of its tree (lib/install/allowed_signers) and prints its fingerprint.
+        From a checkout at a release tag vX.Y.Z it first checks that tag with that key (ssh-keygen, OpenSSH 8.2 or
+        newer) and refuses an unsigned tag or one signed by another key before any change; anything else installs and
+        says it is not a verified release. --signing-key-fingerprint refuses a tree whose key has another fingerprint
+        (the README has the project's). update installs only tags signed by the recorded key; a failed check is a skip.
   uninstall [--remove-tools] [--keep-system-git]
         Remove what install added and restore the recorded core.hooksPath (SmartGit and the Desktop link are
         undone first). Says "nothing to do" and exits 0 when nothing is installed.

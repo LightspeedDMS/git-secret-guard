@@ -1,6 +1,6 @@
 # Maintainer notes: auto-update
 
-Behaviour: [Auto-update](install.md#auto-update---auto-update-and-update). Internals only here. The cycle is `lib/autoupdate/autoupdate.sh` (entry
+Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). Internals only here. The cycle is `lib/autoupdate/autoupdate.sh` (entry
 `autoupdate_run`), the install side `lib/autoupdate/install_timer.sh` (`install_prepare_update`, `install_enable_update`), the unit text
 `lib/autoupdate/timer.sh`, the removal `lib/install/uninstall.sh`. All are lifecycle libraries: none is in `GSG_HOOK_LIBS`, and `autoupdate` is in
 `GSG_LIFECYCLE_RE` (`test_the_hook_never_loads_the_install_time_libraries`).
@@ -36,24 +36,136 @@ Behaviour: [Auto-update](install.md#auto-update---auto-update-and-update). Inter
   `timeout -k 10 120 setsid git ...` with stdin from `/dev/null`: `setsid` leaves git without a controlling terminal, so ssh
   cannot prompt, and `timeout` **without** `--foreground` signals the whole group. This is the opposite of the scan adapters
   and `hooklist_bind_timeout`, which keep `--foreground`: do not "align" them.
-- **Tag selection** (`autoupdate_pick_tag`): `git tag --list 'v*' --sort=-v:refname --merged refs/remotes/origin/main`, read
-  with a bound (`GSG_UPDATE_MAX_TAGS`, 1000). The order of git's list is not trusted: a tag replaces the best one only when
-  `autoupdate_newer` says so. Versions pass the strict `x.y.z` regex first and are compared by `gitup_version_at_least`, never
+- **Tag selection** (`autoupdate_tags_select`): one `git for-each-ref --sort=-v:refname --merged <rev> --format='%(refname:lstrip=2)
+  %(objectname) %(objecttype) %(*objectname) %(*objecttype)' 'refs/tags/v*'` (`autoupdate_tag_candidates`), read with a bound
+  (`GSG_UPDATE_MAX_TAGS`, 1000), fills `AU_TAGS` with the tag object (`AU_TAG_OBJS`, empty for a lightweight tag) and the commit
+  (`AU_TAG_IDS`) of each; `autoupdate_tags_keep` filters the parallel arrays together. The `VERSION` checks read
+  `<commit id>:VERSION`, never `refs/tags/...`: no step after that read names a tag ref again, so a ref moved later changes nothing
+  (`test_a_tag_moved_between_its_selection_and_its_check_brings_no_unchecked_commit`). `autoupdate_tags_needed` keeps what needs
+  installing. git's newest-first order is checked in one pass (`autoupdate_tags_ordered`; out of order = failed run), never
+  trusted. Versions pass the strict `x.y.z` regex first and are compared by `gitup_version_at_least`, never
   in `$(( ))` (a leading `08` is an error there; alone, `gitup_version_at_least` reads a missing part as 0 and would take
   `1.0` for `1.0.0`).
-- **The merge target is the peeled commit**, `git merge --ff-only refs/tags/<tag>^{commit}`, after
-  `merge-base --is-ancestor HEAD <tag>^{commit}` and followed by the assertion that `HEAD` is that commit
-  (`autoupdate_at_commit` peels both sides, so an annotated tag is compared by its commit). The fast-forward makes no merge
-  commit (`test_the_owner_moves_to_the_newest_released_tag_and_installs_from_its_export`). Nothing turns the owner's hooks off.
+- **The merge target is the checked commit id**, `git merge --ff-only $AU_SIGNED_COMMIT`, after
+  `merge-base --is-ancestor HEAD $AU_SIGNED_COMMIT` and followed by the assertion that `HEAD` is that commit. The fast-forward
+  makes no merge commit (`test_the_owner_moves_to_the_newest_released_tag_and_installs_from_its_export`). Nothing turns the
+  owner's hooks off.
 - **The version-gap rule** (`autoupdate_needs_install`). `install_write_state` records the new `version` before
-  `install_copy_share` runs, so after a failed copy the state names a version that is not installed. "Needs install" is
+  `install_publish` runs, so after a failed copy the state names a version that is not installed. "Needs install" is
   therefore: newer than the state's `version` **or** newer than `$GSG_SHARE/VERSION`, and an installed copy without a
   `VERSION` file always needs it. The same function serves tag selection and the install decision
   (`test_needs_install_compares_with_the_state_and_with_the_installed_copy`,
   `test_a_state_ahead_of_the_installed_copy_still_installs`). Comparing with the state alone would leave such a machine
   stuck on the old copy for ever.
-- **The export is `git archive` of the tag, not the work tree** (`autoupdate_export`): `git archive --format=tar refs/tags/vX`
-  into `export.tar`, then `tar -xf` into `<work dir>/tree`, each in the foreground with its status taken, then a check that
+- **The signature check (#104, `autoupdate_tag_signed`)** uses only `GSG_RELEASE_KEY_RECORD` (`<state dir>/allowed_signers`, written by
+  `install_release_key_promote`) and the `SSH_KEYGEN_BIN` of the settings; the key file of the tag's tree never takes part, so a release that
+  swaps it is refused (`test_a_tag_signed_by_another_key_is_skipped_even_when_its_release_carries_that_key`). The record must pass
+  `release_key_record_check` first (no link, a regular file; owned by the user and not group- or other-writable off Windows, where MSYS
+  makes owner and mode up), else the skip `bad-signing-key`; `autoupdate_signature_ready` does this and the pins once per run. Each check
+  is `git verify-tag <AU_TAG_OBJS[i]>` (a lightweight tag is unsigned), and the commit id of the same read goes to `AU_SIGNED_COMMIT`,
+  which `merge-base`, `merge --ff-only`, the HEAD comparison and `autoupdate_export` (archive of the id) use, never
+  `refs/tags/<tag>` (`test_a_tag_moved_after_its_check_is_neither_merged_nor_exported`,
+  `test_a_follower_exports_the_checked_commit_when_the_tag_moves_after_its_check`). `autoupdate_git_env` exports
+  `GIT_NO_REPLACE_OBJECTS=1` (`test_a_replace_ref_in_the_checkout_cannot_swap_the_checked_commit`). A tag not signed returns
+  `AU_RC_UNSIGNED`; `autoupdate_pick_signed` tries **every** candidate newest first (maintainer decision A, no count cap; the list is
+  bounded by `GSG_UPDATE_MAX_TAGS`), and no verify-tag starts `GSG_UPDATE_SCAN_SECONDS` (600) after the first (failed run), so a client
+  behind a key rotation installs the transition first however many releases followed it
+  (`test_a_client_away_across_a_rotation_with_more_than_five_releases_after_it_reaches_the_transition_then_the_newest`). A follower
+  makes one scan: `autoupdate_tags_select HEAD X` (tags merged into HEAD, none newer than X), `autoupdate_head_tagged` (HEAD must be
+  the captured commit of vX, else `not-at-tag`), then the same `autoupdate_pick_signed` over vX and the older tags needing installing
+  (`test_a_follower_behind_a_rotation_with_more_than_five_releases_after_it_reaches_the_transition_then_the_newest`). A verify-tag the
+  limit ended (124/137) sets the outcome failed and stops the scan: nothing merged, exported or installed
+  (`test_a_verify_timeout_stops_the_selection_of_the_owner`, `..._of_a_follower`). The call runs under `GSG_RELEASE_GIT_ENV` (no global or system config, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`
+  and the repository-selection variables unset, `GIT_NO_REPLACE_OBJECTS=1`) with the `-c` pins of `release_key_git_args`: `gpg.format=ssh`, the recorded signers file, an empty revocation file,
+  `gpg.minTrustLevel=fully`, and `gpg.program`, `gpg.openpgp.program`, `gpg.x509.program` set to a path that does not exist. The last
+  three are needed: a `gpg.program` in the checkout's `.git/config` that prints `GOODSIG`/`VALIDSIG` made a PGP-signed tag pass
+  `verify-tag`, also with `minTrustLevel=fully` (git 2.56;
+  `test_a_pgp_signed_tag_a_repository_gpg_program_would_pass_is_refused`). The owner checks right after `autoupdate_tags_select`, before
+  `merge-base` and the fast-forward, so an unchecked tag never reaches the work tree; `autoupdate_install_step` checks before
+  `autoupdate_export` unless `AU_SIGNED` and `AU_SIGNED_COMMIT` already name that tag and HEAD's commit (a follower always checks).
+  A clean run makes exactly one verify-tag call besides at most 19 short calls (`VERIFY_TAG_CALLS` 1, `MAX_BOUNDED_CALLS` 19 in
+  `tests/autoupdate/test_autoupdate.sh`); the lock sum is 19 short calls 1330 s + the scan 670 s + 4 long steps 1240 s + fetch
+  130 s + install 1830 s = 5200 s, under the 120-minute lock age. The `bad-signature` detail is git's **last** stderr line: for a key
+  outside the signers file the first line is `Good "git" signature with ... key` and the last `No principal matched.`.
+  `GSG_UPDATE_SIGNATURE_REASONS` (`autoupdate_report.sh`) makes a signature skip a `WARNING` `last check:` in `status` and one
+  `autoupdate_doctor_refused` WARNING in doctor. Install's own check (`install_release_key_tag_judge`) uses the same pins and env with the
+  tree's keys (a pin keeps only the pinned key in `IRK_LINES`, `install_release_key_pin`), `--no-optional-locks`, `--git-dir`/`--work-tree`
+  naming `GSG_ROOT` and `GIT_INDEX_FILE` in its temp dir. Every git and ssh-keygen call goes through `install_release_key_run`
+  (`test_every_ssh_keygen_and_git_call_of_the_key_check_runs_bounded`): `INSTALL_TIMEOUT_BIN -k` without `--foreground` (the group
+  kill reaches ssh-keygen under git), else, on a first macOS install before `install_macos_finish`, a `kill -0` poll with a foreground
+  `sleep` as `proc_supervise` does, ending the call's whole group (see "No timeout binary" below;
+  `test_without_a_timeout_binary_a_key_check_call_is_ended_by_the_poll`). No `.git` or an empty `.git` (the update fixtures mark
+  checkouts so) is "not a verified release"; a `.git` with content and no `HEAD` refuses
+  (`test_a_populated_git_dir_without_head_refuses_before_any_change`), as do a repository git cannot read, a failed call, more than
+  `GSG_UPDATE_MAX_TAGS` tags at HEAD and a timeout. HEAD's commit id is taken once; the tags at it come from one
+  `for-each-ref --points-at=<id>` with their object ids, which verify-tag checks. The copied files are compared with that commit
+  through the fresh index (`read-tree <id>`, `diff --no-ext-diff --no-textconv --quiet`, `ls-files --others`), so index flags cannot
+  hide a change (`test_an_assume_unchanged_file_cannot_pass_for_the_signed_one`). The precheck probes ssh-keygen with a real sign,
+  find-principals and verify (`install_release_key_keygen_probe`); an install with auto-update (flag or recorded) refuses without a
+  usable one (decision B, `test_an_auto_update_install_without_a_usable_ssh_keygen_refuses_before_any_change`). It runs
+  in `install_run` right after `install_release_key_precheck`, before `gitup_offers`
+  (`test_the_tag_check_runs_before_the_git_offers_and_every_lasting_change`). `install_release_key_action` keeps trust on first use to
+  enrolment: a differing record is replaced only when every tag at HEAD is signed by a recorded key or by update's child.
+  `install_update_lock late` takes the lock right before the first state write (a first install too); `install_release_key_judge`
+  runs right after it, before any write: `install_release_key_live` re-reads the record and refuses when it differs from what the
+  precheck judged, and the action fills `IRK_FINAL`, the record to publish
+  (`test_a_record_changed_between_the_precheck_and_the_lock_is_not_overwritten`, a different `VERSION`, share unchanged).
+  `install_backup_hooks_dir` runs after the judge, so a refusal there stages no backup
+  (`test_a_record_change_refusal_leaves_no_hooks_path_backup`).
+  **Publication order:** `install_prepare_share` builds the new tree (it carries no copy of the record), then
+  `install_release_key_stage` writes `IRK_FINAL` to `allowed_signers.staged.XXXXXX` beside the record (`IRK_RECORD_TMP`; `install_cleanup`
+  removes one left behind), both before any signal is noted; `install_swap_share` renames the share and `install_release_key_promote`
+  renames the staged file over the record, so the record never runs ahead of the share. Every rename runs under
+  `release_key_shielded` (HUP/INT/TERM ignored in a subshell that `exec`s `mv`; an ignored signal stays ignored across exec), so a
+  group signal cannot cut one; `install_publish` notes the signals only around those two renames, which are the only commands
+  there, not the preparation, the staging or `install_share_tidy`, and exits with them after
+  (`test_an_int_to_the_whole_group_during_the_shielded_rename_exits_130_consistent`; a signal while the temp file is made leaves
+  share and record as they were, `test_an_int_to_the_whole_group_while_the_record_temp_file_is_made_changes_neither_share_nor_record`). **KILL has no automatic repair**
+  (round 4 maintainer decision: the earlier `release_key_settle` could not run without the share and trusted leftovers by shape).
+  Each case fails safe, as docs/auto-update.md states: (a) no share, the timer's `update` cannot start (exit 127, nothing changes),
+  `install` again restores (`test_a_kill_between_the_two_renames_leaves_no_share_until_install_runs_again`); (b) a record behind the
+  share, or none, update reads the record only (`bad-signature` or `no-signing-key`), `install` again records through the
+  judge (`test_a_kill_after_the_share_rename_leaves_the_record_behind_and_the_update_trusts_only_the_record`,
+  `test_a_kill_after_the_share_rename_at_enrolment_leaves_no_record_and_the_update_skips`); (c) `install_share_tidy`, only after a
+  full success (a failed swap may hold the previous tree in `$old/previous`), removes `$GSG_SHARE.old.XXXXXX` and `.new.XXXXXX`
+  leftovers that are directories, not links, six alphanumerics, owned by the user (`[ -O ]`, skipped on Windows), and names the rest
+  (`test_a_leftover_beside_the_share_is_removed_only_when_provably_ours`); the remove-or-name step is `install_leftover_remove`
+  (over the checks of `install_leftover_ours`), shared with `install_release_key_tidy`, which runs right after it and removes a
+  stale `allowed_signers.staged.??????` of the state dir (a regular file, never this run's `IRK_RECORD_TMP`), the file a KILL in
+  (a) or (b) leaves behind (review r6 N1; `test_the_next_install_removes_only_a_staged_record_file_provably_its_own`).
+  `uninstall_update_record` removes it with the state (`test_uninstall_right_after_a_killed_install_removes_the_staged_record_file`).
+  The `staged.` part is a name no user picks: a bare six-character suffix took a user's `allowed_signers.backup` (review r7 N3;
+  `test_a_record_copy_named_allowed_signers_backup_survives_install_and_uninstall`).
+  **Verified bytes:** `install_release_key_tree_blobs` lists `ls-tree -r --full-tree` of HEAD's commit for the copied items (at most
+  `GSG_RELEASE_TREE_MAX_FILES`), and each work-tree file must be a regular file whose `hash-object --no-filters` equals its blob, so
+  autocrlf, smudge filters and `ident` cannot pass a changed byte (`test_a_crlf_or_smudged_work_tree_file_is_no_verified_release`).
+  A differing path passes only through `install_release_key_eol_ok`: one `check-attr --source=<commit> --stdin eol` (attributes of
+  the signed tree; no filter runs) must say `eol: crlf`, and the file must equal its blob with LF -> CRLF (`awk`, `cmp`), the
+  project's `.cmd` files (`test_a_cmd_file_the_signed_tree_marks_eol_crlf_is_still_a_verified_release`; found by a real install).
+  Only the signed tree's attributes count: `GSG_RELEASE_GIT_ENV` sets `GIT_ATTR_NOSYSTEM=1`, `IRK_GIT` pins
+  `core.attributesFile=/dev/null`, and `install_release_key_eol_ok` answers no for a non-empty `info/attributes`, the path asked
+  of git (`rev-parse --git-path info/attributes` under `IRK_GIT`, a failure refuses), so a worktree or `--separate-git-dir`
+  checkout counts its common dir's file (`test_an_attribute_outside_the_signed_tree_is_no_verified_release`,
+  `test_an_attribute_in_the_common_dir_of_a_worktree_is_no_verified_release`; control
+  `test_a_worktree_checkout_without_an_attribute_is_a_verified_release`). Off Windows the tree listing's mode must match `-x`
+  (`test_a_copied_file_whose_executable_bit_differs_from_the_signed_mode_is_no_verified_release`); MSYS derives `-x` from the
+  file name, so Windows does not compare it. The ssh-keygen probe checks its public key line (two fields, `ssh-ed25519`, base64)
+  before use (`test_an_ssh_keygen_printing_an_empty_or_malformed_key_line_is_unusable`).
+  **No timeout binary:** `install_release_key_run` starts the call under `set -m` and its poll ends it through
+  `install_release_key_kill_group` = `proc_wait_groups 0 <pid> <pid>` of `lib/core/proc.sh` (a group KILL; on Windows the
+  `proc_windows_tree` walk and `taskkill /T /F` with `INSTALL_TASKKILL_BIN`), and `install_release_key_run` sources
+  `lib/core/proc.sh` only when it reaches that poll, never at CLI start, so `status` still names a missing or unreadable `proc.sh`
+  (`test_the_installed_cli_reports_every_missing_file_the_hook_reads`)
+  (`test_without_a_timeout_binary_the_poll_ends_the_verifier_under_git_too`, zombie-aware). A plain install reads the state for
+  the release-key precheck quietly and leaves an unreadable state to the state checks, which refuse it after a git upgrade when
+  git was older than 2.26 (`test_a_refusal_after_the_upgrade_says_what_the_upgrade_changed`). `IRK_RUN_SPAWN` and `IRK_RUN_LASTBG`
+  are set before the spawn, so `install_release_key_abort` (from `install_cleanup`) finds a job whose pid was not yet recorded as
+  `$!`; it waits for the group, bounded by `GSG_RELEASE_GIT_KILL_SECONDS`, and removes `IRK_DIR`
+  (`test_a_signal_during_a_polled_key_check_ends_the_verifier_and_removes_the_check_dir`; Windows runs natively, not in run.sh).
+  Tests: `tests/autoupdate/test_signed_update.sh`, `tests/install/test_release_key.sh`; sandbox keys from `tests/support/release_key.sh`,
+  never the project key.
+- **The export is `git archive` of the checked commit, not the work tree** (`autoupdate_export`): `git archive --format=tar
+  $AU_SIGNED_COMMIT` into `export.tar`, then `tar -xf` into `<work dir>/tree`, each in the foreground with its status taken, then a check that
   `tree/bin/git-secret-guard` is an executable file. An untracked work tree file never reaches the share
   (`test_the_owner_moves_to_the_newest_released_tag_and_installs_from_its_export`). `git archive` runs the filters the
   checkout's configuration names and applies `export-subst` and `export-ignore`
@@ -84,9 +196,11 @@ Behaviour: [Auto-update](install.md#auto-update---auto-update-and-update). Inter
   grandparent is needed because the child install's parent is `timeout`; `$PPID` alone lets nobody in. A process let in
   never releases the lock (`AU_LOCK_HELD` stays 0). A wrong or missing `GSG_UPDATE_LOCK_PID` is refused
   (`test_a_child_of_the_lock_holder_is_let_in_and_leaves_the_lock`, `test_the_child_install_of_an_update_run_is_let_in`).
-  Where `ps -o ppid= -p` does not work nobody is let in. `install` takes the lock only when the state dir exists
-  (`install_update_lock`): `autoupdate_lock_take` creates that directory, which on a first install would be a lasting change
-  before the last refusable step, and without it no update run of that user can exist. Its EXIT trap is
+  Where `ps -o ppid= -p` does not work nobody is let in. `install` takes the lock twice over
+  (`install_update_lock`): the early call (end of `install_prepare_update`) only when the state dir exists, since
+  `autoupdate_lock_take` creates that directory, a lasting change before the last refusable step; `install_update_lock late`, after
+  the last refusable check and before the first state, record or share write, takes it on a first install too (#104: the record is
+  judged under it), and does nothing when the lock is already held or the run is let in. Its EXIT trap is
   `install_cleanup; autoupdate_lock_release`, `install_cleanup` first because it reads the exit status. `uninstall_run` takes
   the update lock, then the findings lock, and releases both on every return path
   (`test_install_takes_the_update_lock_and_refuses_while_another_run_holds_it`,
@@ -261,8 +375,8 @@ Behaviour: [Auto-update](install.md#auto-update---auto-update-and-update). Inter
   report; anything else fails closed), `update.log`, `GSG_UPDATE_ENV_NAMES` in the plist environment as the Linux update service
   carries them, and the shared update `PATH` (`timer_update_path`, see the next note; on macOS it puts the directory of the
   recorded bash right after the git directory, `test_the_update_agent_path_holds_the_recorded_bash_dir_after_the_git_dir`). The run `RunAtLoad` starts at load meets the update
-  lock install still holds when the state dir existed before (a reinstall) and is then recorded as `skipped locked`; on a first
-  install no lock exists yet and it runs for real (to be confirmed in the manual end-to-end test). The labels and paths are
+  lock install still holds (a first install takes it too, #104) and is then recorded as `skipped locked`; the next hourly run is the
+  first real one. The labels and paths are
   `GSG_LAUNCHD_UPDATE_LABEL`, `GSG_UPDATE_AGENT_PLIST` and `GSG_UPDATE_AGENT_LOG` in `lib/core/state.sh`. Install side:
   one `install_update_precheck` for both platforms (the WSL check and the user manager probe are the Linux-only steps; the last
   step on macOS is `launchd_domain_reachable` of `lib/platform/launchd.sh`, a read-only `launchctl print gui/<uid>` run without a

@@ -177,4 +177,11 @@ test_report_results_refuses_a_missing_work_dir() {
     assert_contains "$ERR" "failing closed" "says why"
 }
 
+# shellcheck disable=SC2016 # the single-quoted code runs in in_common's bash, which expands it
+test_gsg_re_tells_a_match_no_match_and_a_pattern_bash_cannot_compile_apart() {
+    in_common 'gsg_re abc "^a(b)c$"; printf "%s %s|" "$?" "${BASH_REMATCH[1]}"; gsg_re abc "^x"; printf "%s|" "$?"; gsg_re abc "("; printf "%s|" "$?"'
+    assert_rc 0 "the calls ran"
+    assert_eq "$OUT" "0 b|1|2|" "match with its group, no match, and status 2 for a pattern bash refuses"
+}
+
 run_file_tests

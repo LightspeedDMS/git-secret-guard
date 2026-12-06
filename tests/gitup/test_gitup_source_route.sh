@@ -118,17 +118,17 @@ test_the_checks_that_can_refuse_run_before_the_git_upgrade_offer() {
     done
 }
 
+# ^ why an old git without --show-scope, not a missing one; #104 checks the release tag with the git found now => a checkout without git refuses first
 test_a_refusal_after_the_upgrade_says_what_the_upgrade_changed() {
-    gu_rpm_setup || return 1
-    rm -f -- "$SANDBOX/pathbin/git"
-    lc_path_without git || return 1
-    set_env PATH="$GU_ROOT/usr/local/bin:$SANDBOX/pathbin:$SANDBOX/pathfarm-git"
-    printf '2.55.0\n' >"$SANDBOX/dnf.candidate"
-    printf '2.55.0' >"$SANDBOX/dnf.upgrade_to"
+    gu_rpm_setup 2.25.1 || return 1
+    # shellcheck disable=SC2016
+    printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "git version 2.25.1"; exit 0; fi\ncase " $* " in *" --show-scope "*) echo "error: unknown option show-scope" >&2; exit 129 ;; esac\nexec %s "$@"\n' "$GIT" >"$SANDBOX/pathbin/git" || return 1
+    chmod 755 "$SANDBOX/pathbin/git" || return 1
     mkdir -p -- "$LC_STATE" && printf 'garbage\n' >"$LC_STATE/state" || return 1
     gsg install --upgrade-git </dev/null
-    assert_rc 1 "a malformed state file is still refused when git was missing"
-    assert_contains "$(gu_log)" "dnf install -y --disablerepo=* --enablerepo=baseos git-core" "the missing git was installed first"
+    assert_rc 1 "a malformed state file is still refused when the state checks wait for the upgrade"
+    assert_eq "$("$GU_ROOT/usr/local/bin/git" --version)" "git version 2.56.0" "the git upgrade ran first"
+    assert_contains "$ERR" "is malformed at [garbage]" "the refusal names the state file"
     assert_contains "$ERR" "the only change made was the git upgrade of this run" "and the refusal says so"
 }
 

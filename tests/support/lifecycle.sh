@@ -593,6 +593,14 @@ lc_make_fixtures() {
     done
 }
 
+# ^ invariant prints the share files with hashes, the state, the global git config and the tool files with hashes; equal output = nothing changed
+au_share_state() {
+    (cd -- "$LC_DATA" && find . -type f -exec sha256sum {} + | LC_ALL=C sort) || return 1
+    cat -- "$LC_STATE/state" || return 1
+    cat -- "$SANDBOX/gitconfig" || return 1
+    (cd -- "$LC_BIN" && find . -type f -exec sha256sum {} + | LC_ALL=C sort)
+}
+
 lc_path_without() {
     local dir="$SANDBOX/pathfarm-$1" d i name
     local -a dirs=()
@@ -609,6 +617,42 @@ lc_path_without() {
         ln -sfn -- "$SANDBOX/pathbin/$name" "$dir/$name" || return 1
     done
     set_env PATH="$dir"
+}
+
+# ^ invariant lc_standin NAME BODY puts a stand-in for command NAME first on the install's PATH; BODY runs before the real NAME gets the arguments
+# ^ invariant lc_standin NAME BODY after = the real NAME first, BODY after it, the exit status is the real one
+lc_standin() {
+    local real
+    real="$(env -i PATH="$TEST_BASE_PATH" bash -c "type -P $1" </dev/null)" || return 1
+    lc_path_without "$1" || return 1
+    if [ "${3:-}" = after ]; then
+        printf "#!/bin/sh\n%q \"\$@\"\nrc=\$?\n%s\nexit \"\$rc\"\n" "$real" "$2" >"$SANDBOX/pathfarm-$1/$1" || return 1
+    else
+        printf "#!/bin/sh\n%s\nexec %q \"\$@\"\n" "$2" "$real" >"$SANDBOX/pathfarm-$1/$1" || return 1
+    fi
+    chmod 755 "$SANDBOX/pathfarm-$1/$1"
+}
+
+# ^ coupled lc_begin:LC_ENV PATH; lc_path_reset drops a stand-in farm => the steps after it run with the plain lifecycle PATH
+lc_path_reset() { set_env PATH="$SANDBOX/pathbin:$TEST_BASE_PATH"; }
+
+# ^ invariant lc_wait_until SECONDS CMD... polls CMD every tenth of a second; rc 1 = it still failed after SECONDS
+lc_wait_until() {
+    local i limit=$(($1 * 10))
+    shift
+    for ((i = 0; i < limit; i++)); do
+        if "$@"; then return 0; fi
+        sleep 0.1
+    done
+    return 1
+}
+
+# ^ why the state from ps, not kill -0; a child ended and not yet waited for is a zombie and still answers kill -0
+lc_gone() {
+    local state
+    state="$(ps -o stat= -p "$1" 2>/dev/null)" || return 0
+    state="${state//[[:space:]]/}"
+    [ -z "$state" ] || [ "${state:0:1}" = Z ]
 }
 
 lc_seed_real_tools() {

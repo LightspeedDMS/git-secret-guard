@@ -26,8 +26,8 @@ GSG_UPDATE_STEP_KILL_SECONDS=10
 GSG_UPDATE_RC_TIMEOUT=124
 GSG_UPDATE_RC_KILLED=137
 # ^ hazard under a live pid only a lock older than this is broken => a live run holding it longer would lose it; every git call has a limit
-# ^ invariant worst case of one owner run, graces included, 13 short calls (910 s) + 4 long steps (1240 s) + fetch (130 s) + install (1830 s) = 4110 s
-# ^ coupled tests/autoupdate/test_autoupdate.sh MAX_BOUNDED_CALLS counts these 19 calls; a new call under the lock goes through autoupdate_limited, into the sum
+# ^ invariant worst run, graces included, 19 short calls 1330 s + the tag scan 670 s + 4 long steps 1240 s + fetch 130 s + install 1830 s = 5200 s
+# ^ coupled tests/autoupdate/test_autoupdate.sh MAX_BOUNDED_CALLS and VERIFY_TAG_CALLS count a clean run; a new call under the lock goes into the sum
 GSG_UPDATE_LOCK_MAX_AGE_MIN=120
 # ^ invariant a temp record lives for milliseconds between mktemp and rename; one older than this many minutes was left by a killed run
 GSG_UPDATE_TEMP_MAX_AGE_MIN=1
@@ -45,11 +45,18 @@ AU_LOCK_HELD=0
 # ^ invariant AU_LET_IN=1 only after autoupdate_lock_take let this process in as update's child; install_path_is_update_child reads it, not GSG_UPDATE_LOCK_PID
 AU_LET_IN=0
 AU_ROLE="" AU_RESULT="" AU_REASON="" AU_DETAIL="" AU_FROM="" AU_TO="" AU_WORK=""
+# ^ invariant AU_SIGNED = "" or the tag this run checked with the recorded key, AU_SIGNED_COMMIT = the commit of the checked tag object (autoupdate_tag_signed)
+# ^ security the merge, the HEAD comparison and the export name AU_SIGNED_COMMIT, never the tag ref again => a ref moved after the check changes nothing
+AU_SIGNED="" AU_SIGNED_COMMIT=""
+# ^ invariant no verify-tag starts this many seconds after the first of a run => the scan lasts at most this plus one short call (70 s)
+# ^ why a time bound, not a count of tries; a client away across a rotation may have any number of releases above the transition (maintainer decision A)
+GSG_UPDATE_SCAN_SECONDS=600
 # ^ invariant AU_TIMED_OUT = "" or the text naming the first call of this run its limit ended; autoupdate_finish records such a run as failed
 AU_TIMED_OUT=""
 AU_GIT=()
 # ^ invariant AU_TAGS = the tag names still in the selection, AU_TAG_HEADS = for each of them "<object> blob <size>" of its VERSION file
-AU_TAGS=() AU_TAG_HEADS=()
+# ^ invariant AU_TAG_OBJS = the tag object of each ("" = lightweight), AU_TAG_IDS = its commit, both from the one read of the refs
+AU_TAGS=() AU_TAG_HEADS=() AU_TAG_OBJS=() AU_TAG_IDS=()
 
 # ^ invariant rc 0 = pid $1 is the parent or the grandparent of this process
 # ^ why the grandparent too, not the parent alone; update starts its child install under timeout, the parent of the child is this timeout
@@ -218,6 +225,8 @@ autoupdate_git_env() {
         if [[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then unset "$v"; fi
     done
     export GIT_TERMINAL_PROMPT=0
+    # ^ security no refs/replace entry of the checkout swaps the content of a checked commit or tree (#104); the child install inherits it
+    export GIT_NO_REPLACE_OBJECTS=1
 }
 
 # ^ invariant every git call on checkout $1 carries these options; a follower ($2) adds safe.directory for the exact recorded path
@@ -265,16 +274,11 @@ autoupdate_git_failed() {
     return 1
 }
 
-# ^ invariant rc 0 = HEAD is the commit revision $1 names; 1 = it is not, or one of the two cannot be resolved to a commit
-# ^ invariant both sides are peeled here => an annotated tag is compared by its commit, never by its tag object
-autoupdate_at_commit() {
-    local head
+# ^ invariant REPLY = the commit id HEAD names; rc 1 = git failed or printed none (git.err holds why)
+autoupdate_head() {
     autoupdate_git rev-parse --verify -q 'HEAD^{commit}' || return 1
     autoupdate_git_line out
-    head="$REPLY"
-    autoupdate_git rev-parse --verify -q "$1^{commit}" || return 1
-    autoupdate_git_line out
-    [ -n "$head" ] && [ "$head" = "$REPLY" ]
+    [ -n "$REPLY" ]
 }
 
 # ^ order shallow, no origin, not on main, dirty; the first check to hold names the skip, later ones do not run after it
@@ -321,44 +325,68 @@ autoupdate_fetch() {
 # ^ invariant autoupdate_git_fed FILE ARGS... is autoupdate_git with file FILE on stdin, for git commands reading a list of objects
 autoupdate_git_fed() { autoupdate_capture "$1" autoupdate_limited "$GSG_UPDATE_QUERY_SECONDS" "git $2" "${AU_GIT[@]}" "${@:2}"; }
 
-# ^ invariant sets AU_TAGS = the tags named vX.Y.Z, merged into origin/main, whose version needs the install, in the order of git's list (read with a bound)
-# ^ invariant one git call; rc 2 = the installed version is not x.y.z, 3 = git failed
+# ^ invariant a for-each-ref line of a candidate; name, object, type, the object it points at, its type (the last two empty for a lightweight tag)
+# ^ why optional groups, not an empty alternative; the Git for Windows bash cannot compile (x|) (test:test_no_regex_in_the_product_has_an_empty_alternative)
+AU_TAG_LINE_RE='^([^ ]+) ([0-9a-f]{40,64}) (tag|commit) ([0-9a-f]{40,64})? (commit)?$'
+
+# ^ invariant sets AU_TAGS = the tags named vX.Y.Z merged into revision $1 (default origin/main), none newer than $2 if given, newest first by git
+# ^ security AU_TAG_OBJS and AU_TAG_IDS come from this one read of the refs; nothing later looks a tag up by name => a ref moved after it changes nothing
+# ^ invariant one git call, its list read with a bound; rc 3 = git failed
 autoupdate_tag_candidates() {
-    local name rc
-    local -a names=()
-    AU_TAGS=()
-    autoupdate_git tag --list 'v*' --sort=-v:refname --merged refs/remotes/origin/main || return 3
-    mapfile -t -n "$GSG_UPDATE_MAX_TAGS" names <"$AU_WORK/git.out" || return 3
-    for name in "${names[@]}"; do
-        if [[ ! $name =~ $GSG_UPDATE_TAG_RE ]]; then continue; fi
-        rc=0
-        autoupdate_needs_install "${name#v}" || rc=$?
-        if [ "$rc" -eq 2 ]; then return 2; fi
-        if [ "$rc" -eq 0 ]; then AU_TAGS+=("$name"); fi
+    local line name obj id merged="${1:-refs/remotes/origin/main}" upto="${2:-}"
+    local -a lines=()
+    AU_TAGS=() AU_TAG_OBJS=() AU_TAG_IDS=() AU_TAG_HEADS=()
+    autoupdate_git for-each-ref --sort=-v:refname --merged "$merged" \
+        '--format=%(refname:lstrip=2) %(objectname) %(objecttype) %(*objectname) %(*objecttype)' 'refs/tags/v*' || return 3
+    mapfile -t -n "$GSG_UPDATE_MAX_TAGS" lines <"$AU_WORK/git.out" || return 3
+    for line in "${lines[@]}"; do
+        gsg_re "$line" "$AU_TAG_LINE_RE" AU_TAG_LINE_RE 2>"$AU_WORK/git.err" || { [ "$?" -eq 1 ] || return 3; continue; }
+        name="${BASH_REMATCH[1]}" obj="" id="${BASH_REMATCH[2]}"
+        if [ "${BASH_REMATCH[3]}" = tag ]; then
+            if [ "${BASH_REMATCH[5]}" != commit ]; then continue; fi
+            obj="$id" id="${BASH_REMATCH[4]}"
+        elif [ -n "${BASH_REMATCH[4]}" ]; then
+            continue
+        fi
+        gsg_re "$name" "$GSG_UPDATE_TAG_RE" GSG_UPDATE_TAG_RE 2>"$AU_WORK/git.err" || { [ "$?" -eq 1 ] || return 3; continue; }
+        if [ -n "$upto" ] && autoupdate_newer "${name#v}" "$upto"; then continue; fi
+        AU_TAGS+=("$name") AU_TAG_OBJS+=("$obj") AU_TAG_IDS+=("$id")
     done
 }
 
-# ^ invariant keeps in AU_TAGS the tags whose VERSION file is a blob of exactly the bytes of "X.Y.Z" plus a newline; AU_TAG_HEADS = git's line for each
-# ^ invariant one git call for all tags; git answers one line per name asked, "<name> missing" where there is no such file; rc 3 = git failed or miscounted
+# ^ invariant autoupdate_tags_keep I... keeps entries I of AU_TAGS, AU_TAG_OBJS, AU_TAG_IDS and AU_TAG_HEADS, in their order
+autoupdate_tags_keep() {
+    local i
+    local -a t=() o=() c=() h=()
+    for i in "$@"; do
+        t+=("${AU_TAGS[$i]}") o+=("${AU_TAG_OBJS[$i]}") c+=("${AU_TAG_IDS[$i]}") h+=("${AU_TAG_HEADS[$i]:-}")
+    done
+    AU_TAGS=("${t[@]}") AU_TAG_OBJS=("${o[@]}") AU_TAG_IDS=("${c[@]}") AU_TAG_HEADS=("${h[@]}")
+}
+
+# ^ invariant keeps the tags whose VERSION file in their captured commit is a blob of exactly the bytes of "X.Y.Z" plus a newline; AU_TAG_HEADS = git's line
+# ^ invariant one git call for all tags; git answers one line per object asked, "<name> missing" where there is no such file; rc 3 = git failed or miscounted
 autoupdate_tags_sized() {
     local i x
     local -a answers=() kept=()
-    AU_TAG_HEADS=()
     if [ "${#AU_TAGS[@]}" -eq 0 ]; then return 0; fi
-    printf 'refs/tags/%s:VERSION\n' "${AU_TAGS[@]}" >"$AU_WORK/git.in" || return 3
+    printf '%s:VERSION\n' "${AU_TAG_IDS[@]}" >"$AU_WORK/git.in" || return 3
     autoupdate_git_fed "$AU_WORK/git.in" cat-file '--batch-check=%(objectname) %(objecttype) %(objectsize)' || return 3
     mapfile -t -n "$((${#AU_TAGS[@]} + 1))" answers <"$AU_WORK/git.out" || return 3
     if [ "${#answers[@]}" -ne "${#AU_TAGS[@]}" ]; then return 3; fi
     for i in "${!AU_TAGS[@]}"; do
         x="${AU_TAGS[$i]#v}"
-        if [[ ! ${answers[$i]} =~ ^[0-9a-f]+\ blob\ $((${#x} + 1))$ ]]; then continue; fi
-        kept+=("${AU_TAGS[$i]}")
-        AU_TAG_HEADS+=("${answers[$i]}")
+        if gsg_re "${answers[$i]}" "^[0-9a-f]+ blob $((${#x} + 1))\$" "of a VERSION blob" 2>"$AU_WORK/git.err"; then
+            kept+=("$i")
+        elif [ "$?" -eq 2 ]; then
+            return 3
+        fi
     done
-    AU_TAGS=("${kept[@]}")
+    AU_TAG_HEADS=("${answers[@]}")
+    autoupdate_tags_keep "${kept[@]}"
 }
 
-# ^ invariant keeps in AU_TAGS the tags whose VERSION file says exactly X.Y.Z; one git call prints all the files autoupdate_tags_sized kept
+# ^ invariant keeps the tags whose VERSION file says exactly X.Y.Z; one git call prints all the files autoupdate_tags_sized kept
 # ^ security each answer must start with the line recorded for its object and is read by its known byte count => no file content can pass for another answer
 # ^ invariant rc 3 = git failed or its answer is not the objects asked for; LC_ALL=C makes read -N count bytes
 autoupdate_tags_valid() {
@@ -371,31 +399,123 @@ autoupdate_tags_valid() {
         x="${AU_TAGS[$i]#v}"
         if ! IFS= read -r -u 3 head || [ "$head" != "${AU_TAG_HEADS[$i]}" ]; then return 3; fi
         if ! IFS= read -r -u 3 -N "$((${#x} + 1))" body || ! IFS= read -r -u 3 rest || [ -n "$rest" ]; then return 3; fi
-        if [ "$body" = "$x"$'\n' ]; then kept+=("${AU_TAGS[$i]}"); fi
+        if [ "$body" = "$x"$'\n' ]; then kept+=("$i"); fi
     done 3<"$AU_WORK/git.out"
-    AU_TAGS=("${kept[@]}")
+    autoupdate_tags_keep "${kept[@]}"
 }
 
-# ^ invariant sets REPLY = the highest valid tag whose version needs the install; rc 1 = none, 2 = a version is not x.y.z, 3 = git failed
-# ^ invariant valid = named vX.Y.Z, merged into origin/main, and its VERSION file says X.Y.Z; three git calls, whatever the number of tags
-# ^ invariant the order of git's list is never trusted; a tag replaces the best one only when autoupdate_newer says so
-autoupdate_pick_tag() {
-    local name best=""
-    autoupdate_tag_candidates || return "$?"
+# ^ invariant keeps the tags whose version needs the install; rc 2 = a version, the state's or the installed one is not x.y.z
+autoupdate_tags_needed() {
+    local i rc
+    local -a kept=()
+    for i in "${!AU_TAGS[@]}"; do
+        rc=0
+        autoupdate_needs_install "${AU_TAGS[$i]#v}" || rc=$?
+        if [ "$rc" -eq 2 ]; then return 2; fi
+        if [ "$rc" -eq 0 ]; then kept+=("$i"); fi
+    done
+    autoupdate_tags_keep "${kept[@]}"
+}
+
+# ^ invariant autoupdate_tags_select MERGED [UPTO] keeps the valid tags (named vX.Y.Z, merged, VERSION says X.Y.Z); three git calls, whatever their number
+# ^ invariant rc 1 = none, 3 = git failed
+autoupdate_tags_select() {
+    autoupdate_tag_candidates "${1:-}" "${2:-}" || return 3
     autoupdate_tags_sized || return 3
     autoupdate_tags_valid || return 3
-    for name in "${AU_TAGS[@]}"; do
-        if [ -z "$best" ] || autoupdate_newer "${name#v}" "$best"; then best="${name#v}"; fi
+    [ "${#AU_TAGS[@]}" -gt 0 ]
+}
+
+# ^ invariant rc 0 = AU_TAGS is newest first; git's order is checked in one pass, never trusted
+autoupdate_tags_ordered() {
+    local i
+    for ((i = 1; i < ${#AU_TAGS[@]}; i++)); do
+        if autoupdate_newer "${AU_TAGS[$i]#v}" "${AU_TAGS[$((i - 1))]#v}"; then return 1; fi
     done
-    REPLY="${best:+v$best}"
-    [ -n "$best" ]
+}
+
+# ^ invariant rc 0 = the record is usable, ssh-keygen is set and GSG_RELEASE_GIT_ARGS trusts the record alone; rc 1 = the outcome is set
+autoupdate_signature_ready() {
+    local why
+    if [ ! -e "$GSG_RELEASE_KEY_RECORD" ] && [ ! -L "$GSG_RELEASE_KEY_RECORD" ]; then
+        autoupdate_outcome skipped no-signing-key "no release key is recorded at $GSG_RELEASE_KEY_RECORD; run install from a release"
+        return 1
+    fi
+    if ! release_key_record_check "$GSG_RELEASE_KEY_RECORD"; then
+        autoupdate_outcome skipped bad-signing-key "$REPLY; run install from a release"
+        return 1
+    fi
+    if why="$(tool_unusable ssh-keygen "${SSH_KEYGEN_BIN:-}")"; then
+        autoupdate_outcome skipped no-ssh-keygen "$why; run install again with ssh-keygen (OpenSSH 8.2 or newer) on PATH"
+        return 1
+    fi
+    # ^ coupled lib/install/install_release_key.sh:release_key_git_args holds the pins; install checks a release tag at HEAD with the same ones
+    if ! release_key_git_args "$SSH_KEYGEN_BIN" "$GSG_RELEASE_KEY_RECORD" "$AU_WORK"; then
+        autoupdate_outcome failed "" "cannot prepare the signature check in $AU_WORK"
+        return 1
+    fi
+}
+
+# ^ invariant the status of autoupdate_tag_signed when the tag is not signed by a recorded key; the scan goes on with the next older tag
+AU_RC_UNSIGNED=4
+
+# ^ security entry $1 is checked by the tag object id of the selection with the recorded keys only (#104); the key file inside the release never takes part
+# ^ security AU_SIGNED_COMMIT = the commit id of the same read; the merge, the HEAD comparison and the export use it => a ref moved later changes nothing
+# ^ invariant rc 0 = AU_SIGNED set; rc AU_RC_UNSIGNED = not signed, REPLY says why; rc 1 = the limit ended the check (outcome failed, the scan stops)
+autoupdate_tag_signed() {
+    local name="${AU_TAGS[$1]}" rc=0
+    if [ -z "${AU_TAG_OBJS[$1]}" ]; then
+        REPLY="tag $name is a lightweight tag, no signature"
+        return "$AU_RC_UNSIGNED"
+    fi
+    autoupdate_capture /dev/null autoupdate_limited "$GSG_UPDATE_QUERY_SECONDS" "git verify-tag" "${GSG_RELEASE_GIT_ENV[@]}" "${AU_GIT[@]}" "${GSG_RELEASE_GIT_ARGS[@]}" \
+        verify-tag "${AU_TAG_OBJS[$1]}" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        AU_SIGNED="$name" AU_SIGNED_COMMIT="${AU_TAG_IDS[$1]}"
+        return 0
+    fi
+    if autoupdate_rc_timed_out "$rc"; then
+        autoupdate_outcome failed "" "git verify-tag of tag $name timed out after $GSG_UPDATE_QUERY_SECONDS s"
+        return 1
+    fi
+    # ^ why git's last stderr line, not autoupdate_git_line; for a key outside the record the first line is "Good ... signature with ... key"
+    release_key_last_line "$AU_WORK/git.err"
+    REPLY="tag $name is not signed by the recorded release key${REPLY:+, $REPLY}"
+    return "$AU_RC_UNSIGNED"
+}
+
+# ^ invariant checks the tags of AU_TAGS newest first, every one of them; the first signed by a recorded key wins (AU_SIGNED)
+# ^ why older tags too, not the newest alone; a client behind a key rotation must install the transition release its record can check first (#104)
+# ^ invariant rc 1 = the outcome is set; none signed = skipped bad-signature with the newest tag's reason; no check starts past GSG_UPDATE_SCAN_SECONDS
+autoupdate_pick_signed() {
+    local first="" i rc start
+    if ! autoupdate_tags_ordered; then
+        autoupdate_outcome failed "" "git listed the release tags out of version order"
+        return 1
+    fi
+    autoupdate_signature_ready || return 1
+    # ^ invariant the bound counts from the first verify-tag (docs/autoupdate-maintainer.md); test:test_a_slow_preparation_does_not_count_against_the_scan_bound
+    start="$SECONDS"
+    for i in "${!AU_TAGS[@]}"; do
+        if [ "$((SECONDS - start))" -ge "$GSG_UPDATE_SCAN_SECONDS" ]; then
+            autoupdate_outcome failed "" "the signature checks of the release tags took more than $GSG_UPDATE_SCAN_SECONDS s"
+            return 1
+        fi
+        rc=0
+        autoupdate_tag_signed "$i" || rc=$?
+        if [ "$rc" -eq 0 ]; then return 0; fi
+        if [ "$rc" -ne "$AU_RC_UNSIGNED" ]; then return 1; fi
+        if [ -z "$first" ]; then first="$REPLY"; fi
+    done
+    autoupdate_outcome skipped bad-signature "$first"
+    return 1
 }
 
 # ^ invariant rc 0 = HEAD is where the install step may read it, 1 = the outcome is set
 # ^ invariant the merge target is the peeled commit of the tag, fast-forward only => no merge commit, HEAD ends exactly at the tag and never past it
 # ^ invariant the owner's own git hooks run during the fast-forward; nothing here turns them off
 autoupdate_owner_advance() {
-    local tag="" rc=0
+    local tag rc=0
     autoupdate_owner_checks || return 1
     if ! autoupdate_fetch; then
         autoupdate_git_line err
@@ -403,39 +523,44 @@ autoupdate_owner_advance() {
         cat -- "$AU_WORK/git.err" >&2 || true
         return 1
     fi
-    autoupdate_pick_tag || rc=$?
-    case "$rc" in
-        0) tag="$REPLY" ;;
-        1) autoupdate_outcome current ;;
-        2) autoupdate_outcome skipped bad-version "the installed version is not x.y.z" ;;
-        *) autoupdate_git_failed "git tag" ;;
-    esac
-    if [ -z "$tag" ]; then return 1; fi
+    autoupdate_tags_select || rc=$?
+    if [ "$rc" -eq "$AU_RC_GIT_FAILED" ]; then autoupdate_git_failed "git for-each-ref"; return 1; fi
+    rc=0
+    autoupdate_tags_needed || rc=$?
+    if [ "$rc" -eq "$AU_RC_BAD_VERSION" ]; then autoupdate_skip_installed_version; return 1; fi
+    if [ "${#AU_TAGS[@]}" -eq 0 ]; then
+        autoupdate_outcome current
+        return 1
+    fi
+    AU_TO="${AU_TAGS[0]#v}"
+    # ^ order the signature before the fast-forward => an unchecked tag never reaches the work tree a later install by hand would copy
+    autoupdate_pick_signed || return 1
+    tag="$AU_SIGNED"
     AU_TO="${tag#v}"
     rc=0
-    autoupdate_git merge-base --is-ancestor HEAD "refs/tags/$tag^{commit}" || rc=$?
+    autoupdate_git merge-base --is-ancestor HEAD "$AU_SIGNED_COMMIT" || rc=$?
     if [ "$rc" -eq 1 ]; then
         autoupdate_outcome skipped ahead-of-tag "HEAD is not an ancestor of $tag"
         return 1
     fi
     if [ "$rc" -ne 0 ]; then autoupdate_git_failed "git merge-base"; return 1; fi
-    autoupdate_git_bounded merge --ff-only "refs/tags/$tag^{commit}" || { autoupdate_git_failed "git merge --ff-only $tag"; return 1; }
-    if ! autoupdate_at_commit "refs/tags/$tag"; then
+    autoupdate_git_bounded merge --ff-only "$AU_SIGNED_COMMIT" || { autoupdate_git_failed "git merge --ff-only $tag"; return 1; }
+    if ! autoupdate_head || [ "$REPLY" != "$AU_SIGNED_COMMIT" ]; then
         autoupdate_outcome failed "" "HEAD is not at $tag after the fast-forward"
         return 1
     fi
 }
 
-# ^ invariant rc 0 = tag $1 is exported into the work dir's tree; rc 1 = REPLY says why not; archive and tar run in the foreground, each rc is taken
+# ^ invariant rc 0 = commit $2 (the checked commit of tag $1, never the ref) is exported into the work dir's tree; rc 1 = REPLY says why not
 # ^ external git archive runs the filters the checkout's own config names and expands export-subst (probed) => the checkout's owner is trusted
-# ^ invariant archive and tar each run under the step limit through autoupdate_limited; it remembers one the limit ended, the run is recorded as failed
+# ^ invariant archive and tar each run in the foreground under the step limit through autoupdate_limited; one the limit ended is a failed run
 autoupdate_export() {
     local tree="$AU_WORK/tree"
     if ! mkdir -- "$tree"; then
         REPLY="cannot create $tree"
         return 1
     fi
-    if ! autoupdate_limited "$GSG_UPDATE_STEP_SECONDS" "git archive" "${AU_GIT[@]}" archive --format=tar "refs/tags/$1" >"$AU_WORK/export.tar" 2>"$AU_WORK/git.err" </dev/null; then
+    if ! autoupdate_limited "$GSG_UPDATE_STEP_SECONDS" "git archive" "${AU_GIT[@]}" archive --format=tar "$2" >"$AU_WORK/export.tar" 2>"$AU_WORK/git.err" </dev/null; then
         autoupdate_git_line err
         REPLY="git archive $1 failed${REPLY:+, $REPLY}"
         return 1
@@ -484,39 +609,94 @@ autoupdate_child_install() {
     autoupdate_outcome updated
 }
 
-# ^ invariant X is read from git objects (HEAD:VERSION), never from the work tree; HEAD must be the commit of tag vX or nothing is installed
-# ^ invariant owner and follower share this step; a follower runs only rev-parse, show and archive on the checkout
-autoupdate_install_step() {
-    local x rc=0
-    if ! autoupdate_git show HEAD:VERSION; then
-        autoupdate_git_line err
-        autoupdate_outcome skipped bad-version "$REPLY"
-        return 1
-    fi
-    x="$(<"$AU_WORK/git.out")"
-    if [[ ! $x =~ $GSG_UPDATE_VERSION_RE ]]; then
-        autoupdate_outcome skipped bad-version "VERSION at HEAD is not x.y.z"
-        return 1
-    fi
-    AU_TO="$x"
-    if ! autoupdate_at_commit "refs/tags/v$x"; then
-        autoupdate_outcome skipped not-at-tag "HEAD is not the commit of tag v$x"
-        return 1
-    fi
-    autoupdate_needs_install "$x" || rc=$?
-    if [ "$rc" -eq 2 ]; then
-        autoupdate_outcome skipped bad-version "the installed version is not x.y.z"
-        return 1
-    fi
-    if [ "$rc" -eq 1 ]; then
-        autoupdate_outcome current
+# ^ invariant autoupdate_needs_install 1 = installed, 2 = bad version; autoupdate_tags_select 3 = git failed; autoupdate_head_signed 5 = current
+AU_RC_INSTALLED=1
+AU_RC_BAD_VERSION=2
+AU_RC_GIT_FAILED=3
+AU_RC_CURRENT=5
+
+# ^ invariant the skip of a run whose installed version is not x.y.z; rc 1
+autoupdate_skip_installed_version() {
+    autoupdate_outcome skipped bad-version "the installed version is not x.y.z"
+    return 1
+}
+
+# ^ invariant rc 0 = an entry of the selection is tag vX ($2) with captured commit id HEAD ($1)
+autoupdate_head_tagged() {
+    local i
+    for i in "${!AU_TAGS[@]}"; do
+        if [ "${AU_TAGS[$i]}" = "v$2" ] && [ "${AU_TAG_IDS[$i]}" = "$1" ]; then return 0; fi
+    done
+    return 1
+}
+
+# ^ invariant REPLY = the commit id HEAD names, AU_TO = the VERSION of this commit (git objects, never the work tree); rc 1 = skipped bad-version
+autoupdate_head_version() {
+    local head rc=0
+    if autoupdate_head && head="$REPLY" && autoupdate_git show "$head:VERSION"; then
+        AU_TO="$(<"$AU_WORK/git.out")"
+        gsg_re "$AU_TO" "$GSG_UPDATE_VERSION_RE" GSG_UPDATE_VERSION_RE 2>"$AU_WORK/git.err" || rc=$?
+        if [ "$rc" -eq 2 ]; then
+            autoupdate_git_line err
+            autoupdate_outcome failed "" "$REPLY"
+            return 1
+        fi
+        if [ "$rc" -ne 0 ]; then
+            autoupdate_outcome skipped bad-version "VERSION at HEAD is not x.y.z"
+            return 1
+        fi
+        REPLY="$head"
         return 0
     fi
-    if ! autoupdate_export "v$x"; then
+    autoupdate_git_line err
+    autoupdate_outcome skipped bad-version "$REPLY"
+    return 1
+}
+
+# ^ invariant autoupdate_head_signed HEAD X; one read of the tags merged into HEAD, none newer than X, unless the owner already checked this very commit
+# ^ invariant HEAD must be the captured commit of tag vX; the scan covers vX and the older tags needing the install (#104 rotation), newest first
+# ^ invariant rc 0 = AU_SIGNED and AU_SIGNED_COMMIT name what to install; AU_RC_CURRENT = X is installed (outcome current); 1 = the outcome is set
+autoupdate_head_signed() {
+    local head="$1" x="$2" rc=0
+    if [ "$AU_SIGNED" = "v$x" ] && [ "$AU_SIGNED_COMMIT" = "$head" ]; then
+        autoupdate_needs_install "$x" || rc=$?
+    else
+        AU_SIGNED="" AU_SIGNED_COMMIT=""
+        autoupdate_tags_select "$head" "$x" || rc=$?
+        if [ "$rc" -eq "$AU_RC_GIT_FAILED" ]; then autoupdate_git_failed "git for-each-ref"; return 1; fi
+        if ! autoupdate_head_tagged "$head" "$x"; then
+            autoupdate_outcome skipped not-at-tag "HEAD is not the commit of tag v$x"
+            return 1
+        fi
+        rc=0
+        autoupdate_needs_install "$x" || rc=$?
+    fi
+    if [ "$rc" -eq "$AU_RC_BAD_VERSION" ]; then autoupdate_skip_installed_version; return 1; fi
+    if [ "$rc" -eq "$AU_RC_INSTALLED" ]; then
+        autoupdate_outcome current
+        return "$AU_RC_CURRENT"
+    fi
+    if [ -n "$AU_SIGNED" ]; then return 0; fi
+    rc=0
+    autoupdate_tags_needed || rc=$?
+    if [ "$rc" -eq "$AU_RC_BAD_VERSION" ]; then autoupdate_skip_installed_version; return 1; fi
+    autoupdate_pick_signed
+}
+
+# ^ invariant owner and follower share this step; a follower runs only rev-parse, show, for-each-ref, tag, cat-file, verify-tag and archive on the checkout
+# ^ security the commit installed is AU_SIGNED_COMMIT, the one whose tag object was checked (#104)
+autoupdate_install_step() {
+    local rc=0
+    autoupdate_head_version || return 1
+    autoupdate_head_signed "$REPLY" "$AU_TO" || rc=$?
+    if [ "$rc" -eq "$AU_RC_CURRENT" ]; then return 0; fi
+    if [ "$rc" -ne 0 ]; then return 1; fi
+    AU_TO="${AU_SIGNED#v}"
+    if ! autoupdate_export "$AU_SIGNED" "$AU_SIGNED_COMMIT"; then
         autoupdate_outcome failed install-failed "$REPLY"
         return 1
     fi
-    autoupdate_child_install "$x"
+    autoupdate_child_install "$AU_TO"
 }
 
 # ^ invariant rc 0 = the installed version is readable, the settings are loaded, the tools are usable, the work dir and the git options are set
@@ -707,7 +887,7 @@ autoupdate_run() {
         printf '%s%s: auto-update is off\n' "$REPLY" "$GSG_NAME"
         return 0
     fi
-    AU_ROLE="" AU_RESULT="" AU_REASON="" AU_DETAIL="" AU_TO="" AU_WORK="" AU_TIMED_OUT=""
+    AU_ROLE="" AU_RESULT="" AU_REASON="" AU_DETAIL="" AU_TO="" AU_WORK="" AU_TIMED_OUT="" AU_SIGNED="" AU_SIGNED_COMMIT=""
     autoupdate_installed_version
     AU_FROM="$REPLY"
     trap autoupdate_cleanup EXIT

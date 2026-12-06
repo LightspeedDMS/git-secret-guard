@@ -509,12 +509,12 @@ that run a git 2.54 or newer, because the hook lives in the global git config.
   `env bash`: the hook runs jq many times a commit, and `env` would start the first bash on `PATH` (#31; the first windows-suite run of
   `test_recorded_bash.sh` showed it). A shebang holds no whitespace and only a short path, so `install` refuses on Windows a running bash whose path has
   whitespace or is longer than 100 characters (`a shebang cannot hold it`), before any change. Every install rewrites the wrapper
-  (`install_copy_share`, both the in-place and the new-tree write), so an install from before this change is fixed by the next install, the one an
+  (`install_prepare_share`, both the in-place and the new-tree write), so an install from before this change is fixed by the next install, the one an
   auto-update runs. Pinned by `tests/install/test_jq_wrapper.sh`, which runs on Linux.
 - **Weekly doctor.** `--with-timer` needs systemd or launchd. Use [Task Scheduler](doctor.md#a-weekly-run-on-windows-task-scheduler).
 - **Auto-update.** `install --auto-update` registers an hourly Task Scheduler task of your own user (`git-secret-guard-update`) that runs while you are logged on; the
   interval knob of the tests is ignored there. That limit is accepted, not a bug: on a machine nobody logs on to, run `git-secret-guard update`
-  by hand. Details: [Auto-update on Windows](install.md#auto-update-on-windows).
+  by hand. Details: [Auto-update on Windows](auto-update.md#auto-update-on-windows).
 - **Line endings.** A checkout keeps LF whatever `core.autocrlf` says (`.gitattributes`), so the bash files run as they
   are. The warning `LF will be replaced by CRLF` in your own repositories comes from Git for Windows' default config and
   has nothing to do with the scan.
@@ -837,7 +837,7 @@ Result: not yet recorded.
   seconds there (`GSG_FINDINGS_LOCK_WAIT_SECONDS_WINDOWS`, 45): fewer attempts made a queued run give up under load, an
   intermittent failure of `test_concurrent_runs_over_different_roots_keep_both_sets`. A holder in a test must outlive the whole wait.
 - **Windows: a running script pins its directory.** Windows refuses to rename the share dir while `bin/git-secret-guard` runs
-  from it, so `install_copy_share` rewrites only the generated files when `GSG_ROOT` is the share dir. A working directory in it
+  from it, so `install_prepare_share` and `install_swap_share` rewrite only the generated files when `GSG_ROOT` is the share dir. A working directory in it
   pins it as well, and so does a non-`exec` parent waiting for a child (all probed). `update` therefore `exec`s a private copy of
   the share (`winupdate_reexec`, [autoupdate-maintainer.md](autoupdate-maintainer.md)); MSYS `exec` keeps the pid, which keeps the update lock valid.
 - **Windows: what the MSYS tools lack.** `ps` has no `-o` (the update lock reads `/proc/<pid>/ppid`), `[ -O ]` is true for any owner (git is
@@ -860,10 +860,18 @@ Result: not yet recorded.
   - **The lint:** `tests/herestring-bounded.list` names every allowed token per file (`tests/herestring-tokens.awk` finds them);
     `test_here_strings_and_here_docs_in_the_product_are_only_the_listed_bounded_ones` fails on a new one and on a stale entry. Add a token only
     with its bound here. The regression tests drive each replaced place with 65,600 bytes under a short `timeout` (124 = it hung).
+- **Windows: bash cannot compile an empty alternative in a regex** (`(x|)`, `(|x)`, `x||y`; Git for Windows bash 5.3.15, cygwin regcomp:
+  "empty (sub)expression"). `[[ =~ ]]` then returns 2, and `[[ ! ... ]]` reads 2 as no match: the first native run of #104 skipped every
+  tag line, so auto-update never selected a release. Write `(x)?` instead. Every `=~` #104 added goes through `gsg_re` (`lib/core/common.sh`:
+  0 match, 1 no match, 2 the pattern was refused, named on stderr), and its callers fail on 2. The lint
+  `test_no_regex_in_the_product_has_an_empty_alternative` (`tests/project/test_regex_portability.sh`) rejects a new empty alternative in
+  `hooks/`, `bin/` or `lib/`: in every `=~` operand, in the pattern argument of `gsg_re`, and in every `re=`, `*_re=` or `*_RE=`
+  assignment (local or not). Linux bash compiles one, so only the lint catches it there.
 - **Windows: XDG variables.** Native git hands the hook `XDG_*` as `C:/dir` and only `HOME`, `PATH` and `TMP` are turned back;
   `gsg_posix_path` normalises them for `state_dir_path` and `paths_init`, which also accepts a `C:\dir` a Windows user typed.
 - **Windows: `ln -s`** refuses a missing target and copies an existing one unless `MSYS=winsymlinks:sys`; native git cannot read
-  those links, so a symlink fixture feeds nothing to git (skip list). The test process exports the variable, `GSG_ENV`
+  those links, so a symlink fixture feeds nothing to git (skip list). A stand-in's path farm (`lc_standin`) is such a link farm: git cannot
+  spawn its `sh.exe` ("Function not implemented"), so a test drops the farm with `lc_path_reset` before git runs again. The test process exports the variable, `GSG_ENV`
   deliberately does not, so the product cannot lean on it.
 - **Windows: the work dir ignores a `TMPDIR` outside `HOME`** (NTFS ignores `chmod`, the profile ACL keeps staged lines private).
   Tests look at `TEST_WORK_BASE`, never `$SANDBOX/tmp`; an `includeIf` aimed at the wrong one silently sabotages nothing, and a

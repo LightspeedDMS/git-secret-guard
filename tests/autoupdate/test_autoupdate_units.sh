@@ -51,6 +51,8 @@ test_both_flags_install_both_unit_pairs() {
     assert_contains "$(systemctl_log)" "--user enable --now $TIMER" "the doctor timer is enabled"
     assert_contains "$(systemctl_log)" "--user enable --now $UPD_TIMER" "the update timer is enabled"
     assert_eq "$(systemctl_log | grep -cxF -- "$PROBE_CALL")" 1 "the manager is probed once for both flags"
+    assert_contains "$OUT" "journalctl --user -u $UPD_SERVICE (without a user journal: cat $LC_STATE/update)" "the update hint names the record"
+    assert_contains "$OUT" "journalctl --user -u $SERVICE (without a user journal: cat $LC_STATE/findings)" "the doctor hint names the findings record"
 }
 
 test_the_update_units_pass_systemd_analyze_verify() {
@@ -727,6 +729,22 @@ test_the_linger_hint_gets_the_warning_icon_in_terminal_mode_only() {
     gsg_from co install --auto-update
     assert_rc 0 "install --auto-update in terminal mode"
     assert_contains "$OUT" $'\n\e[33m▲\e[0m '"$hint" "the hint with the warning icon"
+}
+
+# ^ why stubbed unit writes and a true systemctl, not an install; only the printed cat argument is under test (review of #121, F4)
+# shellcheck disable=SC2016 # the single-quoted code runs in au_lib's bash, which expands it
+test_the_journal_hints_quote_a_state_path_with_a_space() {
+    au_lib 'GSG_UNIT_DIR=/u INSTALL_TIMER_BIN=true GSG_SHARE=/s INSTALL_UPDATE_INTERVAL=1h GSG_GIT=/usr/bin/git
+GSG_UPDATE_RECORD="/s p/update" GSG_FINDINGS_FILE="/s p/findings"
+timer_write_units() { :; }
+install_enable_units update && install_enable_units doctor || exit 1
+source "$GSG_ROOT/lib/autoupdate/autoupdate_report.sh" || exit 9
+autoupdate_report_job || exit 1
+printf "status:%s\n" "$AR_JOB_RECORD_SEE"'
+    assert_rc 0 "both hints and the status hint are made"
+    assert_contains "$OUT" '(without a user journal: cat /s\ p/update)' "the update hint quotes the record"
+    assert_contains "$OUT" '(without a user journal: cat /s\ p/findings)' "the doctor hint quotes the findings record"
+    assert_contains "$OUT" 'status: (without a user journal: cat /s\ p/update)' "the status hint quotes it too"
 }
 
 run_file_tests

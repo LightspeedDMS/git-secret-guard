@@ -63,6 +63,7 @@ GSG_UPDATE_PLIST_VALUE_RE='^[[:space:]]*<integer>([1-9][0-9]{0,5})</integer>$'
 # ^ invariant AR_JOB_FILES = the files to be ours (service and timer unit, the plist, or the Windows wrapper), AR_JOB_FILE = the one with AR_JOB_KEY
 # ^ invariant AR_JOB_SEE = where the output of a run is read; AR_JOB_READ = the reader of the schedule file; every file is read as data, no manager is run
 autoupdate_report_job() {
+    AR_JOB_RECORD_SEE=""
     if brew_is_macos; then
         launchd_job_set update || return 1
         AR_JOB_FILE="$LJ_PLIST" AR_JOB_KEY=StartInterval AR_JOB_MARKER="$LJ_MARKER"
@@ -77,6 +78,8 @@ autoupdate_report_job() {
         AR_JOB_FILE="$GSG_UNIT_DIR/$GSG_UPDATE_TIMER_UNIT" AR_JOB_KEY=OnUnitActiveSec AR_JOB_MARKER="$GSG_UPDATE_MARKER"
         AR_JOB_FILES=("$GSG_UNIT_DIR/$GSG_UPDATE_SERVICE_UNIT" "$GSG_UNIT_DIR/$GSG_UPDATE_TIMER_UNIT")
         AR_JOB_SEE="see: journalctl --user -u $GSG_UPDATE_SERVICE_UNIT" AR_JOB_READ=autoupdate_report_unit_seconds
+        # ^ external a volatile journal (the RHEL default) keeps no user journal => AR_JOB_RECORD_SEE names the record, %q quoted for a path with spaces
+        printf -v AR_JOB_RECORD_SEE ' (without a user journal: cat %q)' "$GSG_UPDATE_RECORD"
     fi
 }
 
@@ -143,13 +146,14 @@ autoupdate_report_age() {
     local now at what name="${AR_JOB_FILE##*/}"
     local span="$GSG_UPDATE_STALE_INTERVALS x $AR_INTERVAL + ${GSG_UPDATE_STALE_GRACE_HOURS}h"
     local limit=$((GSG_UPDATE_STALE_INTERVALS * AR_INTERVAL_SECONDS + GSG_UPDATE_STALE_GRACE_HOURS * 3600))
-    AR_LAST="" AR_AGE_WHY="" AR_AGE_SEE="; $AR_JOB_SEE" AR_AGE_STALE=0
+    AR_LAST="" AR_AGE_WHY="" AR_AGE_SEE="; $AR_JOB_SEE$AR_JOB_RECORD_SEE" AR_AGE_STALE=0
     if ! now="$(date +%s)"; then
         AR_AGE_WHY="the clock cannot be read, the age of the last check is unknown" AR_AGE_SEE=""
         return 1
     fi
     if ! autoupdate_report_record; then
-        AR_AGE_WHY="the update record $GSG_UPDATE_RECORD cannot be read"
+        # ^ why no record hint here, not the full one; the line names the record as unreadable => a cat of it only fails again
+        AR_AGE_WHY="the update record $GSG_UPDATE_RECORD cannot be read" AR_AGE_SEE="; $AR_JOB_SEE"
         return 1
     fi
     if [ "$AR_RECORD" -eq 0 ]; then
@@ -278,7 +282,8 @@ autoupdate_doctor_timer() {
 autoupdate_doctor_refused() {
     autoupdate_report_record || return 0
     if ! autoupdate_report_refused; then return 0; fi
-    doctor_machine_line WARNING "auto-update: the last update refused a release ($AR_REASON): $AR_DETAIL; nothing was installed"
+    # ^ why one final period dropped here, not in the record; git's "No principal matched." stays as recorded, the join read ".;"
+    doctor_machine_line WARNING "auto-update: the last update refused a release ($AR_REASON): ${AR_DETAIL%.}; nothing was installed"
 }
 
 # ^ invariant the updater's doctor lines (docs/doctor.md); the older-install problem needs only a recorded, existing checkout

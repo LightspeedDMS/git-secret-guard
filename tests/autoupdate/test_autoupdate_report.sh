@@ -114,7 +114,8 @@ test_status_shows_the_test_interval_the_units_carry() {
 # ^ invariant ar_age_case CASE leaves the record and the timer unit's mtime as CASE names, sets AR_ON (level, text) and AR_LAST_LINE (level, text)
 # ^ coupled the texts repeat lib/autoupdate/autoupdate_report.sh:autoupdate_report_age, the rule doctor's timer-inactive problem uses
 ar_age_case() {
-    local at unit see="; see: journalctl --user -u $UPD_SERVICE" span="more than 3 x 1h + 1h ago"
+    local at unit see_journal="; see: journalctl --user -u $UPD_SERVICE"
+    local see="$see_journal (without a user journal: cat $LC_STATE/update)" span="more than 3 x 1h + 1h ago"
     unit="$(unit_dir)/$UPD_TIMER"
     touch -- "$unit" && rm -f -- "$LC_STATE/update" || return 1
     AR_ON=(ok "auto-update: on (checkout $AU_CO, every 1h)")
@@ -131,7 +132,7 @@ ar_age_case() {
             AR_LAST_LINE=(WARNING "update job: no update run is recorded, and $UPD_TIMER was written $span; the job may not be running$see") ;;
         unreadable)
             ar_filler $'\n' 21 >"$LC_STATE/update" || return 1
-            AR_LAST_LINE=(WARNING "update job: the update record $LC_STATE/update cannot be read; whether the job runs is not known$see") ;;
+            AR_LAST_LINE=(WARNING "update job: the update record $LC_STATE/update cannot be read; whether the job runs is not known$see_journal") ;;
         not-utc)
             ar_record "next year" current "" || return 1
             AR_LAST_LINE=(WARNING "update job: checked_at [next year] in $LC_STATE/update is not a UTC time; whether the job runs is not known$see") ;;
@@ -508,6 +509,21 @@ test_status_last_check_shows_the_recorded_reason_and_detail_and_a_failed_check_i
     ar_doctor
     assert_not_contains "$OUT" "the install step exited 3" "doctor's text carries no detail"
     ar_record "$AR_NOW" current ""
+}
+
+# ^ external git verify-tag ends "No principal matched." with a period => doctor's join printed ".;" (QA N1)
+test_a_refused_release_whose_detail_ends_in_a_period_reads_cleanly_in_doctor_and_status() {
+    local from detail="tag v9.9.9 is not signed by the recorded release key, No principal matched." before
+    ar_begin --auto-update || return 1
+    from="$(<"$AU_CO/VERSION")" || return 1
+    printf 'checked_at=%s\nrole=owner\nresult=skipped\nreason=bad-signature\ndetail=%s\nfrom=%s\nto=\n' "$AR_NOW" "$detail" "$from" >"$LC_STATE/update" || return 1
+    before="$(<"$LC_STATE/update")" || return 1
+    ar_doctor
+    assert_contains "$OUT" "$(ar_line WARNING "auto-update: the last update refused a release (bad-signature): ${detail%.}; nothing was installed")" "one clean join"
+    assert_not_contains "$OUT" ".;" "no period before the semicolon"
+    gsg status
+    ar_has_line "last check: $AR_NOW skipped bad-signature: $detail" "status shows git's line as recorded"
+    assert_eq "$(<"$LC_STATE/update")" "$before" "the record keeps git's line"
 }
 
 run_file_tests

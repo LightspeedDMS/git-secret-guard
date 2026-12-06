@@ -91,7 +91,8 @@ install_enable_timer() {
 
 # ^ invariant $1 = doctor or update; writes the pair's two units and enables its timer with the systemctl found at install time (INSTALL_TIMER_BIN)
 install_enable_units() {
-    local rc
+    local rc record="$GSG_FINDINGS_FILE"
+    if [ "$1" = update ]; then record="$GSG_UPDATE_RECORD"; fi
     install_unit_texts "$1" || return 1
     timer_write_units "$TU_SERVICE" "$TU_SERVICE_TEXT" "$TU_TIMER" "$TU_TIMER_TEXT" || {
         printf '%s: could not write the %s units into %s; the hook is installed and scanning\n' "$GSG_NAME" "$TU_SHORT" "$GSG_UNIT_DIR" >&2
@@ -104,7 +105,9 @@ install_enable_units() {
             "$GSG_NAME" "$TU_TIMER" "$rc" "$TU_FLAG" >&2
         return 1
     fi
-    printf '%s: %s enabled (%s); read its output with: journalctl --user -u %s\n' "$GSG_NAME" "$TU_LONG" "$GSG_UNIT_DIR/$TU_TIMER" "$TU_SERVICE"
+    # ^ external a volatile journal (the RHEL default) keeps no user journal => journalctl --user shows nothing; the state file still holds the outcome
+    printf '%s: %s enabled (%s); read its output with: journalctl --user -u %s (without a user journal: cat %q)\n' \
+        "$GSG_NAME" "$TU_LONG" "$GSG_UNIT_DIR/$TU_TIMER" "$TU_SERVICE" "$record"
 }
 
 # ^ invariant the longest text of the user's (a variable, a line systemctl printed) one refusal of this file repeats

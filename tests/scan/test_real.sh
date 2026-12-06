@@ -71,6 +71,27 @@ test_real_trufflehog_match_blocks_without_the_value() {
     no_leak "${token:4}"
 }
 
+# ^ external trufflehog prints a cleaned path (one /, no trailing /) => a TMPDIR with a trailing / or a // matched no row prefix (#121)
+test_real_trufflehog_rows_are_repo_relative_whatever_the_tmpdir_spelling() {
+    need_real_tools
+    local base="$TEST_WORK_BASE" form token
+    local -a forms=("$base/" "${base%/*}//${base##*/}")
+    token="$(fake_github_token)"
+    mkdir -p -- "$base" || { fail "cannot create $base"; return 1; }
+    new_repo realtmpdir || return 1
+    stage_file f.txt one "token = \"$token\""
+    for form in "${forms[@]}"; do
+        EXTRA_ENV=("TMPDIR=$form")
+        commit_cap "leak"
+        no_leak "$token"
+        # ^ security no failure message quotes ERR or OUT => a broken run never copies scanner output into the test log
+        [ "$RC" -eq 1 ] || fail "TMPDIR=$form: expected exit 1 (blocked), got $RC (output not shown)"
+        [[ "$ERR" =~ trufflehog\ +Github\ \(match\)\ +f\.txt:2($|[^0-9]) ]] || fail "TMPDIR=$form: expected the trufflehog row at f.txt:2 (output not shown)"
+        assert_not_contains "$ERR" "git-secret-guard." "TMPDIR=$form: no temp scan path in the report"
+        assert_empty "$(compgen -G "$base/git-secret-guard.*")" "TMPDIR=$form: the work dir is removed"
+    done
+}
+
 # ^ external on Windows the native .exe scanners got unconverted /c/... paths and every commit was blocked (#96); elsewhere the two mean nothing
 test_real_a_clean_commit_passes_with_no_path_conversion_exported() {
     need_real_tools

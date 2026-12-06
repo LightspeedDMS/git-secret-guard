@@ -479,6 +479,8 @@ age rule (one function, `autoupdate_report_age`): the record's `checked_at`, or 
 most 3 × the interval + 1h ago. Past that, or when the clock, the record, its `checked_at` or the job file's modification time cannot be read,
 the line says `auto-update: installed (checkout <path>, every 1h)` and one WARNING takes the place of the `last check:` line, naming what was
 read, for example `update job: the last check was at <checked_at>, more than 3 x 1h + 1h ago; the job may not be running; see: <log>`
+(on Linux `<log>` is `journalctl --user -u git-secret-guard-update.service (without a user journal: cat <state dir>/update)`,
+without the `cat` part when the record cannot be read)
 (`whether the job runs is not known` when the age cannot be judged; after a clock or record read failure it carries no time). When the
 interval is unknown (the job file is missing or not ours), nothing is judged: the WARNING `auto-update: on (checkout <path>, interval unknown,
 <file> is missing or not ours)` stays, a readable record follows as its `last check:` line whatever its age, a missing record adds no line and

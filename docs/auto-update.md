@@ -13,7 +13,7 @@ keeps your install at the newest **released tag** of the checkout it was install
 /path/to/checkout/bin/git-secret-guard install --auto-update   # from the checkout the install is to follow
 git-secret-guard update                                      # one cycle by hand: the command the timer runs
 cat ~/.local/state/git-secret-guard/update                   # what the last run decided
-journalctl --user -u git-secret-guard-update.service         # Linux: the output of every run
+journalctl --user -u git-secret-guard-update.service         # Linux: the output of every run (nothing without a user journal: read the record above)
 systemctl --user list-timers git-secret-guard-update.timer   # Linux: when it runs next
 cat ~/.local/state/git-secret-guard/update.log               # macOS: the output of every run, each line stamped with its UTC time
 ```
@@ -29,7 +29,8 @@ cat ~/.local/state/git-secret-guard/update.log               # macOS: the output
   run exactly `"<share>/bin/git-secret-guard" update`, with the `PATH` of the git install found first, then the directories of the recorded tools (see the table), and the same variables as
   [the weekly doctor job](doctor.md#the-weekly-timer) plus the test knob. Every job file carries a marker line, and only files
   with it are ever rewritten, unloaded or removed. Then it enables the job and prints
-  `auto-update timer enabled (<job file>); read its output with: <command>`. The absolute path of `systemctl` (`launchctl` on
+  `auto-update timer enabled (<job file>); read its output with: <command>` (on Linux
+  `journalctl --user -u git-secret-guard-update.service (without a user journal: cat <state dir>/update)`). The absolute path of `systemctl` (`launchctl` on
   macOS) goes into the settings file as `SYSTEMCTL_BIN` (`LAUNCHCTL_BIN`; `SCHTASKS_BIN` on Windows).
 - **Prints the linger hint** on Linux only, and does not act on it, see [Linger](#linger).
 - **On Windows** a Task Scheduler task takes the place of the two systemd units and of the linger hint, see [Auto-update on Windows](#auto-update-on-windows).
@@ -43,7 +44,7 @@ cat ~/.local/state/git-secret-guard/update.log               # macOS: the output
 | Test knob | `GSG_TEST_UPDATE_INTERVAL_SECONDS=<n>` gives `OnUnitActiveSec=<n>s` | the same knob gives `StartInterval` `<n>` |
 | PATH of the job | the same on both: the git directory, the directories of the recorded `jq`, `setsid` and `timeout` (and `bash` on macOS) once each, then `/usr/local/bin:/usr/bin:/bin`; with the tools in those directories the text is what it always was | |
 | Enabled with | `systemctl --user enable --now git-secret-guard-update.timer` | `launchctl bootstrap gui/<uid> <plist>`, a loaded agent booted out first |
-| Output of a run | the journal: `journalctl --user -u git-secret-guard-update.service` | `update.log` in the state dir: `cat <state dir>/update.log`; runs are appended, each starts with a line `<UTC time> git-secret-guard: update: run started, <version> is installed` and the lines of the run carry their time (not the few bash prints before the update starts, such as a failure to start; [maintainer notes](autoupdate-maintainer.md#maintainer-notes-auto-update)); a log over 1 MiB becomes `update.log.1` before the next run (one earlier file is kept) |
+| Output of a run | the journal: `journalctl --user -u git-secret-guard-update.service`; where journald keeps no user journal (volatile storage, the RHEL default) it shows nothing to a standard user, and the [update record](#the-update-record) `cat <state dir>/update` still holds the last decision | `update.log` in the state dir: `cat <state dir>/update.log`; runs are appended, each starts with a line `<UTC time> git-secret-guard: update: run started, <version> is installed` and the lines of the run carry their time (not the few bash prints before the update starts, such as a failure to start; [maintainer notes](autoupdate-maintainer.md#maintainer-notes-auto-update)); a log over 1 MiB becomes `update.log.1` before the next run (one earlier file is kept) |
 | Linger | yes: the hint at install, a warning in `doctor` ([Linger](#linger)) | none, the agent belongs to the login session |
 | Refused before any change | WSL without systemd; no `systemctl`; user manager not reachable | no `launchctl`; `gui/<uid>` domain not reachable (an SSH-only login) |
 

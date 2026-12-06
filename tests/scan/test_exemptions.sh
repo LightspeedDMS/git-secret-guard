@@ -543,6 +543,31 @@ test_a_head_gitleaks_config_that_does_not_load_alone_blocks_and_prints_message_w
     assert_empty "$(seen_by betterleaks)$(seen_by trufflehog)" "nothing was scanned"
 }
 
+test_a_head_config_betterleaks_says_it_cannot_load_is_skipped_and_the_commit_is_scanned_without_it() {
+    begin pfskip || return 1
+    stage_file .gitleaksignore 'src/a.txt:generic-api-key:1'
+    commit_toml_at_head
+    stage_file src/a.txt "one $MARKER"
+    set_env STUB_GL_PREFLIGHT_RC=1 STUB_GL_PREFLIGHT_ERROR="unable to load config, err: [[allowlists]] target rule ID 'gone-rule' does not exist"
+    commit_cap "skipped"
+    no_leak "$MARKER" || return 1
+    assert_rc 0 "scanned, nothing found"
+    assert_contains "$ERR" "WARNING: .gitleaks.toml at HEAD does not load on its own and was skipped (betterleaks said: unable to load config" "the notice"
+    assert_contains "$ERR" "it names a rule this betterleaks does not have" "the cause"
+    assert_not_contains "$ERR" "using .gitleaks.toml from HEAD" "not announced as applied"
+    assert_not_contains "$ERR" "using .gitleaksignore from HEAD" "nor the fingerprints"
+    assert_eq "$(grep -c '^betterleaks ' "$CALLS")" 2 "the pre-flight and one main run, no rule-only run"
+    local preflight work
+    preflight="$(grep '^betterleaks-config=.*/repo-gitleaks.toml ' "$CALLS")"
+    work="${preflight#betterleaks-config=}"
+    work="${work%%/repo-gitleaks.toml *}"
+    assert_eq "$(grep '^betterleaks-config=' "$CALLS" | grep -vF -- "$preflight" | sed 's/ ignore=.*//')" "betterleaks-config=$work/betterleaks.toml" \
+        "the main run used the generated config of the same work dir, never the HEAD copy"
+    assert_eq "$(grep -c '^betterleaks-ignore-line: ' "$CALLS")" 0 "no HEAD fingerprint reached betterleaks"
+    assert_eq "$(seen_by betterleaks)" $'gsg-commit-paths.0\nsrc/a.txt' "betterleaks scanned the commit"
+    assert_contains "$(seen_by trufflehog)" "src/a.txt" "and so did trufflehog"
+}
+
 test_a_pre_flight_that_hangs_is_bounded_and_blocks() {
     begin pf2 || return 1
     commit_toml_at_head

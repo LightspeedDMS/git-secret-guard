@@ -332,15 +332,23 @@ jobs:
           New-Item -ItemType Directory -Force $dir | Out-Null
           Set-Location $dir
           git init -q
+          if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
           git config user.email ci@example.com
+          if ($LASTEXITCODE -ne 0) { throw 'git config user.email failed' }
           git config user.name ci
+          if ($LASTEXITCODE -ne 0) { throw 'git config user.name failed' }
           $r = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 36 | ForEach-Object { [char]$_ })
           ('token = ghp_' + $r) | Set-Content leak.txt
           git add leak.txt
-          $out = git commit -m 'must be blocked' 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw 'git add failed' }
+          # git's stderr lines become plain strings, never errors (Windows PowerShell 5.1 and pwsh alike)
+          $out = & { $ErrorActionPreference = 'Continue'; git commit -m 'must be blocked' 2>&1 | ForEach-Object { "$_" } } | Out-String
+          $rc = $LASTEXITCODE
+          # every check comes before the output is printed: a hook that echoes the token must not put it into the log (#111)
+          if ($out.Contains($r)) { throw 'the hook output holds the generated token; the output is not printed' }
+          if ($rc -eq 0) { throw 'the commit with a leaked token was NOT blocked; the output is not printed' }
+          if ($out -notmatch 'github-pat') { throw 'the commit was blocked, but not by the expected finding; the output is not printed' }
           Write-Host $out
-          if ($LASTEXITCODE -eq 0) { throw 'the commit with a leaked token was NOT blocked' }
-          if ($out -notmatch 'github-pat') { throw 'the commit was blocked, but not by the expected finding' }
           # the step wrapper exits with the last native exit code; the blocked commit was the expected outcome
           $global:LASTEXITCODE = 0
 

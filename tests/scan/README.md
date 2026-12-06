@@ -10,5 +10,6 @@ files run the pinned scanners; the others use the stand-ins of `tests/stubs/`.
   real-tool setup and the block assertions, loaded by `test_bypass_catalog.sh` and `test_bypass_formats_real.sh`), `message_helpers.sh`
   (the commit-message scan driven by hand on a message file, loaded by `test_message.sh` and `test_message_third_block.sh`) and
   `report_helpers.sh` (`report_results` run alone on a work dir of empty scanner files, loaded by `test_cross_check.sh` and
-  `test_report_collect.sh`). The tests load `tests/support/lib.sh`, and `tests/support/lifecycle.sh` or `tests/support/doctor.sh` where they install first.
+  `test_report_collect.sh`) and `real_helpers.sh` (the real-tool setup, the fake-token line and the two scanner row checks, loaded by
+  `test_exemptions_real.sh` and `test_ignore_and_markers_real.sh`). The tests load `tests/support/lib.sh`, and `tests/support/lifecycle.sh` or `tests/support/doctor.sh` where they install first.
 - **Runs:** `tests/run.sh tests/scan`.

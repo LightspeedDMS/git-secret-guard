@@ -41,13 +41,22 @@ doctor_split_record() {
 
 # shellcheck disable=SC2329
 doctor_cleanup() {
+    local rc=$? failed=0
+    trap '' HUP INT TERM
+    gsg_exec_cleanup || failed=1
     # ^ invariant rm -rf only on the absolute mktemp directory this run made
-    if [ -n "$DR_WORK" ] && [ "${DR_WORK#/}" != "$DR_WORK" ]; then rm -rf -- "$DR_WORK"; fi
+    if [[ $DR_WORK = /* ]] && ! rm -rf -- "$DR_WORK"; then
+        printf '%s: cannot remove %s\n' "$GSG_NAME" "$DR_WORK" >&2
+        failed=1
+    fi
     # ^ invariant DR_REC_TMP is the one temp file this run made beside the record; the lock is released only when this process holds it
     if [ -n "$DR_REC_TMP" ] && ! rm -f -- "$DR_REC_TMP"; then
         printf '%s: cannot remove %s\n' "$GSG_NAME" "$DR_REC_TMP" >&2
+        failed=1
     fi
-    doctor_rec_unlock
+    doctor_rec_unlock || failed=1
+    if [ "$failed" -eq 1 ] && [ "$rc" -le 1 ]; then rc=2; fi
+    exit "$rc"
 }
 
 # ^ security pathspec and replace-object variables are dropped or pinned before any HEAD read => an inherited setting cannot change what is judged
@@ -522,6 +531,10 @@ doctor_run() {
     doctor_machine_checks || return 2
     doctor_repos || return 2
     doctor_summary
-    doctor_rec_save_full || return 2
+    if doctor_rec_config_matches; then
+        doctor_rec_save_full || return 2
+    else
+        printf '%s: note: global git config differs from the installation; shared findings were not updated\n' "$GSG_NAME" >&2
+    fi
     [ "$DR_PROBLEMS" -eq 0 ]
 }

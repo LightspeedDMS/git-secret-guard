@@ -193,9 +193,10 @@ options (`--remove-tools`, `--keep-system-git`) uninstalls as usual. Runs of dif
 installs at the same time are not coordinated beyond that. **Known limits:** a bind mount of a folder below `TMPDIR` (or a
 link into such an alias) is not detected as `TMPDIR`; only a state dir that is `TMPDIR` or `/tmp` itself under another
 name is. A removal that fails during a refused first install can leave a `gsg-*` folder, which uninstall then names. Files that are only read (the status
-work dir, a kept `make.log` of a failed build) still go to `TMPDIR`. **Known limit:** doctor still runs its git wrapper
-from its work dir in `TMPDIR`, because doctor promises to create nothing outside its record; on a `noexec` `/tmp` set
-`TMPDIR` to a folder where programs can run before `doctor`.
+work dir, a kept `make.log` of a failed build) still go to `TMPDIR`.
+
+The generated settings also record the global config selection so [doctor's shared findings](doctor.md#the-findings-record-and---recheck)
+follow the installation when another process uses a different `GIT_CONFIG_GLOBAL`.
 
 Install is idempotent. A second run replaces the files, keeps the config single-valued, downloads nothing that is
 already at the pin, and **never overwrites a recorded previous `core.hooksPath`** or forgets which tools it downloaded.
@@ -1175,6 +1176,7 @@ Internals only here.
   folders; `gsg_exec_state_dir` makes only the missing folders it recorded, one `mkdir` each, and refuses past
   `GSG_EXEC_MAX_PARENTS` (64). Tests: `tests/core/test_state.sh` (`gsg_exec_*`),
   `tests/install/test_install_noexec_tmp.sh`, [platform-testing.md](platform-testing.md#a-temp-folder-mounted-noexec).
+  Doctor uses the same staging checks in `existing` mode for its Git wrapper. See [doctor maintainer notes](doctor.md#maintainer-notes).
 - **Ctrl-C.** A bash script without a trap ignores SIGINT when the child it waits for survives it (`sudo`, `cp` finishing normally),
   so `install` and `restore-system-git` trap INT/TERM/HUP (`gitup_tk_restore_stopped`: state, next command, work dir removed).
   Interrupt tests: `gu_interrupt_run` (the `sudo.stall` knob; signals only the group it started with `setsid`, never `pkill -f`).

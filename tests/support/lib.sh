@@ -540,7 +540,13 @@ analyze_blocked_reason() {
     esac
 }
 
-no_leak() { assert_not_contains "$OUT" "$1" "stdout leak"; assert_not_contains "$ERR" "$1" "stderr leak"; }
+# ^ security the runner prints .fails => the failure lines are fixed, never the value; test:test_no_leak_fails_with_fixed_lines_and_never_the_value
+no_leak() {
+    local rc=0
+    case "$OUT" in *"$1"*) fail "stdout leak: the forbidden value is in stdout (not printed)"; rc=1 ;; esac
+    case "$ERR" in *"$1"*) fail "stderr leak: the forbidden value is in stderr (not printed)"; rc=1 ;; esac
+    return "$rc"
+}
 
 # ^ invariant prints the reason tests/windows-skips.list gives for test $1 of file $2; rc 1 when it has none, or off Windows
 windows_skip_reason() {

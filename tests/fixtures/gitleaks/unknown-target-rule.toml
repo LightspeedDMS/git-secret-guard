@@ -1,0 +1,8 @@
+# A config written for gitleaks: jfrog-identity-token is a gitleaks rule that betterleaks 1.9.0 does not have, so betterleaks refuses to load it.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "fixtures written for the gitleaks rules"
+targetRules = ["jfrog-identity-token"]
+paths = ['''^docs/fixtures/''']

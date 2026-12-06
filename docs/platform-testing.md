@@ -333,6 +333,7 @@ the step refuses ([install.md](install.md#what-install-does)). Where each scenar
 | Scenario | Test | Runs in |
 |---|---|---|
 | Install downloads and checks the scanners with a noexec `TMPDIR` | `test_install_noexec_tmp::test_install_downloads_and_checks_the_scanners_when_tmpdir_is_mounted_noexec` | `suite (head)`; a real install in `windows-noexec-temp` (`%TEMP%` denied execute); `containers-upgrade` row `upgrade-noexec` |
+| Doctor and its findings recheck use an executable staging folder when `TMPDIR` is noexec | `test_doctor_noexec.sh` | `suite (head)`, `windows-suite`. The Intel Mac can use a noexec HFS+ image. |
 | A state dir and `TMPDIR` where nothing runs refuse before any download | `test_install_noexec_tmp::test_a_state_dir_and_tmpdir_where_nothing_can_run_refuse_before_any_download` | `suite (head)`, `windows-suite` |
 | A state dir where nothing runs falls back to `TMPDIR` with a note | `test_install_noexec_tmp::test_a_state_dir_where_nothing_can_run_falls_back_to_tmpdir_with_a_note` | `suite (head)`, `windows-suite` |
 | A state dir inside `TMPDIR` or `/tmp`, also through a link, is never run from | `test_state::test_a_state_dir_inside_the_temp_folder_is_not_used_for_programs`, `..._through_a_link_...` | `suite (head)`; the first also `windows-suite` |

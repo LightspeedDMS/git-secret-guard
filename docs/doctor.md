@@ -23,8 +23,9 @@ status 2, the usage text on stderr).
 `find`, `--version` of the scanners and of every git it lists (for the SmartGit Flatpak through `flatpak run`, see below)
 and, for a repository with a `.gitleaks.toml` at HEAD, the same betterleaks pre-flight the hook runs. It writes no repository file, no
 git config and no install state; the record is its one and only write (with its lock and temp file beside it, and the
-state directory, mode 700, created if it is missing). Its only scratch space is one private directory
-under `$TMPDIR` (or `/tmp`), removed on exit. `tests/inspect/test_doctor_readonly.sh` checksums every file of a sandbox (hashes,
+state directory, mode 700, created if it is missing). Doctor keeps scratch data in a private directory under `$TMPDIR`
+(or `/tmp`). It stages its Git wrapper separately in a private folder in an existing state directory, with a checked
+`TMPDIR` fallback. Both folders are removed on exit. `tests/inspect/test_doctor_readonly.sh` checksums every file of a sandbox (hashes,
 modes, sizes, modification times: config files, repositories, state and share dirs) before and after a run, and a
 `--recheck`, over repositories with every kind of problem, leaving out only the record and its lock, and requires the temp
 directory to be empty afterwards. Before any HEAD read it exports
@@ -123,7 +124,7 @@ repository is, and it is reported under the bare repository's path (its common d
 | Is the hook effective? | `git-secret-guard` must be listed, with no prefix, by `git hook list pre-commit` **and** by `git hook list commit-msg` (the message scan). A `disabled` or `event-disabled` line means `hook.git-secret-guard.enabled=false`, `hook.pre-commit.enabled=false` or `hook.commit-msg.enabled=false` (a key that switches off both events is reported once); the report says `disabled in local config: <key>=<value> (<file>)` and names the scope that holds the key (local, global, worktree, command) and the file git read it from (`--show-origin`, also an included file). When git reports the hook disabled and no config key explains it, the line is `git hook list <event> shows git-secret-guard as <status>, and no config key says why`. Not listed at all is reported per event: `git-secret-guard is not in 'git hook list <event>'; no hook.git-secret-guard.event=<event> reaches this repository`; an event without its command (git refuses) reads `hook not reached: the global hook config is incomplete (see machine section)`. **This check runs in the main checkout and in every linked worktree**: with `extensions.worktreeConfig=true` a worktree can switch the hook off in its own `config.worktree`, and the finding is shown under the main repository as `worktree <path>: disabled in worktree config: ...`. A finding the main checkout already has (shared config) is not repeated per worktree. PROBLEM |
 | Command overridden? | the last `hook.git-secret-guard.command` comes from a non-global scope and is not the installed script: `command overridden in local config: hook.git-secret-guard.command (<file>)`. The value is never printed. PROBLEM |
 | HEAD `.secret-scan-ignore` | validated with the hook's own code (`scan_ignore_parse`, `scan_ignore_scope`): a line without a reason is a PROBLEM with its line number, as are a symlink or directory, a control character in a pattern, a `..` component and more than 1000 lines (the hook blocks every commit on these); a catch-all (`**`, `./**`, a union of patterns that covers every tracked file, `*` for top-level files) is a WARNING that quotes the pattern as written, cut at 60 characters (a cut is always marked with `…`). At most 20 notes of one file are shown, then `more problems follow; fix these first and run doctor again`. A file that cannot be read at HEAD (a missing object is never fetched) is a PROBLEM too. Only HEAD counts, never the index or the work tree, and a `git replace` ref cannot substitute it |
-| HEAD `.gitleaks.toml` | a symlink or directory at HEAD, or a file git cannot read, is a PROBLEM (the hook blocks every commit); otherwise the hook's own pre-flight (`betterleaks_config_preflight`, under the smaller of `DOCTOR_TIMEOUT_SECONDS` and `SCAN_TIMEOUT_SECONDS`): a config that does not load (a relative `[extend] path`, a syntax error, a timeout) is a PROBLEM; one that loads but leaves betterleaks' built-in rules off is the hook's WARNING sentence. If betterleaks or timeout is unusable the check is reported as not done (WARNING), never skipped silently |
+| HEAD `.gitleaks.toml` | a symlink or directory at HEAD, or a file git cannot read, is a PROBLEM (the hook blocks every commit); otherwise the hook's own pre-flight (`betterleaks_config_preflight`, under the smaller of `DOCTOR_TIMEOUT_SECONDS` and `SCAN_TIMEOUT_SECONDS`): a config betterleaks refuses to load (a relative `[extend] path`, a rule it does not have, a syntax error) is the hook's WARNING sentence that the config is skipped (the hook scans every commit without it, [exemptions](exemptions.md#the-repositorys-own-betterleaks-configuration)); a timeout or another load failure is a PROBLEM; one that loads but leaves betterleaks' built-in rules off is the hook's WARNING sentence. If betterleaks or timeout is unusable the check is reported as not done (WARNING), never skipped silently |
 | `.pre-commit-config.yaml` | info when `<common-dir>/hooks/pre-commit` is not the pre-commit framework's hook (`pre-commit install not run`) |
 | Repo-local `core.hooksPath` | info (husky and similar): config hooks run whatever it says, so it is harmless, and it is listed so you can see it |
 | A check that cannot run | PROBLEM, never silence: `cannot read the hook config (git config exit N: ...)`, `cannot read core.hooksPath (...)`, `cannot read the hooks git runs (...)`, a checkout or worktree that `cannot be entered` |
@@ -171,7 +172,7 @@ When the CLI folder is not on the `PATH` doctor runs with, one more line follows
 |---|---|
 | exit status 0 | no PROBLEM anywhere (WARNING and info lines can still be printed) |
 | exit status 1 | at least one PROBLEM, on the machine or in a repository |
-| exit status 2 | doctor could not run or finish: git first on `PATH` older than 2.54, a root that is not a directory (the home directory is the default root and must exist, else pass `--roots DIR`), a global git config that cannot be read, a bound exceeded, a `find` failure that is not a permission problem, a usage error, no temp directory, the findings record that cannot be written or whose lock stays taken, or a directory (or a link to one) where the lock `findings.lock` goes (it names the path; move it away). (An unreadable directory is normally a PROBLEM line and exit status 1, see discovery) |
+| exit status 2 | doctor could not run or finish: git first on `PATH` older than 2.54, a root that is not a directory (the home directory is the default root and must exist, else pass `--roots DIR`), a global git config that cannot be read, a bound exceeded, a `find` failure that is not a permission problem, a usage error, no working scratch directory for data or the Git wrapper, the findings record that cannot be written or whose lock stays taken, or a directory (or a link to one) where the lock `findings.lock` goes (it names the path; move it away). (An unreadable directory is normally a PROBLEM line and exit status 1, see discovery) |
 
 These are doctor's own statuses. A failure of the CLI before doctor starts (a library that cannot be read, the macOS bash
 bootstrap, a missing GNU tools directory on macOS) exits 1 with its message and no report.
@@ -238,7 +239,7 @@ shape (`machine:` and `repos with findings:`, PROBLEM lines only), so a caller c
 
 | `--recheck` exit status | Meaning |
 |---|---|
-| 0 | nothing remains. No findings file, a zero-byte one or one without findings: **nothing is printed and no git runs** |
+| 0 | nothing remains (no findings file, a zero-byte one or one without findings), or the global config selection differs from the installation's: **nothing is printed and no git runs** |
 | 1 | at least one PROBLEM remains (printed) |
 | 2 | it could not run: invalid record, git older than 2.54, a record that cannot be written, a lock that stays taken |
 
@@ -246,6 +247,11 @@ shape (`machine:` and `repos with findings:`, PROBLEM lines only), so a caller c
 its own output and prints what is still open as a short reminder; a fixed item stops being listed on the next commit. How
 it is printed, and what it does when the re-check fails, is in
 [docs/scan.md](scan.md#the-coverage-reminder).
+
+The shared record follows the global config selection used at install time. If you run a full doctor with a different
+`GIT_CONFIG_GLOBAL`, it reports the configuration you selected and leaves the shared record alone. An automatic or manual
+`--recheck` in that environment exits quietly. Older installed settings without a recorded selection share findings with
+Git's default global lookup. Rerunning install under an explicit global config pairs the record with that selection.
 
 The record is **data, never sourced**, and validated line by line: header, time, then only `machine` and `repo` lines in
 their exact shape (absolute paths, no control character, not empty, a regular file that is not a symlink, at most 64 MiB
@@ -450,6 +456,10 @@ and `autoupdate_status_lines` turns the same result into `auto-update: installed
 - **Time bounds**: `doctor_bound_git` writes a `git` shim (first on `PATH`, also `GSG_GIT`) that runs git under
   `"$TIMEOUT_BIN" -k 5 $DR_LIMIT` **without `--foreground`**, so the whole group dies
   (`test_a_timed_out_doctor_run_leaves_no_process_behind`); the hook adapters keep `--foreground` on purpose.
+  The shim directory comes from `gsg_exec_dir gsg-doctor existing` (`lib/core/state.sh`, [staging](install.md#maintainer-notes-git-upgrade)).
+  The `existing` mode preserves the state-directory ownership and execution checks and never creates its parents.
+  The EXIT trap calls `gsg_exec_cleanup` for registered folders, including after HUP, INT or TERM.
+  `test_doctor_noexec.sh` checks the normal verdict on noexec temp storage, refusal without state, and TERM cleanup.
 - **Reuse, don't copy**: `exempt_warn_rows`, `GSG_MSG_BUILTIN_RULES_OFF`, `tools_probe_version`, `settings_tool_bin`,
   `install_collect_gits` (it looks up `PATH`, hence lives in `lib/install/install.sh`). Values are cut only through `trunc_text`
   (sanitise first) and git stderr files are read through `first_message`. Configured hook `command` and `event` values are never
@@ -461,6 +471,10 @@ and `autoupdate_status_lines` turns the same result into `auto-update: installed
   `DR_FIND_TREE` runs parallel to `DR_FIND` so a worktree finding is recorded with its worktree. `--recheck` validates the
   record before `doctor_require_git` (`test_recheck_with_no_record_or_an_empty_one_prints_nothing_and_runs_no_git`). It runs
   no discovery `find`; the lock-age check and the temp cleanup still use `find`.
+  `doctor_rec_config_matches` compares the current `GIT_CONFIG_GLOBAL` to `GSG_INSTALLED_GLOBAL_CONFIG` in the installed
+  settings. An empty value represents Git's default lookup. An override must name the same absolute file. The check
+  gates full saves and the entire recheck, so a recheck triggered by a locally configured hook under a scratch global
+  config cannot replace machine or repository findings. The format stays at version 1. See `test_reminder_global_config.sh`.
 - **Lock** (`doctor_rec_lock`): stale when the holder is dead or the link is older than a minute (`doctor_rec_lock_old`).
   On Windows the wait also stops at `GSG_FINDINGS_LOCK_WAIT_SECONDS_WINDOWS` (45): 300 attempts there outlast the one-minute
   stale age (probed), and a live holder would be broken instead of refused.

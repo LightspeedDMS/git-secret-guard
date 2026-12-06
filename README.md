@@ -101,8 +101,8 @@ Details: [docs/exemptions.md](docs/exemptions.md).
   tags and notes fall outside these checks. [Coverage by Git command](docs/scan.md#the-commit-message).
 - Binary files, including UTF-16 text, are not scanned.
 - PII is blocked too (US SSN, credit cards, IBAN, phone numbers), with limits: cards and IBANs only when their checksum passes, bare or
-  spaced SSNs and phone numbers only next to a keyword on the same line, no email addresses; a `.gitleaks.toml` at HEAD turns these
-  rules off, and a legitimate value that matches blocks until it is accepted
+  spaced SSNs and phone numbers only next to a keyword on the same line, no email addresses; a `.gitleaks.toml` at HEAD that betterleaks
+  loads turns these rules off, and a legitimate value that matches blocks until it is accepted
   ([docs/scan.md#pii-rules](docs/scan.md#pii-rules), [docs/exemptions.md](docs/exemptions.md#accepting-a-pii-false-positive)).
 - Scanning is pattern-only: no credential is ever tested against a vendor, so every match blocks, real or not (a fake token in a
   test fixture does too). Accept a false positive with a committed `.secret-scan-ignore` entry or the inline markers

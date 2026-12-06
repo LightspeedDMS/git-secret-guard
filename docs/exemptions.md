@@ -68,7 +68,7 @@ nothing was scanned.`
 ## Inline markers: skip one line, per tool
 
 Verified with the real trufflehog 3.99.2 and betterleaks 1.9.0
-(`tests/scan/test_exemptions_real.sh`, `tests/scan/test_real.sh`; trufflehog runs without verification, so a fake token is a plain match, see [scan.md](scan.md#limits)):
+(`tests/scan/test_ignore_and_markers_real.sh`, `tests/scan/test_real.sh`; trufflehog runs without verification, so a fake token is a plain match, see [scan.md](scan.md#limits)):
 
 | Marker on the same line as the secret | trufflehog | betterleaks | Commit |
 |---|---|---|---|
@@ -106,8 +106,10 @@ HEAD's `.gitleaksignore` is handed to betterleaks, every `<path>:aws-access-toke
 lone ID too (`test_real_an_aws_access_token_fingerprint_at_head_also_mutes_a_lone_key_id`). Fingerprints can use
 either name; the finding names the rule that fires, which tells you the fingerprint (`<path>:<rule>:<line>`).
 
-- `.gitleaks.toml` at HEAD is passed to betterleaks with `--config`: its custom rules fire and its allowlists apply.
-- `.gitleaksignore` at HEAD is passed with `--gitleaks-ignore-path`. A fingerprint `<path>:<rule>:<line>` (for
+- `.gitleaks.toml` at HEAD that loads is passed to betterleaks with `--config`: its custom rules fire and its allowlists
+  apply. One betterleaks refuses is skipped, together with `.gitleaksignore` (see the bullet "A config betterleaks refuses
+  is skipped" below).
+- `.gitleaksignore` at HEAD is passed with `--gitleaks-ignore-path`, unless the HEAD `.gitleaks.toml` was skipped. A fingerprint `<path>:<rule>:<line>` (for
   example `src/k.txt:generic-api-key:1`) suppresses exactly that finding and no other; the line is the line number in
   the version being committed, so edits above it shift the fingerprint. One exception: a finding inside a root
   `.gitleaksignore` or `.betterleaksignore` that the commit adds is scanned under the renamed path (see above), so its
@@ -118,8 +120,8 @@ either name; the finding names the rule that fires, which tells you the fingerpr
   repository's betterleaks rules and allowlists apply)` and `using .gitleaksignore from HEAD (its fingerprints suppress
   betterleaks findings)`. A `.gitleaksignore` of more than 20000 lines is a scanner error (`betterleaks: .gitleaksignore at
   HEAD has more than 20000 lines; nothing was scanned`) and blocks.
-- `commit-msg` applies both Betterleaks files to the message and the final staged changes. It announces the files after the
-  pass line. `.secret-scan-ignore` applies only to the staged changes. [The commit message](scan.md#the-commit-message).
+- `commit-msg` applies both Betterleaks files to the message and the final staged changes (a HEAD `.gitleaks.toml` betterleaks
+  refuses is skipped there too). It announces the files, or the skip warning, after the pass line. `.secret-scan-ignore` applies only to the staged changes. [The commit message](scan.md#the-commit-message).
 - A successful final-index scan at `commit-msg` suppresses path-exemption warnings and counts. During a merge, `pre-commit`
   counts only files with lines added relative to every parent. The warning that every staged file was excluded uses the same set.
 - The author and committer identities use the shipped credential policy across repositories, independent of these exemptions.
@@ -127,7 +129,7 @@ either name; the finding names the rule that fires, which tells you the fingerpr
 - **The `aws-access-key-id` rule is not part of your config and cannot be switched off by it.** betterleaks 1.9.0 reports
   an AWS key ID only together with its secret key, so git-secret-guard ships a rule for a lone ID (see
   [the scan](scan.md#limits)); AWS's documented example ID and
-  other values ending in `EXAMPLE` pass, as do low-entropy placeholders. With a `.gitleaks.toml` at HEAD a second
+  other values ending in `EXAMPLE` pass, as do low-entropy placeholders. With a `.gitleaks.toml` at HEAD that loads, a second
   betterleaks run uses git-secret-guard's generated config (default rules plus this rule) with `--enable-rule`, reading
   nothing from the repository and under the same default skip list as without a config: an `allowlist`, `disabledRules` or
   a missing `[extend]` do not hide a lone ID. A `.gitleaksignore` fingerprint (`src/k.txt:aws-access-key-id:1`, or
@@ -140,16 +142,48 @@ either name; the finding names the rule that fires, which tells you the fingerpr
   detector is sound against TOML (key and table names are case-insensitive, a multi-line string can hide
   a `[` line, `"path"` is the key `path`, `"extend".path`, `Extend.Path` and inline tables are all valid), so the
   hook asks betterleaks itself: before scanning it runs the real binary with the HEAD copy from an **empty working
-  directory** (over a separate probe directory, see the next bullet), under the scan timeout. Any failure (a relative path cannot be opened there, a syntax error, a timeout, any
-  exit status other than 0 or the leak status the hook asks for, 42) **blocks the commit** with `.gitleaks.toml at HEAD does not load on its own (betterleaks said: ...); a base config reached through [extend] path must be inlined; commit blocked, nothing was scanned.`
+  directory** (over a separate probe directory, see the next bullet), under the scan timeout. When betterleaks refuses
+  the config (its first error line starts with `unable to load config`: a relative path cannot be opened there, a rule
+  that `targetRules` names does not exist, a syntax error, a rule without an `id`), **the config is skipped, never
+  applied** (see the next bullet). Any other failure (a timeout, an exit status
+  other than 0 or the leak status the hook asks for, 42, without that line) **blocks the commit** with
+  `.gitleaks.toml at HEAD does not load on its own (betterleaks said: ...); a base config reached through [extend] path must be inlined; commit blocked, nothing was scanned.`
   (a timeout says `betterleaks did not finish loading .gitleaks.toml at HEAD within <n>s` instead);
   only the message words of betterleaks' first error line are shown (its colour codes are stripped first: 1.9.0 colours
   fatal lines even with `--no-color`), never its `key=value` fields. Inline the base config into
-  `.gitleaks.toml`. Verified spellings: 22 (`test_real_every_spelling_of_extend_path_is_refused`).
+  `.gitleaks.toml`. Verified spellings: 22 (`test_real_every_spelling_of_extend_path_is_refused`: a commit that stages
+  the extended file is still blocked by its finding, never muted).
+- **A config betterleaks refuses is skipped, and the commit is scanned without it.** A
+  `.gitleaks.toml` written for gitleaks often names a rule only gitleaks has (for example an `[[allowlists]]` entry
+  whose `targetRules` lists `jfrog-identity-token`, which betterleaks 1.9.0 lacks). The commit prints
+  `WARNING: .gitleaks.toml at HEAD does not load on its own and was skipped (betterleaks said: ...; it names a rule this betterleaks does not have): every commit is scanned with betterleaks' built-in rules and the rules of git-secret-guard, without this repository's .gitleaks.toml and .gitleaksignore; upgrading git-secret-guard does not help, fix .gitleaks.toml; git-secret-guard doctor records it as a finding of this repository`
+  (in each event that announces the betterleaks files; [doctor](doctor.md) lists the same sentence, without the
+  last clause, as a WARNING) and scans:
+  - **What runs:** betterleaks with its built-in rules plus git-secret-guard's rule file (its SHA-256 checked as
+    always), and trufflehog as always. Nothing of HEAD's `.gitleaks.toml` applies: neither its exemptions nor the
+    detectors it defines (its own `[[rules]]`), and HEAD's `.gitleaksignore` is not applied either. Staged copies
+    never count. A secret shape that only the repository's own rules detect is therefore not caught until the
+    config is fixed; every finding of the built-in and shipped rules blocks, and a secret-free commit that fixes
+    `.gitleaks.toml` lands (the commit after it applies the fixed config).
+  - **Which failures skip:** every refusal betterleaks itself reports as `unable to load config`, whatever the cause.
+    Telling causes apart would mean reading the TOML or matching each error text, and the skipped scan applies no
+    repository exemption, so no cause can mute a finding. A timeout still blocks: it says nothing about the config (a slow
+    or loaded machine), and so does any failure betterleaks gives no such reason for.
+  - **`.secret-scan-ignore` still applies.** It is a separate file that git-secret-guard reads and validates itself,
+    not part of the config betterleaks refused, and HEAD-only like before. Dropping it would block the paths a
+    repository exempted on purpose (test fixtures) without making the scan of any other path stronger.
+  - **The PII rules run.** A HEAD `.gitleaks.toml` turns them off only by replacing the main run's config; a skipped
+    config replaces nothing.
+  - **The cause** is named from betterleaks' words: `it names a rule this betterleaks does not have` for an unknown
+    target rule, `a base config reached through [extend] path must be inlined` for an extended file that cannot be
+    opened, otherwise betterleaks' words alone. The pinned betterleaks decides what loads, so a newer git-secret-guard
+    does not help; remove or rename what betterleaks does not know. `git-secret-guard doctor` lists the same sentence
+    as a WARNING for the repository ([doctor](doctor.md)).
   **Residual:** an *absolute* path to a file that exists outside the scan tree still loads, because it does not
   depend on the working directory; it is local configuration reviewed at HEAD, so it is accepted
   (`test_real_an_absolute_extend_path_to_an_existing_file_still_loads_a_documented_residual`).
-- **A `.gitleaks.toml` without `[extend]` / `useDefault = true` turns betterleaks' built-in rules off.** Verified with the
+- **A `.gitleaks.toml` that loads without `[extend]` / `useDefault = true` turns betterleaks' built-in rules off** (a
+  skipped one turns nothing off). Verified with the
   real binary: betterleaks then runs only the rules in that file, so a bare GitHub token is no longer reported, and a
   file with no rules detects nothing at all (exit 0). trufflehog is unaffected: the hook never gives it a repository
   configuration. The `aws-access-key-id` rule of git-secret-guard still runs (see above).
@@ -208,6 +242,15 @@ For a repository you do not control, where an in-repo file is not an option:
 - **Pre-flight directories.** `betterleaks_config_preflight` runs the HEAD config with cwd = an empty
   `$work/preflight/empty` (made before the scan tree exists) on the target `$work/preflight/probe`; the timeout is an
   explicit argument, and a missing one, or one outside 1 to 999999, is refused.
+- **A refused config is skipped by removing its copy (#115).** `betterleaks_config_preflight` returns 3, prints nothing
+  and leaves betterleaks' words in `REPLY` only when its first FTL/ERR line starts with `unable to load config`; every
+  other failure is still status 1 (block). On 3, `_load_gitleaks_files` prints the WARNING, removes
+  `$work/repo-gitleaks.toml` (a failed removal blocks) and returns before `.gitleaksignore` is read, so the scanner
+  adapter, which keys on those copies, runs as if HEAD had no betterleaks files. The sentence is
+  `betterleaks_config_skipped_text`, shared with doctor's repo check; the hook adds the pointer to doctor. Tests: `tests/scan/test_exemptions_real.sh`
+  (real scanners, fixture `tests/fixtures/gitleaks/unknown-target-rule.toml`), the stand-in
+  `test_a_head_config_betterleaks_says_it_cannot_load_is_skipped_and_the_commit_is_scanned_without_it`, and
+  `test_real_pii_rules_run_when_the_head_config_does_not_load`.
 - **Built-in-rules status is decided by behaviour, never by parsing TOML.** A TOML-aware awk and a regex detector were
   tried and were unsound both ways (multi-line strings; case-insensitive, dotted, inline and quoted keys); do not
   reintroduce them (`test_real_every_spelling_that_keeps_the_default_rules_prints_no_warning`,

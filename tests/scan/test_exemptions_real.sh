@@ -1,139 +1,11 @@
 #!/usr/bin/env bash
-# ^ external trufflehog runs --no-verification => a fake credential is a "match"; see docs/scan.md#limits
+# ^ see doc:docs/exemptions.md#the-repositorys-own-betterleaks-configuration; real scanners; paths and markers = test_ignore_and_markers_real.sh
 # shellcheck source=tests/support/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 # shellcheck source=tests/scan/guidance_helpers.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/guidance_helpers.sh"
-
-need_real_tools() {
-    [ -x "$REAL_TRUFFLEHOG" ] || skip_test "trufflehog not found at $REAL_TRUFFLEHOG"
-    [ -x "$REAL_BETTERLEAKS" ] || skip_test "betterleaks not found at $REAL_BETTERLEAKS"
-    use_real_tools
-}
-token_line() { printf 'token = "%s"%s' "$(fake_github_token)" "${1:+ $1}"; }
-# ^ external fake_github_token => trufflehog "Github (match)" and betterleaks "github-pat (match)"; no other fake kind is seen by both
-reported_by_trufflehog() { [[ "$ERR" =~ trufflehog\ +Github\ \(match\) ]]; }
-reported_by_betterleaks() { [[ "$ERR" =~ betterleaks\ +github-pat\ \(match\) ]]; }
-
-test_real_excluded_paths_are_not_scanned_and_the_rest_is() {
-    need_real_tools
-    new_repo rs1 || return 1
-    commit_ignore_file 'tests/fixtures/**   # synthetic keys for parser tests'
-    stage_file tests/fixtures/k.txt "$(token_line)"
-    stage_file src/a.txt "$(token_line)"
-    commit_cap "mixed"
-    assert_rc 1 "the src finding blocks"
-    assert_contains "$ERR" "src/a.txt:1" "src is reported"
-    assert_not_contains "$ERR" "tests/fixtures" "the excluded path is not"
-    assert_contains "$ERR" "2 potential secret(s)" "one row per tool, none for the fixture"
-    assert_contains "$ERR" "1 staged file(s) excluded by .secret-scan-ignore" "the exclusion is announced"
-    no_leak "$(fake_github_token)"
-    gitx rm -q --cached src/a.txt
-    commit_cap "fixture only"
-    assert_rc 0 "the fixture alone commits"
-    assert_contains "$ERR" "1 staged file(s) excluded" "still announced"
-}
-
-test_real_the_ignore_file_is_scanned_even_when_a_pattern_or_a_catch_all_matches_it() {
-    need_real_tools
-    local n=0 pats
-    for pats in '.secret-scan-ignore' '.*' '**'; do
-        n=$((n + 1))
-        new_repo "rs3-$n" || return 1
-        commit_ignore_file "$pats   # matches the ignore file itself"
-        printf '%s\n' "extra/**   # $(token_line)" >>.secret-scan-ignore
-        gitx add .secret-scan-ignore
-        commit_cap "edit"
-        assert_rc 1 "[$pats] a finding inside the ignore file is reported"
-        assert_contains "$ERR" ".secret-scan-ignore:2" "[$pats] real file and line"
-        reported_by_betterleaks || fail "[$pats] betterleaks row missing: ${ERR:0:300}"
-        no_leak "$(fake_github_token)"
-    done
-}
-
-# ^ invariant args = scanner name, rule name, path; rc 0 = the report holds the row of this scanner for the path at line 1
-scanner_row_at() {
-    local re="$1[[:space:]]+$2[[:space:]]+\\(match\\)[[:space:]]+"
-    [[ $ERR =~ $re"$3":1 ]]
-}
-
-# ^ why both files in one commit, not one commit per file; the rc names no file, each path's verdict is its scanner row or the lack of one
-# ^ coupled test_exemptions.sh:test_catch_all_variants_commit_but_every_commit_prints_a_warning pins the warning of every pattern
-test_real_catch_all_patterns_exempt_what_git_glob_semantics_say() {
-    local n=0 spec p top nested verdicts i path blocked excluded
-    local -r scanners=2
-    local -a paths=(top.txt deep/er/nested.txt)
-    need_real_tools
-    # ^ invariant rows p|top|nested; b = not excluded, both scanners report the path; x = excluded, no report names the path
-    for spec in '**|x|x' '**/*|x|x' '/**|x|x' './**|x|x' '*|x|b' '*/**|b|x'; do
-        IFS='|' read -r p top nested <<<"$spec"
-        verdicts=("$top" "$nested")
-        n=$((n + 1))
-        new_repo "rs5-$n" || return 1
-        commit_ignore_file "$p   # legacy repository"
-        stage_file top.txt "$(token_line)"
-        stage_file deep/er/nested.txt "$(token_line)"
-        commit_cap "both files"
-        blocked=0 excluded=0
-        for i in "${!paths[@]}"; do
-            path="${paths[$i]}"
-            if [ "${verdicts[$i]}" = b ]; then
-                blocked=$((blocked + 1))
-                scanner_row_at trufflehog Github "$path" || fail "[$p] $path: no trufflehog row at line 1: ${ERR:0:400}"
-                scanner_row_at betterleaks github-pat "$path" || fail "[$p] $path: no betterleaks row at line 1: ${ERR:0:400}"
-            else
-                excluded=$((excluded + 1))
-                assert_not_contains "$ERR" "$path" "[$p] $path is excluded, no scanner reports it"
-            fi
-        done
-        if [ "$blocked" -gt 0 ]; then
-            assert_rc 1 "[$p] a finding outside the pattern blocks"
-            assert_contains "$ERR" "$((blocked * scanners)) potential secret(s)" "[$p] one row per tool and per blocked file"
-        else
-            assert_rc 0 "[$p] every file is excluded"
-            assert_contains "$ERR" "no added lines to scan ($excluded files exempted)" "[$p] nothing was left to scan"
-        fi
-        assert_contains "$ERR" "$excluded staged file(s) excluded by .secret-scan-ignore" "[$p] the exclusions are counted"
-        assert_contains "$ERR" "line 1 (pattern '$p') exempts " "[$p] the catch-all warning names the pattern"
-        no_leak "$(fake_github_token)"
-    done
-}
-
-test_real_trufflehog_ignore_mutes_trufflehog_only() {
-    need_real_tools
-    new_repo rm1 || return 1
-    stage_file f.txt "$(token_line '# trufflehog:ignore')"
-    commit_cap "tf marker"
-    assert_rc 1 "betterleaks still blocks"
-    reported_by_betterleaks || fail "betterleaks row missing: ${ERR:0:300}"
-    if reported_by_trufflehog; then fail "trufflehog reported a line carrying trufflehog:ignore"; fi
-    no_leak "$(fake_github_token)"
-}
-
-test_real_gitleaks_allow_mutes_betterleaks_only() {
-    need_real_tools
-    new_repo rm2 || return 1
-    stage_file f.txt "$(token_line '# gitleaks:allow')"
-    commit_cap "gl marker"
-    assert_rc 1 "trufflehog still blocks"
-    reported_by_trufflehog || fail "trufflehog row missing: ${ERR:0:300}"
-    if reported_by_betterleaks; then fail "betterleaks reported a line carrying gitleaks:allow"; fi
-    no_leak "$(fake_github_token)"
-}
-
-test_real_both_markers_on_one_line_let_the_commit_succeed_in_either_order() {
-    need_real_tools
-    local n=0 markers
-    for markers in '# trufflehog:ignore gitleaks:allow' '// gitleaks:allow trufflehog:ignore'; do
-        n=$((n + 1))
-        new_repo "rm3-$n" || return 1
-        stage_file f.txt "$(token_line "$markers")"
-        commit_cap "both markers"
-        assert_rc 0 "[$markers] neither tool reports"
-        assert_empty "$OUT" "stdout stays empty"
-        assert_pass_line_only "$ERR" "only the pass line"
-    done
-}
+# shellcheck source=tests/scan/real_helpers.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/real_helpers.sh"
 
 internal_id() { printf '%s%s' "ACMEINT" "-482915730264"; }
 # ^ security built from fragments at run time, never a literal => nothing in the tree looks like a credential; every run judges the same key
@@ -300,7 +172,7 @@ test_real_an_allowlist_that_covers_everything_also_warns_that_the_built_in_rules
     no_leak "$(probe_secret)"
 }
 
-test_real_a_config_betterleaks_cannot_load_blocks_at_the_probe_run() {
+test_real_a_config_betterleaks_cannot_load_is_skipped_and_the_key_is_still_blocked() {
     need_real_tools
     new_repo rbad || return 1
     commit_gitleaks_toml '[[rules]]' 'description = "a rule without an id"' "regex = '''x'''"
@@ -308,12 +180,13 @@ test_real_a_config_betterleaks_cannot_load_blocks_at_the_probe_run() {
     local before
     before="$(gitx rev-parse HEAD)"
     commit_cap "broken config"
-    assert_rc 1 "fail closed"
+    no_leak "$(generic_key)" || return 1
+    no_leak "$(probe_secret)" || return 1
+    assert_rc 1 "the skipped config mutes nothing: the key blocks (#115)"
+    assert_contains "$ERR" "k.txt:1" "the key is reported"
     assert_contains "$ERR" "does not load on its own" "the pre-flight names the config"
     assert_not_contains "$ERR" "using .gitleaks.toml from HEAD" "and it is not announced as applied"
     assert_eq "$(gitx rev-parse HEAD)" "$before" "no commit was created"
-    no_leak "$(generic_key)"
-    no_leak "$(probe_secret)"
 }
 
 test_real_a_staged_gitleaks_config_cannot_replace_the_one_at_head() {
@@ -417,8 +290,9 @@ test_real_the_pre_flight_message_carries_betterleaks_message_words_and_no_fields
     new_repo rmw || return 1
     commit_gitleaks_toml '[extend]' 'path = "ci/base.toml"'
     stage_file src/a.txt hello
-    commit_cap "blocked"
-    assert_rc 1 "blocked"
+    commit_cap "skipped"
+    no_leak "$(probe_secret)" || return 1
+    assert_rc 0 "a config betterleaks cannot load is skipped and the clean commit lands (#115)"
     assert_contains "$ERR" "betterleaks said: unable to load config" "the message words, without colour codes"
     assert_not_contains "$ERR" "error=" "and so does the field name"
     assert_not_contains "$ERR" "scan failed (exit 1)" "refused up front, not as an opaque scanner failure"
@@ -454,6 +328,89 @@ test_real_a_crlf_aws_access_token_fingerprint_at_head_also_mutes_a_lone_key_id()
     stage_file m.txt "$(fake_aws_key)"
     commit_cap "other file"
     assert_rc 1 "the entry names one file and line only"
+}
+
+# ^ see doc:docs/exemptions.md#the-repositorys-own-betterleaks-configuration; a HEAD config betterleaks refuses is skipped, never applied in part (#115)
+# ^ external the fixture names jfrog-identity-token, a gitleaks rule betterleaks 1.9.0 lacks => "unable to load config"
+SKIPPED_NOTICE="WARNING: .gitleaks.toml at HEAD does not load on its own and was skipped"
+commit_unloadable_gitleaks_toml() {
+    cp -- "$GSG_PROJECT/tests/fixtures/gitleaks/unknown-target-rule.toml" .gitleaks.toml && printf '%s' "${1:-}" >>.gitleaks.toml &&
+        gitx add -- .gitleaks.toml && gitx commit -q --no-verify -m "a config written for gitleaks"
+}
+
+test_real_a_head_config_naming_a_rule_betterleaks_lacks_is_skipped_until_a_commit_fixes_it() {
+    need_real_tools
+    enable_message_hook
+    new_repo u1 || return 1
+    commit_unloadable_gitleaks_toml || return 1
+    stage_file src/a.txt hello || return 1
+    commit_cap "clean"
+    no_leak "$(probe_secret)" || return 1
+    assert_rc 0 "a secret-free commit lands"
+    assert_contains "$ERR" "$SKIPPED_NOTICE (betterleaks said: unable to load config, err: [[allowlists]] target rule ID 'jfrog-identity-token' does not exist; it names a rule this betterleaks does not have)" \
+        "the notice, betterleaks' own words and the cause in plain words"
+    assert_contains "$ERR" "upgrading git-secret-guard does not help, fix .gitleaks.toml; git-secret-guard doctor records it as a finding of this repository" \
+        "no upgrade fixes it, the fix goes into the repository's config, and doctor keeps the finding"
+    assert_not_contains "$ERR" "using .gitleaks.toml from HEAD" "the config is not announced as applied"
+    assert_not_contains "$ERR" "nothing was scanned" "the commit was scanned"
+    stage_file .gitleaks.toml '[extend]' 'useDefault = true' '' '[[allowlists]]' 'description = "fixtures"' "paths = ['''^docs/fixtures/''']" || return 1
+    commit_cap "drop the rule betterleaks does not have"
+    no_leak "$(probe_secret)" || return 1
+    assert_rc 0 "the fixing commit lands"
+    assert_contains "$ERR" "$SKIPPED_NOTICE" "HEAD still holds the old config"
+    stage_file src/b.txt hello || return 1
+    commit_cap "next"
+    no_leak "$(probe_secret)" || return 1
+    assert_rc 0 "the next commit lands"
+    assert_contains "$ERR" "using .gitleaks.toml from HEAD" "and the fixed config applies"
+    assert_not_contains "$ERR" "was skipped" "no notice any more"
+}
+
+test_real_under_a_skipped_head_config_a_fake_secret_is_blocked_in_a_file_and_in_the_message() {
+    local before
+    need_real_tools
+    enable_message_hook
+    new_repo u2 || return 1
+    commit_unloadable_gitleaks_toml || return 1
+    before="$(gitx rev-parse HEAD)"
+    stage_file src/k.txt "$(token_line '')" || return 1
+    commit_cap "secret in a file"
+    no_leak "$(fake_github_token)" || return 1
+    assert_rc 1 "blocked"
+    reported_by_trufflehog || fail "trufflehog row missing: ${ERR:0:300}"
+    reported_by_betterleaks || fail "betterleaks row missing under the built-in rules: ${ERR:0:300}"
+    assert_contains "$ERR" "$SKIPPED_NOTICE" "the notice is printed"
+    gitx rm -q --cached src/k.txt && stage_file src/a.txt hello || return 1
+    commit_cap "fix: rotate $(fake_github_token)"
+    no_leak "$(fake_github_token)" || return 1
+    assert_rc 1 "a secret in the message is blocked too"
+    assert_contains "$ERR" "potential secret(s) in the commit message" "by the message scan"
+    assert_eq "$(gitx rev-parse HEAD)" "$before" "no commit was created"
+}
+
+test_real_under_a_skipped_head_config_its_exemptions_do_not_apply_and_secret_scan_ignore_does() {
+    need_real_tools
+    new_repo u3 || return 1
+    stage_file .gitleaksignore 'src/k.txt:github-pat:1' || return 1
+    commit_unloadable_gitleaks_toml "$(printf '\n[[allowlists]]\ndescription = "everything"\npaths = [%s]\n' "'''.*'''")" || return 1
+    commit_ignore_file 'fixtures/**   # synthetic keys for parser tests' || return 1
+    stage_file src/k.txt "$(token_line '')" && stage_file fixtures/k.txt "$(token_line '')" || return 1
+    commit_cap "secret plus fixture"
+    no_leak "$(fake_github_token)" || return 1
+    assert_rc 1 "blocked"
+    reported_by_betterleaks || fail "the allowlist or the fingerprint of a skipped config applied: ${ERR:0:300}"
+    assert_contains "$ERR" "src/k.txt:1" "the finding is the unexempted file"
+    assert_not_contains "$ERR" "fixtures/k.txt" "the .secret-scan-ignore path is not part of the skipped config"
+    assert_contains "$ERR" "1 staged file(s) excluded by .secret-scan-ignore" "the exclusion is announced"
+    assert_contains "$ERR" "$SKIPPED_NOTICE" "next to the notice"
+    assert_not_contains "$ERR" "using .gitleaksignore from HEAD" "the fingerprints are not announced as applied"
+    gitx rm -q --cached src/k.txt || return 1
+    commit_cap "fixture only"
+    no_leak "$(fake_github_token)" || return 1
+    no_leak "$(probe_secret)" || return 1
+    assert_rc 0 "a commit whose only staged path is exempt by .secret-scan-ignore lands"
+    assert_contains "$ERR" "1 staged file(s) excluded by .secret-scan-ignore" "the fixture is excluded, not scanned"
+    assert_contains "$ERR" "$SKIPPED_NOTICE" "under the skipped config"
 }
 
 run_file_tests

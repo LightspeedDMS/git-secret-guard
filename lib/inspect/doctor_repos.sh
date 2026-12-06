@@ -324,7 +324,7 @@ doctor_repo_ignore() {
     doctor_findings_from WARNING "$DR_WORK/warn.err"
 }
 
-# ^ invariant betterleaks_config_preflight rc 0 = probe reported, 2 = built-in rules off, 1 = does not load; one work dir per repo
+# ^ invariant preflight rc 0 = probe reported, 2 = built-in rules off, 3 = refused (hook skips it), 1 = other load failure; one work dir per repo
 # ^ coupled with lib/scan/exempt.sh:_load_gitleaks_files; the same pre-flight and the same sentence
 doctor_repo_betterleaks() {
     local conf="$DR_WORK/repo-gitleaks.toml" work="$DR_WORK/pf-$DR_REPO_TOTAL" rc limit
@@ -358,6 +358,10 @@ doctor_repo_betterleaks() {
     case "$rc" in
         0) ;;
         2) doctor_repo_finding WARNING "$GSG_MSG_BUILTIN_RULES_OFF" ;;
+        3)
+            betterleaks_config_skipped_text "$REPLY"
+            doctor_repo_finding WARNING "$REPLY"
+            ;;
         *)
             first_message "$DR_WORK/pf.err"
             # ^ coupled with lib/scan/exempt.sh:betterleaks_config_preflight; its timeout sentence starts with "betterleaks did not finish loading"
@@ -471,7 +475,7 @@ doctor_print_repo() {
 # ^ why a shim script, not a git() function; hp_records and the shared exempt.sh code call git by path and by name, and the hook must not learn about doctor
 # ^ invariant the shim prints "timed out after Ns" on exit 124 or 137 and, when timeout or DOCTOR_TIMEOUT_SECONDS is unusable, runs no git at all (exit 125)
 doctor_bound_git() {
-    local real="$GSG_GIT" shim="$DR_WORK/bin/git" why sb
+    local real="$GSG_GIT" bindir shim why sb
     # ^ why the running bash in the shebang, not env bash; env takes the first bash on PATH => a stand-in answers for git in doctor (#31)
     # ^ external on Windows the hook's exec of a mixed path makes $BASH C:/Program Files/...; its POSIX form has no space
     sb="$(shebang_path "${BASH:-}")" || sb=""
@@ -484,7 +488,9 @@ doctor_bound_git() {
             "$GSG_NAME" "${sb//[^[:print:]]/?}" "$why" >&2
         return 1
     fi
-    mkdir -p -- "$DR_WORK/bin" || return 1
+    gsg_exec_dir gsg-doctor existing || return 1
+    bindir="$REPLY"
+    shim="$bindir/git"
     if [ "$DR_TIMEOUT_OK" -eq 1 ] && [ -n "$DR_LIMIT" ]; then
         # shellcheck disable=SC2016
         {
@@ -499,7 +505,7 @@ doctor_bound_git() {
     fi
     chmod 755 -- "$shim" || return 1
     GSG_GIT="$shim"
-    export PATH="$DR_WORK/bin:$PATH"
+    export PATH="$bindir:$PATH"
 }
 
 # ^ invariant checks every repository in DR_SORTED, records its PROBLEMs for the findings file and prints those with findings (PROBLEMs only in recheck mode)

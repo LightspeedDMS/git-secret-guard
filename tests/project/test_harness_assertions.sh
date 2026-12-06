@@ -62,4 +62,28 @@ test_assert_path_only_pass_line_checks_the_whole_line_and_both_counts() {
     done
 }
 
+leak_rc() { local rc=0; no_leak "$1" || rc=$?; printf 'rc=%s\n' "$rc"; }
+
+# ^ security the runner prints .fails => a leak message holding the value would publish it in CI logs
+# ^ invariant failure_of fails when no .fails was written => the clean case proves fail never ran
+test_no_leak_fails_with_fixed_lines_and_never_the_value() {
+    local value got
+    local -r out_line="stdout leak: the forbidden value is in stdout (not printed)"
+    local -r err_line="stderr leak: the forbidden value is in stderr (not printed)"
+    value="LEAKPROBE$RANDOM$RANDOM"
+    OUT="clean" ERR="clean"
+    if got="$(failure_of leak_rc "$value" 2>/dev/null)"; then fail "a clean capture wrote a failure file"; return 1; fi
+    assert_eq "$got" "rc=0" "a clean capture returns 0 and never calls fail" || return 1
+    OUT="a $value b" ERR="clean"
+    got="$(failure_of leak_rc "$value")" || return 1
+    assert_eq "$got" "rc=1"$'\n'"$out_line" "a stdout leak: rc 1 and the fixed line only" || return 1
+    OUT="clean" ERR="c $value d"
+    got="$(failure_of leak_rc "$value")" || return 1
+    assert_eq "$got" "rc=1"$'\n'"$err_line" "a stderr leak alone still returns 1" || return 1
+    OUT="a $value b" ERR="c $value d"
+    got="$(failure_of leak_rc "$value")" || return 1
+    assert_eq "$got" "rc=1"$'\n'"$out_line"$'\n'"$err_line" "both streams: both fixed lines" || return 1
+    OUT="" ERR=""
+}
+
 run_file_tests

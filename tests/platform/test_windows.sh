@@ -9,7 +9,7 @@ GSG_NAME=git-secret-guard
 GSG_UNINSTALL_ACTIONS=0
 uname() { if [ "${1:-}" = -m ]; then echo x86_64; else echo MINGW64_NT-10.0-26200; fi; }
 command -v cygpath >/dev/null 2>&1 || cygpath() { printf "%s\n" "${!#}"; }
-for lib in platform/brew core/common core/state install/tools install/hookspath scan/exempt autoupdate/timer platform/launchd platform/wsl install/install install/install_created install/install_cmd install/install_tools install/uninstall inspect/status inspect/doctor inspect/doctor_repos inspect/doctor_findings core/proc integrations/desktop/desktop_git integrations/desktop/desktop_git_check integrations/desktop/desktop_git_report; do
+for lib in platform/brew core/common core/state install/tools install/hookspath scan/exempt autoupdate/timer platform/launchd platform/wsl install/install install/install_release_key install/install_created install/install_cmd install/install_tools install/uninstall inspect/status inspect/doctor inspect/doctor_repos inspect/doctor_findings core/proc integrations/desktop/desktop_git integrations/desktop/desktop_git_check integrations/desktop/desktop_git_report; do
     source "$1/lib/$lib.sh" || exit 9
 done
 shift
@@ -364,7 +364,7 @@ test_an_install_from_the_installed_copy_never_renames_the_directory_it_runs_from
     mkdir -p "$share" || return 1
     printf 'old\n' >"$share/settings" || return 1
     win 'GSG_ROOT="$1" GSG_SHARE="$1" GSG_BIN_DIR=/b GSG_TOOL_VER=(1 2) INSTALL_JQ_BIN=/b/jq.exe INSTALL_JQ_WRAPPER="$1/jq"
-INSTALL_TIMEOUT_BIN=/t INSTALL_BASH_BIN="" INSTALL_GNUBIN_DIR="" INSTALL_TIMER_BIN="" INSTALL_RULE_SHA=0000000000000000000000000000000000000000000000000000000000000000; install_copy_share; echo "rc=$?"' "$share"
+INSTALL_TIMEOUT_BIN=/t INSTALL_BASH_BIN="" INSTALL_GNUBIN_DIR="" INSTALL_TIMER_BIN="" INSTALL_RULE_SHA=0000000000000000000000000000000000000000000000000000000000000000; install_prepare_share && install_swap_share && install_share_tidy; echo "rc=$?"' "$share"
     assert_contains "$OUT" "rc=0" "no rename is attempted"
     assert_contains "$(<"$share/settings")" "JQ_BIN=" "the settings are rewritten in place"
     assert_file "$share/jq" "and so is the jq wrapper"

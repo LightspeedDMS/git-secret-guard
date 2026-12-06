@@ -467,6 +467,7 @@ install_write_settings() {
         done
         if [ -n "$INSTALL_BASH_BIN" ]; then printf 'BASH_BIN=%q\n' "$INSTALL_BASH_BIN"; fi
         if [ -n "$INSTALL_GNUBIN_DIR" ]; then printf 'GNUBIN_DIR=%q\n' "$INSTALL_GNUBIN_DIR"; fi
+        if [ -n "${IRK_KEYGEN:-}" ]; then printf 'SSH_KEYGEN_BIN=%q\n' "$IRK_KEYGEN"; fi
         # ^ security the hook compares the share's rule file with this value (install_record_rule_hash); set -u stops a write before it is computed
         printf 'BETTERLEAKS_RULE_SHA256=%q\n' "$INSTALL_RULE_SHA"
         printf 'GSG_INSTALLED_GLOBAL_CONFIG=%q\n' "$global_config"
@@ -477,13 +478,38 @@ install_write_settings() {
     } >"$1"
 }
 
+# ^ order the record is staged before the window and renamed after the share rename => it never runs ahead of the share
+# ^ security HUP, INT and TERM are noted around the renames only, acted on after; each rename runs under release_key_shielded
+# ^ invariant a KILL can leave no share (a), the record behind the share (b) or a tree set aside (c); see docs/auto-update.md#signed-releases
+install_publish() {
+    local rc=0
+    install_prepare_share && install_release_key_stage || return 1
+    INSTALL_SIG=0
+    trap 'INSTALL_SIG=129' HUP
+    trap 'INSTALL_SIG=130' INT
+    trap 'INSTALL_SIG=143' TERM
+    if ! install_swap_share || ! install_release_key_promote; then rc=1; fi
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [ "$INSTALL_SIG" -ne 0 ]; then exit "$INSTALL_SIG"; fi
+    # ^ hazard a failed swap can leave the previous tree in $old/previous => the sweeps (share leftovers, staged record files) run only after a full success
+    if [ "$rc" -eq 0 ]; then
+        install_share_tidy
+        install_release_key_tidy
+    fi
+    return "$rc"
+}
+
 # ^ order the new tree is complete before it replaces the share dir => a commit during an upgrade sees the old or the new hook, never half of either
-install_copy_share() {
-    local old item
-    GSG_SHARE_NEW=""
+# ^ invariant builds GSG_SHARE_NEW (in place, the .new files); no signal is noted here, a signal leaves the share as it was
+install_prepare_share() {
+    local item
+    GSG_SHARE_NEW="" INSTALL_SHARE_OLD="" INSTALL_SHARE_INPLACE=0
     # ^ external Windows refuses to rename a directory with a running script in it (probed) => from the installed copy only generated files change
     if install_pins_running_script && [ "$GSG_ROOT" -ef "$GSG_SHARE" ]; then
-        install_write_settings "$GSG_SHARE/settings.new" && mv -T -f -- "$GSG_SHARE/settings.new" "$GSG_SHARE/settings" || return 1
+        INSTALL_SHARE_INPLACE=1
+        install_write_settings "$GSG_SHARE/settings.new" || return 1
         if [ -n "${INSTALL_JQ_WRAPPER:-}" ]; then install_write_jq_wrapper "$GSG_SHARE/jq" "$INSTALL_JQ_BIN" "$INSTALL_BASH_BIN" || return 1; fi
         return 0
     fi
@@ -496,27 +522,84 @@ install_copy_share() {
     # ^ security cp -a keeps the modes of the checkout (777 on a WSL drive) => nothing the hook sources or runs may stay writable by group or others
     chmod -R go-w -- "$GSG_SHARE_NEW" && desktop_git_carry_over || return 1
     install_write_settings "$GSG_SHARE_NEW/settings" || return 1
-    if [ -n "${INSTALL_JQ_WRAPPER:-}" ]; then install_write_jq_wrapper "$GSG_SHARE_NEW/jq" "$INSTALL_JQ_BIN" "$INSTALL_BASH_BIN" || return 1; fi
-    if [ -e "$GSG_SHARE" ]; then
-        old="$(mktemp -d "$GSG_SHARE.old.XXXXXX")" || return 1
-        mv -- "$GSG_SHARE" "$old/previous" || {
-            rmdir -- "$old"
-            return 1
-        }
-        mv -- "$GSG_SHARE_NEW" "$GSG_SHARE" || {
-            if mv -- "$old/previous" "$GSG_SHARE" && rmdir -- "$old"; then
-                printf '%s: could not move the new share tree into place; restored the previous share dir\n' "$GSG_NAME" >&2
-            else
-                printf '%s: could not move the new share tree into place; the previous tree is at %s/previous\n' "$GSG_NAME" "$old" >&2
-            fi
-            return 1
-        }
-        GSG_SHARE_NEW=""
-        rm -rf -- "$old" || printf '%s: could not remove the previous share tree %s; the upgrade is complete, delete that directory by hand\n' "$GSG_NAME" "$old" >&2
-    else
-        mv -- "$GSG_SHARE_NEW" "$GSG_SHARE" || return 1
-        GSG_SHARE_NEW=""
+    if [ -n "${INSTALL_JQ_WRAPPER:-}" ]; then install_write_jq_wrapper "$GSG_SHARE_NEW/jq" "$INSTALL_JQ_BIN" "$INSTALL_BASH_BIN"; fi
+}
+
+# ^ invariant only the renames publishing the work of install_prepare_share, each under release_key_shielded; INSTALL_SHARE_OLD = the tree set aside
+install_swap_share() {
+    local old
+    if [ "$INSTALL_SHARE_INPLACE" -eq 1 ]; then
+        release_key_shielded mv -T -f -- "$GSG_SHARE/settings.new" "$GSG_SHARE/settings"
+        return
     fi
+    if [ ! -e "$GSG_SHARE" ]; then
+        release_key_shielded mv -- "$GSG_SHARE_NEW" "$GSG_SHARE" || return 1
+        GSG_SHARE_NEW=""
+        return 0
+    fi
+    old="$(mktemp -d "$GSG_SHARE.old.XXXXXX")" || return 1
+    release_key_shielded mv -- "$GSG_SHARE" "$old/previous" || {
+        rmdir -- "$old"
+        return 1
+    }
+    release_key_shielded mv -- "$GSG_SHARE_NEW" "$GSG_SHARE" || {
+        if release_key_shielded mv -- "$old/previous" "$GSG_SHARE" && rmdir -- "$old"; then
+            printf '%s: could not move the new share tree into place; restored the previous share dir\n' "$GSG_NAME" >&2
+        else
+            printf '%s: could not move the new share tree into place; the previous tree is at %s/previous\n' "$GSG_NAME" "$old" >&2
+        fi
+        return 1
+    }
+    GSG_SHARE_NEW="" INSTALL_SHARE_OLD="$old"
+}
+
+# ^ security contract c; a leftover goes only when provably ours (a directory, no link, a mktemp name beside the share, this user's); never restored
+# ^ external [ -O ] cannot tell the owner under MSYS (autoupdate_role) => on Windows the name and the type are the proof
+install_share_tidy() {
+    local d
+    if [ -n "${INSTALL_SHARE_OLD:-}" ]; then
+        rm -rf -- "$INSTALL_SHARE_OLD" || printf '%s: could not remove the previous share tree %s; the upgrade is complete, delete that directory by hand\n' "$GSG_NAME" "$INSTALL_SHARE_OLD" >&2
+        INSTALL_SHARE_OLD=""
+    fi
+    for d in "$GSG_SHARE".old.?????? "$GSG_SHARE".new.??????; do
+        if [ ! -e "$d" ] && [ ! -L "$d" ]; then continue; fi
+        install_leftover_remove "$d" d
+    done
+}
+
+# ^ invariant install_leftover_ours PATH d|f; rc 0 = a directory (d) or regular file (f) of this user, not a link, with a mktemp suffix
+# ^ invariant rc 1 = not provably ours, REPLY = why; rc 2 = the suffix is no mktemp name, not a leftover; callers hold the update lock
+install_leftover_ours() {
+    local rc=0
+    REPLY=""
+    gsg_re "${1##*.}" '^[[:alnum:]]{6}$' || rc=$?
+    if [ "$rc" -eq 1 ]; then return 2; fi
+    if [ "$rc" -ne 0 ]; then
+        REPLY="its name cannot be checked"
+    elif [ -L "$1" ]; then
+        REPLY="a symbolic link"
+    elif [ "$2" = d ] && [ ! -d "$1" ]; then
+        REPLY="not a directory"
+    elif [ "$2" = f ] && [ ! -f "$1" ]; then
+        REPLY="not a regular file"
+    elif ! gsg_is_windows && [ ! -O "$1" ]; then
+        REPLY="owned by another user"
+    else
+        return 0
+    fi
+    return 1
+}
+
+# ^ invariant install_leftover_remove PATH d|f removes a leftover provably ours (rm -rf for d, rm -f for f) or names it; never a failed install
+install_leftover_remove() {
+    local rc=0 why="it cannot be removed"
+    install_leftover_ours "$1" "$2" || rc=$?
+    case "$rc" in
+        2) return 0 ;;
+        1) why="$REPLY" ;;
+        *) if { [ "$2" = d ] && rm -rf -- "$1"; } || { [ "$2" = f ] && rm -f -- "$1"; }; then return 0; fi ;;
+    esac
+    printf '%s: left %s in place: %s\n' "$GSG_NAME" "$1" "$why" >&2
 }
 
 # ^ external Git Bash ln -s copies the file instead of linking (probed) => on Windows the CLI entry is a wrapper script running the share copy with exec
@@ -845,6 +928,7 @@ install_run() {
     if [ "${AUTO_UPDATE_FLAG:-0}" -eq 1 ]; then GSG_INSTALL_FLAGS+=" --auto-update"; fi
     if [ "$takeover" -eq 1 ]; then GSG_INSTALL_FLAGS+=" --take-over-system-git"; fi
     if [ "${INSTALL_PATH_FLAG:-0}" -eq 1 ]; then GSG_INSTALL_FLAGS+=" --dont-change-path"; fi
+    if [ -n "${SIGNING_KEY_PIN:-}" ]; then GSG_INSTALL_FLAGS+=" --signing-key-fingerprint $SIGNING_KEY_PIN"; fi
     # ^ why the off switches only, not the positive flags; a plain install does what those say, the rerun must not do what the user turned off
     if [ "${SMARTGIT_OFF_FLAG:-0}" -eq 1 ]; then GSG_INSTALL_FLAGS+=" --dont-configure-smartgit"; fi
     if [ "${DESKTOP_GIT_OFF_FLAG:-0}" -eq 1 ]; then GSG_INSTALL_FLAGS+=" --dont-link-desktop-git"; fi
@@ -861,6 +945,9 @@ install_run() {
     trap 'exit 143' TERM
     install_check_prerequisites "$timer" || return 1
     install_check_platform || return 1
+    install_release_key_precheck || return 1
+    # ^ order the tag check before the git offers and every lasting change; it reads with the git found now, an upgrade cannot come first (#104)
+    install_release_key_tag_check || return 1
     if [ -n "$GSG_GIT" ] && ver="$(install_git_version "$GSG_GIT")" && gitup_version_at_least "$ver" "$INSTALL_HP_MIN_GIT"; then early=1; fi
     if [ "$early" -eq 1 ]; then install_check_hooks_path || return 1; fi
     install_check_cli_link && desktop_git_precheck || return 1
@@ -885,18 +972,22 @@ install_run() {
     install_tools_ready || return 1
     install_record_rule_hash || return 1
     install_hash_staged || return 1
+    # ^ order after the tool checks, before the judge (it can still refuse) and the first state write => the record is judged and written under the lock
+    install_update_lock late || return 1
+    # ^ order the signer compare before the hooks path backup => its refusal leaves the state dir as it was (Codex r4 finding 3)
+    install_release_key_judge || return 1
     install_backup_hooks_dir || return 1
     install_write_state pending || return 1
     install_commit_tools || return 1
     install_write_state final || return 1
-    install_copy_share || return 1
+    install_publish || return 1
     install_link_cli || return 1
     install_set_config || return 1
     install_unset_hooks_path || return 1
     # ^ invariant install_path_apply returns 1 only when the state cannot be written before the change or rewritten after a failed one
     local rc=0
     install_path_apply || rc=1
-    install_summary; install_path_report; install_wsl_notice
+    install_summary; install_release_key_report; install_path_report; install_wsl_notice
     # ^ invariant the four steps all run and any failure is install's status 1; a failed timer load never hides or skips the SmartGit and Desktop steps
     install_enable_timer || rc=1
     install_enable_update || rc=1

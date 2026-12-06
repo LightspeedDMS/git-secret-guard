@@ -56,6 +56,9 @@ This file is an index: each topic states what must not break and links the doc h
 - **Never feed a value that can reach 64 KiB through `<<<` or a here-doc:** Git for Windows bash 5.3 does not return on one of 65,537 to 65,664
   bytes (only a timeout ends it); pipe it, use a file or `split_lines`. In `hooks/`, `bin/` and `lib/` each one is listed with its bound
   in `tests/herestring-bounded.list` (a new one fails `test_quality.sh`): [platforms.md#maintainer-notes](docs/platforms.md#maintainer-notes).
+- **Never write an empty alternative in a regex** (`(x|)`, `(|x)`, `x||y`): the Git for Windows bash regcomp refuses it, `[[ =~ ]]` returns 2
+  and `[[ ! ]]` reads that as no match (#104: auto-update never picked a tag). Write `(x)?`; match with `gsg_re` (`lib/core/common.sh`) and fail
+  on 2; `tests/project/test_regex_portability.sh` rejects a new one: [platforms.md#maintainer-notes](docs/platforms.md#maintainer-notes).
 - **git >= 2.54**, older git ignores config hooks silently. Tests use `GSG_TEST_GIT` (Linux default `/usr/local/bin/git`; set it where that
   path does not exist). Config hooks run before the hookdir hook, both run, either failing blocks, whatever `core.hooksPath` says.
 - **WSL is known not to work on Windows Server 2019** (build 17763: WSL 1 blue-screened the host twice, cause not established): never run
@@ -150,12 +153,38 @@ This file is an index: each topic states what must not break and links the doc h
   recorded skip (exit 0); "needs install" = newer than the state's version or the share's `VERSION`; the lock lets in only its holder's child;
   `update` stamps its output only when stdout and stderr are both `update.log` (macOS, Windows): the logged child is a fresh bash under a pipe plus
   `PIPESTATUS`, never a subshell (the lock names `$$`), and Windows rotates the log in the `.cmd` wrapper, macOS in `autoupdate_log_rotate`:
-  [install.md](docs/install.md#auto-update---auto-update-and-update) ([maintainer notes](docs/autoupdate-maintainer.md)).
+  [install.md](docs/auto-update.md#auto-update---auto-update-and-update) ([maintainer notes](docs/autoupdate-maintainer.md)).
   **Windows (`lib/platform/schtasks.sh`, `lib/platform/winupdate.sh`):** an hourly Task Scheduler task runs a `.cmd` wrapper in the state dir (never in
   the share; it sets HOME and the XDG variables of the install); `update` `exec`s a private copy of the share first (a running script or cwd
   pins the share dir); the role is git's ownership probe (`[ -O ]` is true for any owner under MSYS); the fetch has no `setsid`,
   `GCM_INTERACTIVE=never` is exported and `MSYS_NO_PATHCONV` unset; the lock reads `/proc/<pid>/ppid` (MSYS `ps` has no `-o`);
   status and doctor run no `schtasks`; run.sh uses the recording `lc_schtasks_standin`, never a real task.
+- **Signed releases** (#104, `lib/install/install_release_key.sh`, `autoupdate_tag_signed`): every update checks the new tag with the
+  **recorded** keys (`<state dir>/allowed_signers`; no link, owner-only write, else `bad-signing-key`), never the release's own key file, before
+  the fast-forward and before the export; the candidates come from one `for-each-ref` read (tag object and commit id each), the object
+  id is verified and only the commit id (`AU_SIGNED_COMMIT`) is merged and archived, no ref named again; every newer valid tag is tried,
+  newest first, no cap (decision A, key rotation), no verify-tag past `GSG_UPDATE_SCAN_SECONDS`; a follower makes the same one scan over
+  the tags merged into HEAD. A failure is a recorded skip (`bad-signature`, `bad-signing-key`, `no-signing-key`, `no-ssh-keygen`), a
+  WARNING in status and doctor; a timeout is a failure and stops the scan. Install judges the record under the update lock
+  (`install_update_lock late`, a first install too; `install_release_key_judge`) before any write; the record is staged to a temp
+  file before the signal window (`install_release_key_stage`) and renamed over the record only after the share rename
+  (`install_release_key_promote`), every rename runs under `release_key_shielded` (HUP/INT/TERM ignored across exec;
+  `install_publish` notes them around the two renames only); a KILL has **no automatic repair** (maintainer decision): no share =
+  the timer's update cannot start, install again; a record behind the share = update trusts the record alone; `install_share_tidy`
+  (and `install_release_key_tidy` for a staged `allowed_signers.staged.XXXXXX`, which uninstall removes too) removes only
+  leftovers provably its own and never restores one; a pin trusts and records the pinned key alone; an install with auto-update
+  refuses without a working ssh-keygen (decision B); a `.git` with content and no HEAD refuses; "verified" means every copied file
+  is a regular file equal to its blob by `hash-object --no-filters` (or, marked `eol=crlf` by the signed tree alone, to the blob with
+  LF -> CRLF: the `.cmd` files; a non-empty `info/attributes` git names, a worktree's common dir too, = not verified) with the
+  signed x bit (not on Windows); every
+  key-check call goes through `install_release_key_run` (without a timeout binary its poll ends the call through `proc_wait_groups`
+  of `lib/core/proc.sh`, and `install_cleanup` ends a pending check, bounded, and removes its dir). `git verify-tag` runs under `GSG_RELEASE_GIT_ENV`
+  (no repository-selection variable, no replace objects) with every `gpg.*program` pinned to a missing path (a repository
+  `gpg.program` passed a fake PGP tag). Install checks before `gitup_offers`, refuses an unsigned or foreign tag at a clean HEAD
+  and any git error or timeout; trust on first use only at enrolment (a record changes only from a tag signed by a recorded key
+  or by update's child). Tests sign with sandbox keys
+  of `tests/support/release_key.sh`, never the project key: [auto-update.md#signed-releases](docs/auto-update.md#signed-releases),
+  [autoupdate-maintainer.md](docs/autoupdate-maintainer.md).
 - **CLI on PATH** (`lib/install/install_path.sh`, `lib/platform/{macpath,winpath}.sh`, `bin/gsg-path.ps1`): the record (`cli_path`) goes into the
   state right before the change, never earlier (`INSTALL_PATH_NEWREC` moves into `INSTALL_PATH_RECORD` in `install_path_apply`,
   which writes the state first; a failed write skips the change), and is written again without it when nothing was written

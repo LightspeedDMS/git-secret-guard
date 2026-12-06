@@ -105,9 +105,11 @@ test_platform_podman6 - 5
 test_platform_rpm - 1
 test_platform_vm - 0
 test_prerequisites - 10
-test_quality 172 319
+test_quality 172 278
 test_real 367 84
 test_recorded_bash - 5
+test_regex_portability - 0
+test_release_key 619 75
 test_release_page - 1
 test_reminder 456 34
 test_reminder_global_config - 3
@@ -117,6 +119,7 @@ test_rule_file_hash_install - 10
 test_rule_file_hash_status - 6
 test_runner - 3
 test_share_permissions - 0
+test_signed_update 278 74
 test_smartgit - 241
 test_smartgit_auto - 63
 test_smartgit_linux - 219

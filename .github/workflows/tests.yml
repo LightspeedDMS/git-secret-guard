@@ -96,8 +96,10 @@ jobs:
     outputs:
       failed: ${{ steps.suite.outputs.failed }}
     steps:
+      # The suite needs the project's release tags (tests/autoupdate/test_signed_update.sh installs the real v1.5.1); a depth-1 clone has none.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - id: suite
         uses: ./.github/actions/linux-suite
@@ -117,8 +119,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # all history and tags, like suite-head: once the base holds the v1.5.1 test, a depth-1 base would fail it and hide a regression there
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
           path: base-tree
       - uses: ./.github/actions/linux-suite
@@ -168,7 +172,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 150
     steps:
+      # all history and tags, like suite-head: the suite needs the release tags
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       # The suite starts tens of thousands of processes, and a real-time scan of each one can double a file's CPU time (#61).
       # The windows-2025 image had real-time protection off when this was added, so the suite needs no exclusion; this line shows if that changes.
@@ -191,7 +198,10 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 120
     steps:
+      # all history and tags, like suite-head: the suite needs the release tags
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Install the prerequisites of docs/platforms.md
         run: brew install bash coreutils util-linux jq

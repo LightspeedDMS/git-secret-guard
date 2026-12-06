@@ -13,7 +13,7 @@ inst() {
     code='GSG_ROOT="$1"; GSG_NAME=git-secret-guard
 uname() { if [ "${1:-}" = -m ]; then echo x86_64; elif [ "$WINDOWS" = 1 ]; then echo MINGW64_NT-10.0-26200; else echo Linux; fi; }
 if [ "$WINDOWS" = 1 ]; then cygpath() { printf "%s\n" "${!#}"; }; fi
-for lib in platform/brew core/common install/tools install/install inspect/doctor_repos; do source "$GSG_ROOT/lib/$lib.sh" || exit 9; done
+for lib in platform/brew core/common install/tools install/install install/install_release_key inspect/doctor_repos; do source "$GSG_ROOT/lib/$lib.sh" || exit 9; done
 # ^ why a stand-in; the tests simulate Windows and check the shebang text, and doctor no longer uses the data directory for executables
 gsg_exec_dir() { REPLY="$DR_WORK/bin"; mkdir -p -- "$REPLY"; }
 '"$1"
@@ -107,14 +107,14 @@ test_a_bash_a_shebang_cannot_hold_stops_the_doctor_git_shim() {
     assert_contains "$ERR" "a shebang cannot hold it (whitespace)" "and the reason is said"
 }
 
-# ^ invariant both writes of the wrapper in install_copy_share pass the recorded bash => every install runs it, an older install is upgraded by the next one
+# ^ invariant both writes of the wrapper in install_prepare_share pass the recorded bash => every install runs it, an older install is upgraded by the next one
 # ^ why an empty install_write_settings, not the real one; it needs the whole install state, the share copy and the wrapper write stay real
 test_every_install_path_rewrites_the_wrapper_with_the_recorded_bash() {
     local share="$SANDBOX/share" old=$'#!/usr/bin/env bash\nexec /old/jq -b "$@"' run
     run='source "$1/lib/platform/wsl.sh" && source "$1/lib/integrations/desktop/desktop_git.sh" || exit 9
 GSG_SHARE="$2"; INSTALL_JQ_WRAPPER="$2/jq"; INSTALL_JQ_BIN=/opt/real/jq; INSTALL_BASH_BIN="$3"
 install_write_settings() { : >"$1"; }
-install_copy_share; echo "rc=$?"'
+install_prepare_share && install_swap_share && install_share_tidy; echo "rc=$?"'
     WINDOWS=1 inst "$run" "$share" /usr/bin/first.exe
     assert_contains "$OUT" "rc=0" "a first install copies the share"
     assert_eq "$(head -n 1 "$share/jq")" "#!/usr/bin/first.exe" "a new tree gets the recorded bash in the wrapper shebang"

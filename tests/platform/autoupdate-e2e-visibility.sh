@@ -48,13 +48,14 @@ vis_status() {
     cli="$(path_of "$a" cli)" || return 1
     run "status-$a" as "$a" "$cli" status
     check_rc 0 "$a: status exits 0 (exit $RC)"
+    # ^ coupled lib/inspect/status.sh:status_line prints indent, mark, name and text => the whole-line patterns carry the indent and the mark
     if [ "$a" = "$PLAIN" ]; then
-        check_line "$OUTF" 'auto-update: off' "$a: status says auto-update: off"
+        check_line "$OUTF" ' +info +auto-update: off' "$a: status says auto-update: off"
         check_lacks "$OUTF" 'last check:' "$a: and shows no last check line"
         return 0
     fi
     check_has "$OUTF" "auto-update: on (checkout $CHECKOUT, every ${INTERVAL}s)" "$a: status names the checkout and the ${INTERVAL}s interval"
-    check_line "$OUTF" 'last check: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z current' "$a: status shows the last check from the record"
+    check_line "$OUTF" ' +[a-zA-Z]+ +last check: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z current' "$a: status shows the last check from the record"
 }
 
 # ^ invariant vis_wait_idle ACCOUNT returns 0 once systemd says the account's update service is inactive or failed

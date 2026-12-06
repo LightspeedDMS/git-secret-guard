@@ -6,6 +6,8 @@ SHELLCHECK="${GSG_TEST_SHELLCHECK:-$REAL_HOME/.local/bin/shellcheck}"
 if [ ! -x "$SHELLCHECK" ]; then SHELLCHECK="$(command -v shellcheck || true)"; fi
 
 GSG_SHELLCHECK_PIN=0.11.0
+# ^ why 4 shellcheck runs side by side, not one; every test file pulls the helpers in through -x (about 9 s each) => one run neared the 900 s file limit
+SHELLCHECK_CHUNKS=4
 
 # ^ invariant prints why the gate cannot run with shellcheck BIN (its version is not the pin, or it does not answer), nothing when it can
 shellcheck_gate_skip_reason() {
@@ -29,13 +31,23 @@ test_shellcheck_reports_nothing_on_every_script() {
     local reason
     reason="$(shellcheck_gate_skip_reason "$SHELLCHECK")"
     if [ -n "$reason" ]; then skip_test "$reason"; fi
-    local -a files
+    local -a files chunk pids=()
+    local i n rc
     mapfile -t files < <(project_scripts)
     [ "${#files[@]}" -ge 10 ] || fail "only ${#files[@]} scripts found"
     cd -- "$GSG_PROJECT" || return 1
-    run_cap "$SHELLCHECK" -x -s bash "${files[@]}"
-    assert_rc 0 shellcheck
-    assert_empty "$OUT$ERR" "zero warnings, including info"
+    for ((i = 0; i < SHELLCHECK_CHUNKS; i++)); do
+        chunk=()
+        for ((n = i; n < ${#files[@]}; n += SHELLCHECK_CHUNKS)); do chunk+=("${files[n]}"); done
+        "$SHELLCHECK" -x -s bash "${chunk[@]}" >"$SANDBOX/shellcheck.$i.out" 2>&1 </dev/null &
+        pids+=("$!")
+    done
+    for ((i = 0; i < SHELLCHECK_CHUNKS; i++)); do
+        wait "${pids[i]}"
+        rc=$?
+        [ "$rc" -eq 0 ] || fail "shellcheck run $i of $SHELLCHECK_CHUNKS exited $rc"
+    done
+    assert_empty "$(cat -- "$SANDBOX"/shellcheck.*.out)" "zero warnings, including info"
 }
 
 test_the_shellcheck_gate_skips_with_the_version_found_when_it_is_not_pinned() {

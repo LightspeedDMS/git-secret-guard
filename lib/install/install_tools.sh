@@ -164,11 +164,14 @@ install_cleanup() {
         DG_WARN_HELD=0
         install_warn_old_git "$DG_GIT"
     fi
+    if [ -n "${IRK_RUN_PID:-}${IRK_DIR:-}" ] || [ "${IRK_RUN_SPAWN:-0}" -eq 1 ]; then install_release_key_abort || :; fi
     if [ -n "${GITUP_BUILD_DIR:-}" ]; then gitup_source_cleanup; fi
     # ^ invariant the one owner of every gsg_exec_dir folder (staging GSG_STAGE included); one it cannot remove is named
     gsg_exec_cleanup || bad=1
     # ^ invariant GSG_SHARE_NEW is "" once the tree is renamed to the share dir => this never deletes the live share
     if [ -n "${GSG_SHARE_NEW:-}" ]; then rm -rf -- "$GSG_SHARE_NEW"; fi
+    # ^ invariant IRK_RECORD_TMP is "" once renamed over the record => this never deletes the live record
+    if [ -n "${IRK_RECORD_TMP:-}" ]; then rm -f -- "$IRK_RECORD_TMP"; fi
     return "$bad"
 }
 

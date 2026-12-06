@@ -447,6 +447,8 @@ HOOK_COMMIT_SUBJECT='made by the post-merge hook'
 QUERY_LIMIT=60 STEP_LIMIT=300 INSTALL_LIMIT=1800
 # ^ coupled the calls of one owner run through TIMEOUT_BIN (13 short git calls, 4 long steps, the fetch, the install), each made at most once
 MAX_BOUNDED_CALLS=19
+# ^ coupled lib/autoupdate/autoupdate.sh:autoupdate_tag_signed; one owner run checks its tag once (#104), counted apart from MAX_BOUNDED_CALLS
+VERIFY_TAG_CALLS=1
 # ^ invariant the releases the tag-selection test adds, and the cat-file calls reading all their VERSION files (--batch-check, --batch)
 EXTRA_RELEASES=40 TAG_READ_CALLS=2
 # ^ coupled autoupdate/autoupdate.sh runs git from at least these many lines (the two runners, the environment query, the fetch); fewer = the search is broken
@@ -514,7 +516,7 @@ test_every_git_call_under_the_lock_that_runs_out_of_time_fails_the_run_naming_it
 --is-shallow-repository|rev-parse
 get-url|remote
 symbolic-ref|symbolic-ref
---list|tag
+--merged|for-each-ref
 %(objectsize)|cat-file
 --batch|cat-file
 merge-base|merge-base
@@ -526,7 +528,7 @@ EOF
     assert_record updated "" "control: updated"
 }
 
-# ^ invariant au_release_stream PREFIX COUNT adds PREFIX.1 to PREFIX.COUNT to main of AU_SRC, a commit with its own VERSION and an annotated tag each
+# ^ invariant au_release_stream PREFIX COUNT adds PREFIX.1 to PREFIX.COUNT on main of AU_SRC, own VERSION and annotated tag each; the last signed (#104)
 # ^ why one git fast-import, not au_release in a loop; each release is 4 git calls and the test needs only the tags and their VERSION files
 # ^ hazard the refs move, the work tree and the index of AU_SRC stay behind; the test publishes refs only
 au_release_stream() {
@@ -539,10 +541,11 @@ au_release_stream() {
             printf 'commit refs/heads/main\nmark :%s\ncommitter %s %s\ndata %s\n%s\n' "$i" "$who" "$when" "${#msg}" "$msg"
             if [ "$i" -eq 1 ]; then printf 'from refs/heads/main^0\n'; fi
             printf 'M 100644 inline VERSION\ndata %s\n%s\n\n' "$((${#v} + 1))" "$v"
-            printf 'tag v%s\nfrom :%s\ntagger %s %s\ndata %s\nv%s\n' "$v" "$i" "$who" "$when" "$((${#v} + 2))" "$v"
+            if [ "$i" -lt "$count" ]; then printf 'tag v%s\nfrom :%s\ntagger %s %s\ndata %s\nv%s\n' "$v" "$i" "$who" "$when" "$((${#v} + 2))" "$v"; fi
         } >>"$stream" || return 1
     done
-    gitx -C "$AU_SRC" fast-import --quiet <"$stream"
+    gitx -C "$AU_SRC" fast-import --quiet <"$stream" || return 1
+    rk_tag "$AU_SRC" release "v$prefix.$count"
 }
 
 # ^ invariant au_assert_release_stream PREFIX COUNT = COUNT annotated tags over commits whose VERSION is the tag's version, read with two git calls
@@ -571,7 +574,9 @@ test_tag_selection_costs_a_constant_number_of_git_calls() {
     calls="$(<"$SANDBOX/au-timeout.log")"
     assert_eq "$(grep -c ' cat-file ' <<<"$calls")" "$TAG_READ_CALLS" "the VERSION files of all candidate tags are read by $TAG_READ_CALLS cat-file calls"
     assert_not_contains "$calls" " show refs/tags/" "and never one tag at a time"
-    [ "$(wc -l <<<"$calls")" -le "$MAX_BOUNDED_CALLS" ] || fail "at most $MAX_BOUNDED_CALLS bounded calls in one run, got $(wc -l <<<"$calls")"
+    assert_eq "$(grep -c ' verify-tag ' <<<"$calls")" "$VERIFY_TAG_CALLS" "the tag installed is checked by $VERIFY_TAG_CALLS verify-tag call"
+    calls="$(grep -v ' verify-tag ' <<<"$calls")" || calls=""
+    [ "$(wc -l <<<"$calls")" -le "$MAX_BOUNDED_CALLS" ] || fail "at most $MAX_BOUNDED_CALLS other bounded calls in one run, got $(wc -l <<<"$calls")"
 }
 
 # ^ invariant a line of lib/autoupdate/autoupdate.sh running git names AU_GIT[@] or GSG_GIT; each must start it through autoupdate_limited or under TIMEOUT_BIN

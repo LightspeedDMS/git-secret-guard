@@ -77,7 +77,8 @@ test_doctor_changes_nothing_on_a_sandbox_full_of_problems() {
     assert_empty "$(find "$SANDBOX/tmp" -mindepth 1)" "and doctor removed its own temp dir"
     doctor
     assert_eq "$(snapshot)" "$before" "also after a second run"
-    assert_eq "$(find "$LC_STATE" -mindepth 1 -maxdepth 1 | sed 's#.*/##' | LC_ALL=C sort | grep -v '^hooks-path-backup' | tr '\n' ' ')" "findings state " "the findings record is the only new entry in the state dir, and no lock or temp file stays"
+    # ^ see #104; allowed_signers is the release key install recorded, there before doctor ran
+    assert_eq "$(find "$LC_STATE" -mindepth 1 -maxdepth 1 | sed 's#.*/##' | LC_ALL=C sort | grep -v '^hooks-path-backup' | tr '\n' ' ')" "allowed_signers findings state " "the findings record is the only new entry in the state dir, and no lock or temp file stays"
     gsg doctor --recheck
     assert_rc 1 "the recorded problems remain"
     assert_eq "$(snapshot)" "$before" "doctor --recheck changes nothing either"

@@ -63,7 +63,7 @@ scanner_dead_proxy_env() {
 load_settings() {
     local file="$1"
     unset TRUFFLEHOG_BIN BETTERLEAKS_BIN JQ_BIN SETSID_BIN TASKKILL_BIN TIMEOUT_BIN SYSTEMCTL_BIN SCHTASKS_BIN LAUNCHCTL_BIN BASH_BIN GNUBIN_DIR SCAN_TIMEOUT_SECONDS \
-        DOCTOR_TIMEOUT_SECONDS TRUFFLEHOG_VERSION BETTERLEAKS_VERSION BETTERLEAKS_RULE_SHA256 GSG_INSTALLED_GLOBAL_CONFIG
+        DOCTOR_TIMEOUT_SECONDS TRUFFLEHOG_VERSION BETTERLEAKS_VERSION BETTERLEAKS_RULE_SHA256 SSH_KEYGEN_BIN GSG_INSTALLED_GLOBAL_CONFIG
     if [ ! -f "$file" ] || [ ! -r "$file" ]; then
         printf 'settings file is missing or unreadable: %s\n' "$file" >&2
         return 1
@@ -306,6 +306,16 @@ shebang_unusable() {
     else
         return 1
     fi
+}
+
+# ^ external the Git for Windows bash (cygwin regcomp) refuses an empty alternative => [[ =~ ]] gives 2, and [[ ! ]] reads 2 as no match (#104 W1)
+# ^ invariant gsg_re TEXT RE [NAME]; rc 0 = match (BASH_REMATCH set), 1 = no match, 2 = bash cannot compile RE, said on stderr; a caller fails on 2
+gsg_re() {
+    local rc
+    [[ $1 =~ $2 ]]
+    rc=$?
+    if [ "$rc" -eq 2 ]; then printf '%s: the pattern %s cannot be compiled by this bash\n' "$GSG_NAME" "${3:-$2}" >&2; fi
+    return "$rc"
 }
 
 tool_unusable() {

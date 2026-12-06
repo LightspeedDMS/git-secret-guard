@@ -28,7 +28,7 @@ autoupdate_report_show() {
 autoupdate_report_record() {
     local line val result="" reason="" detail=""
     local -a recs=()
-    AR_RECORD=0 AR_CHECKED_AT="" AR_LAST_TEXT="" AR_RESULT="" AR_STATUS_TEXT=""
+    AR_RECORD=0 AR_CHECKED_AT="" AR_LAST_TEXT="" AR_RESULT="" AR_STATUS_TEXT="" AR_REASON="" AR_DETAIL=""
     if [ ! -e "$GSG_UPDATE_RECORD" ]; then return 0; fi
     { mapfile -t -n "$((GSG_UPDATE_RECORD_MAX_LINES + 1))" recs <"$GSG_UPDATE_RECORD"; } 2>/dev/null || return 1
     if [ "${#recs[@]}" -gt "$GSG_UPDATE_RECORD_MAX_LINES" ]; then return 1; fi
@@ -43,11 +43,17 @@ autoupdate_report_record() {
         esac
     done
     AR_RECORD=1
-    AR_RESULT="$result"
+    AR_RESULT="$result" AR_REASON="$reason" AR_DETAIL="$detail"
     # ^ why two texts, not one; doctor keeps AR_LAST_TEXT byte for byte and status adds the detail, naming each process and the lock it holds
     AR_LAST_TEXT="$AR_CHECKED_AT $result${reason:+ $reason}"
     AR_STATUS_TEXT="$AR_LAST_TEXT${detail:+: $detail}"
 }
+
+# ^ coupled lib/autoupdate/autoupdate.sh:autoupdate_tag_signed records these reasons; a release refused for its signature is a warning in status and doctor
+GSG_UPDATE_SIGNATURE_REASONS=" bad-signature bad-signing-key no-signing-key no-ssh-keygen "
+
+# ^ invariant rc 0 = the record read last (autoupdate_report_record) is a skip for a signature reason of #104
+autoupdate_report_refused() { [ "$AR_RESULT" = skipped ] && [ -n "$AR_REASON" ] && [[ $GSG_UPDATE_SIGNATURE_REASONS == *" $AR_REASON "* ]]; }
 
 # ^ coupled lib/platform/launchd.sh:launchd_schedule prints this key line and the integer line after it, both are read back here
 GSG_UPDATE_PLIST_KEY='    <key>StartInterval</key>'
@@ -193,7 +199,7 @@ autoupdate_status_lines() {
     elif [ "$bad" -eq 1 ]; then
         status_line WARNING "last check" "the update record $GSG_UPDATE_RECORD cannot be read"
     elif [ "$AR_RECORD" -eq 1 ]; then
-        if [ "$AR_RESULT" = failed ]; then last=WARNING; fi
+        if [ "$AR_RESULT" = failed ] || autoupdate_report_refused; then last=WARNING; fi
         status_line "$last" "last check" "$AR_STATUS_TEXT"
     elif [ "$judged" -eq 1 ]; then
         status_line info "last check" "no update run is recorded yet"
@@ -267,6 +273,14 @@ autoupdate_doctor_timer() {
     autoupdate_doctor_age
 }
 
+# ^ invariant one WARNING when the last update refused a release for its signature (#104); never a PROBLEM, a refused release changed nothing
+# ^ why a read of its own, not the one of autoupdate_report_age; a missing or foreign unit file skips the age read
+autoupdate_doctor_refused() {
+    autoupdate_report_record || return 0
+    if ! autoupdate_report_refused; then return 0; fi
+    doctor_machine_line WARNING "auto-update: the last update refused a release ($AR_REASON): $AR_DETAIL; nothing was installed"
+}
+
 # ^ invariant the updater's doctor lines (docs/doctor.md); the older-install problem needs only a recorded, existing checkout
 # ^ invariant the checkout-missing and timer-inactive problems and the linger warning need auto_update=yes; rc 1 = the system paths failed (doctor exit 2)
 autoupdate_doctor_lines() {
@@ -286,6 +300,7 @@ autoupdate_doctor_lines() {
         bad=1
     fi
     autoupdate_doctor_timer || bad=1
+    autoupdate_doctor_refused
     # ^ invariant no linger line on macOS or Windows; the task runs during a logon session and install says so
     if ! brew_is_macos && ! tools_is_windows; then autoupdate_doctor_linger || return 1; fi
     if [ "$bad" -eq 0 ]; then doctor_machine_line ok "auto-update: on, following $AR_CO_SHOW every $AR_INTERVAL; $AR_LAST"; fi

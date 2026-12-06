@@ -5,7 +5,7 @@ set -o pipefail
 # ^ external digest is the pinned Ubuntu 24.04 manifest list used by ubuntu.sh
 IMAGE=docker.io/library/ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
 # ^ external Ubuntu 24.04 ships git 2.43; the real install needs git >= 2.54 (ppa:git-core/ppa), curl and jq, the update lock needs ps (procps)
-IMAGE_RECIPE='apt-get update && apt-get install -y --no-install-recommends systemd dbus-user-session bash ca-certificates util-linux curl jq procps xz-utils gnupg software-properties-common && add-apt-repository -y ppa:git-core/ppa && apt-get update && apt-get install -y --no-install-recommends git && apt-get clean && rm -rf /var/lib/apt/lists/*'
+IMAGE_RECIPE='apt-get update && apt-get install -y --no-install-recommends systemd dbus-user-session bash ca-certificates util-linux curl jq procps xz-utils gnupg openssh-client software-properties-common && add-apt-repository -y ppa:git-core/ppa && apt-get update && apt-get install -y --no-install-recommends git && apt-get clean && rm -rf /var/lib/apt/lists/*'
 # ^ coupled tests/platform/autoupdate-e2e.sh:E2E_DEADLINE stays below this; the steps wait 5 minutes (OnBootSec) for the timer's first run
 TOTAL_TIMEOUT_SECONDS=2400
 PULL_TIMEOUT_SECONDS=600

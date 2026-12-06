@@ -65,6 +65,9 @@ The runner takes folders and files; an argument that is neither fails by name be
 `test_*.sh` one and two levels below `tests/`, ordered by base name (`tests/project/test_quality.sh` checks that no test file
 sits where it would not be found).
 
+Run the suite from a clone with the project's release tags (a plain `git clone` has them): a shallow clone (`--depth 1`) fails
+`tests/autoupdate/test_signed_update.sh`, which installs the real v1.5.1.
+
 With more than one job (`GSG_TEST_JOBS`, the CPU count on Windows) the runner starts the files with the highest known cost first, so a long file does
 not start behind short ones and stretch the end of the run. The costs are the seconds per file in `tests/test-costs.list` (Windows column on
 Windows, Linux column elsewhere and as the tie-break); a file missing from the list, or on a malformed line, starts first. Only the start order
@@ -290,9 +293,13 @@ and `status` shows it). It follows [Semantic Versioning](https://semver.org/); w
   after it checks the tag, `VERSION` and that pull request. When it fails, fix the cause and run the workflow by hand for the tag; the tag is
   never moved: [docs/agents.md](docs/agents.md#releases).
 - **Docs, tests and CI only** keep the version: merged alone, they need no release. Tests read `VERSION`, never a literal.
-- **After the release pull request is merged** its merge commit on `main` is tagged `v<VERSION>` (annotated,
-  `git tag -a v<VERSION> -m "v<VERSION>"`) and the tag is pushed. A tag is never moved, replaced or deleted and re-created: a mistake gets the
-  next version.
+- **After the release pull request is merged** its merge commit on `main` gets the tag `v<VERSION>`, **signed** with the
+  project's SSH release key, and the tag is pushed. Installs check every release tag against that key, so an unsigned tag is installed by no one.
+  The key is unlocked into `ssh-agent` only (`ssh-add -t 600 <encrypted private key file>`), the tag signed through the agent
+  (`git -c gpg.format=ssh -c user.signingkey=<public key file> tag -s v<VERSION> -m "v<VERSION>" <merge commit>`), and the agent
+  emptied (`ssh-add -D`): the decrypted key never touches disk. Step by step, with the check before the push: [docs/agents.md](docs/agents.md#releases).
+  The tag ruleset `release tags v*` lets only the maintainers create a `v*` tag. A tag is never moved, replaced or deleted and re-created: a
+  mistake gets the next version.
 
 ## License
 

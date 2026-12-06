@@ -128,3 +128,14 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   without the repository's `.gitleaks.toml` (neither its exemptions nor the detectors it defines) and `.gitleaksignore`;
   `.secret-scan-ignore` still applies ([what runs](exemptions.md#the-repositorys-own-betterleaks-configuration)).
 - **Possible fix.** Require exit status 1 and the exact `FTL unable to load config, err:` prefix, and test that a lookalike blocks.
+
+## A checkout with no git at all, with `--upgrade-git`
+
+- **What.** `install --upgrade-git` run from a clone (a folder with `.git`) on a machine with no git on `PATH`. The release-tag
+  check needs a git and runs before the git upgrade offers ([signed releases](auto-update.md#signed-releases)), so install
+  refuses with the missing-git hint, and that hint itself suggests `install --upgrade-git`, the flag already given.
+- **Why rare.** A folder with `.git` normally comes from a git: the one-line installer clones with git. A tag export (no `.git`)
+  is not affected, and neither is an old git, which is checked first and then upgraded.
+- **If hit.** Exit 1 before any change. Install any git (an old one is enough), then run `install --upgrade-git` again.
+- **Possible fix.** Name this case in the hint, for example "the release check needs a git first; install any git, then run
+  install --upgrade-git".

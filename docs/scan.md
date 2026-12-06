@@ -44,7 +44,8 @@ how to run the tests, and the limits of the scan. Exemptions have their own page
    for another reason blocks even a commit with nothing to scan. A staged Git LFS pointer is replaced in that tree by its
    object's content (or the commit is blocked), see "Files tracked by Git LFS" under Limits. Blocks of this step, each
    ending in `nothing was scanned.`: `neither TMPDIR nor HOME is set`, `cannot create the temp base directory ...`,
-   `cannot create a private temp directory under ...`, `cannot make the temp directory private`, `git write-tree failed (an
+   `cannot create a private temp directory under ...`, `cannot make the temp directory private`,
+   `cannot resolve the private temp directory ...`, `git write-tree failed (an
    unmerged entry or a missing object in the index)` followed by `cannot write the staged tree ...`, and `extracting the added
    lines of the staged diff failed (...)` after the `extract: ...` line that names the cause.
 4. `trufflehog filesystem` and `betterleaks dir` run in parallel, each through `lib/scan/run-scanner.sh` in its own session
@@ -620,6 +621,15 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   line: those lines are scan errors, and only their `msg` is printed (other fields can hold verifier URLs with the
   candidate). Findings exit 183. Exit 0 or 183 counts only with `{"msg":"finished scanning","chunks":N}`, `N >= 1`, so
   `/bin/true` as `TRUFFLEHOG_BIN` is an error. `tests/scan/test_real.sh` pins this and fails if a newer version changes it.
+- **One canonical work dir** (#121). trufflehog reports a cleaned path (one `/`), and `trufflehog_rows` maps a row to its scope by
+  the work dir prefix. A `TMPDIR` with a trailing `/` (the macOS default) or a `//` inside left the row with the absolute temp
+  path (shown on 1.5.1 too). The hook replaces `work` with its physical path (`CDPATH='' cd -P` plus `pwd -P`, no `realpath`)
+  right after `mktemp -d` and `chmod 700`, so every later user (both scanners, extraction, cleanup, `cygpath -m` on Windows)
+  sees one canonical form, linked steps resolved too; trimming slashes would fix only the spelling seen so far (a symlinked
+  `TMPDIR` without a trailing `/` also passed before). A failure blocks with `cannot resolve the private temp directory`;
+  `work` still names the created dir then, so cleanup removes it. The Windows rule on `TMPDIR` is checked on the raw value before, unchanged.
+  betterleaks runs with `dir .` and reports relative paths, so its rows never depended on the prefix. Pinned by
+  `test_real_trufflehog_rows_are_repo_relative_whatever_the_tmpdir_spelling`.
 - **No verification.** trufflehog runs `--no-verification --no-update` with `--results=verified,unverified,unknown`.
   Measured on 3.99.2: with `--no-verification` every result has `Verified=false` and no `VerificationError`, and
   `--results` still filters, so the old `--results=verified,unknown` returns nothing at exit 0 (a silent pass); `unverified`

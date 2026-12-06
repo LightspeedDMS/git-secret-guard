@@ -84,9 +84,9 @@ outer bound.
 | not `yes` | `auto-update: off` | info |
 | any, checkout recorded and present | `auto-update: the installed version <installed> is older than <checkout>/VERSION (<checkout version>); install from the checkout: <checkout>/bin/git-secret-guard install`, when the checkout's plain `VERSION` file is newer than the state's `version` **or** the installed copy's `VERSION` (the version-gap rule of `update`). The plain file is read, never git objects, so a follower can read it. A version that is not `x.y.z` gives no line | PROBLEM |
 | `yes` | `auto-update: the recorded checkout <path> is missing; ...` | PROBLEM |
-| `yes` | `auto-update: timer inactive: <why>`, at most one: an update unit is missing or not ours, `timers.target.wants/git-secret-guard-update.timer` is missing (the timer is not enabled), the timer unit has no `OnUnitActiveSec` line install writes, the record cannot be read or its `checked_at` is not a UTC time, or the last check is older than 3 × the interval + 1h (the interval comes from the timer unit: `1h`, or the test value `<n>s`). Without a record the timer unit's modification time stands in for the last check, so a timer that never ran is reported once the same limit has passed. `status` applies the same age rule as a WARNING ([install.md](install.md#status-and-version)) | PROBLEM |
+| `yes` | `auto-update: timer inactive: <why>`, at most one: an update unit is missing or not ours, `timers.target.wants/git-secret-guard-update.timer` is missing (the timer is not enabled), the timer unit has no `OnUnitActiveSec` line install writes, the record cannot be read or its `checked_at` is not a UTC time, or the last check is older than 3 × the interval + 1h (the interval comes from the timer unit: `1h`, or the test value `<n>s`). Without a record the timer unit's modification time stands in for the last check, so a timer that never ran is reported once the same limit has passed. When the clock can be read, a finding from the age rule ends with the hint `; see: journalctl --user -u git-secret-guard-update.service (without a user journal: cat <state dir>/update)` (the path shell-quoted; without the `cat` part when the record cannot be read). `status` applies the same age rule as a WARNING ([install.md](install.md#status-and-version)) | PROBLEM |
 | `yes` | `auto-update: linger is off for <user> (/var/lib/systemd/linger/<user> is missing); ... run: loginctl enable-linger` | WARNING |
-| any, the update record a signature skip (`bad-signature`, `bad-signing-key`, `no-signing-key`, `no-ssh-keygen`) | `auto-update: the last update refused a release (<reason>): <detail>; nothing was installed` ([signed releases](auto-update.md#signed-releases)) | WARNING |
+| any, the update record a signature skip (`bad-signature`, `bad-signing-key`, `no-signing-key`, `no-ssh-keygen`) | `auto-update: the last update refused a release (<reason>): <detail>; nothing was installed`, the detail without a final period (git's `No principal matched.` stays as written in the record and in `status`) ([signed releases](auto-update.md#signed-releases)) | WARNING |
 | `yes`, none of the PROBLEMs | `auto-update: on, following <checkout> every 1h; last check <checked_at> <result> <reason>` (or `no update run is recorded yet`) | ok |
 
 **On macOS** the update LaunchAgent plist (`com.lightspeeddms.git-secret-guard.update.plist`) takes the place of the two units: the same `timer inactive` finding names the plist, the interval is its `StartInterval`, the age rule reads its mtime when no run is recorded and its hint names `update.log`, and there is no `timers.target.wants` check and no linger warning ([install.md](auto-update.md#auto-update---auto-update-and-update)).
@@ -283,7 +283,7 @@ crashed holder first.
 
 ```bash
 bin/git-secret-guard install --with-timer      # or: git-secret-guard install --with-timer
-journalctl --user -u git-secret-guard-doctor.service     # read the reports
+journalctl --user -u git-secret-guard-doctor.service     # read the reports (without a user journal: cat ~/.local/state/git-secret-guard/findings)
 systemctl --user list-timers git-secret-guard-doctor.timer
 ```
 
@@ -294,7 +294,10 @@ an `Environment=` line for each of `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CONFI
 when you ran install, because the user manager does not pass your login environment on and a custom one would make the
 timer's doctor report `not installed`) and `git-secret-guard-doctor.timer`
 (`OnCalendar=weekly`, `Persistent=true`, `WantedBy=timers.target`) into `${XDG_CONFIG_HOME:-~/.config}/systemd/user/`, then
-runs `systemctl --user enable --now git-secret-guard-doctor.timer`. The service output goes to the journal. The service
+runs `systemctl --user enable --now git-secret-guard-doctor.timer`. The service output goes to the journal. Where journald
+keeps no user journal (volatile storage, the RHEL default), `journalctl --user` shows nothing to a standard user: the
+[findings record](#the-findings-record-and---recheck) holds the recorded PROBLEM lines, and install's
+`read its output with:` line names it. The service
 passes no `--roots`, so it checks your whole home directory (`HOME` comes from the user manager, and doctor refuses to start
 without an absolute `HOME`). Because doctor
 exits 1 on a PROBLEM, the unit is shown as failed in `systemctl --user status git-secret-guard-doctor.service` whenever

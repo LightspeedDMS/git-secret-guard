@@ -139,3 +139,37 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **If hit.** Exit 1 before any change. Install any git (an old one is enough), then run `install --upgrade-git` again.
 - **Possible fix.** Name this case in the hint, for example "the release check needs a git first; install any git, then run
   install --upgrade-git".
+
+## Linux without linger: the update timer runs when a login starts the user manager
+
+- **What.** Without linger, the systemd user manager starts at a login when no other session of the user keeps it running.
+  When more than five minutes have passed since boot, the auto-update timer's `OnBootSec=5min` has passed by then, so its run
+  starts at once. An `update` or `uninstall` typed in the first seconds after that login finds the
+  update lock taken: `update` says `skipped (locked)` (exit 0), and uninstall says `uninstall changed nothing: it did not get
+  the update lock ...; run git-secret-guard uninstall again once no other run is active` (exit 1, nothing changed).
+- **Why rare.** It needs auto-update on, no linger, no other session of the user open, more than five minutes since boot,
+  and the command typed within the few seconds an update run takes after logging in. Seen twice in the 1.6.0 pre-release QA, each time right after an SSH login.
+- **If hit.** Nothing is lost. Run the command again a few seconds later.
+- **Possible fix.** Uninstall never waits for the update lock (`uninstall_run`) and stops the service only once it holds the
+  lock. It could wait, with a bound, when the holder is the timer's own service run, or the timer could get
+  `RandomizedDelaySec` so its first run does not start at the login itself.
+
+## One-line installer after a refused release tag
+
+- **What.** When the newest tag of the release remote is unsigned or signed by a key that is not the recorded one, install
+  refuses (`... is not signed by the release key ...; install refused, nothing was changed`). The one-liner then says
+  `install stopped with exit 1 (the reason is above); once you have read it, run: <clone>/bin/git-secret-guard install`, and
+  that command refuses the same way. Its clone stays at the refused tag, and the installed copy stays at the previous release.
+- **Why rare.** It needs a bad tag on the release remote (a mistake in a release, or an attacker who can push tags there).
+  Auto-update refuses the same tag on its own, so only a person who runs the one-liner meets it.
+- **If hit.** Nothing unsigned is installed. Wait for the next signed release, then run the one-liner again.
+- **Possible fix.** When install's refusal is a release-tag check, have the one-liner say so and not suggest a rerun.
+
+## Windows: a pack warning during a clone over dumb HTTP
+
+- **What.** On Windows, a bootstrap clone from a dumb-HTTP git server made Git for Windows warn once:
+  `unable to unlink ... tmp_pack_*.idx: Invalid argument`.
+- **Why rare.** Seen only on a private test transport (a dumb-HTTP server through an SSH tunnel). The release remote is served
+  over smart HTTP, which does not take that path.
+- **If hit.** A warning only. The clone and the install succeed.
+- **Possible fix.** None in this project; it is Git for Windows' own temp file handling. Test over smart HTTP.

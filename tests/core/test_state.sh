@@ -369,8 +369,8 @@ test_a_state_dir_that_is_a_link_is_used_unless_it_leads_into_the_temp_folder() {
 }
 
 # ^ external Git for Windows mkdir -m makes the folder and fails its chmod ("cannot change permissions"); the stand-in does the same
-# ^ invariant the Windows branch of gsg_exec_mkdir (forced here) never passes mkdir -m => rc 0, mode 700, the caller's umask back (#114 CI)
-test_the_windows_mkdir_route_makes_folders_without_mkdir_mode_option() {
+# ^ invariant an MSYS host (forced here) never passes mkdir -m, also under a simulated macOS => rc 0, mode 700, the caller's umask back (#114 CI)
+test_the_msys_host_mkdir_route_is_taken_whatever_the_simulated_platform() {
     local real
     real="$(standin_real_path mkdir)" || return 1
     mkdir -p -- "$SANDBOX/mkdir-bin" || return 1
@@ -379,7 +379,7 @@ test_the_windows_mkdir_route_makes_folders_without_mkdir_mode_option() {
         >"$SANDBOX/mkdir-bin/mkdir" && chmod 755 -- "$SANDBOX/mkdir-bin/mkdir" || return 1
     set_env PATH="$SANDBOX/mkdir-bin:$TEST_BASE_PATH" MK_DIR="$SANDBOX/mk-made"
     # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
-    st eval 'gsg_is_windows() { return 0; }; umask 022 || exit 1; gsg_exec_mkdir "$MK_DIR" && gsg_exec_mkdir "$MK_DIR/b" || exit 1; umask'
+    st eval 'GSG_UNAME_S=Darwin; gsg_host_msys() { return 0; }; umask 022 || exit 1; gsg_exec_mkdir "$MK_DIR" && gsg_exec_mkdir "$MK_DIR/b" || exit 1; umask'
     assert_rc 0 "both folders made"
     assert_eq "$OUT" 0022 "the caller's umask is back"
     assert_eq "$([ -d "$SANDBOX/mk-made/b" ] && echo yes)" yes "the folder exists"
@@ -406,6 +406,60 @@ test_folders_stay_private_under_a_parent_with_a_default_acl() {
     assert_contains "$got" "$acl/state/git-secret-guard/t." "the folder is in the state dir"
     assert_eq "$OUT" 700 "the per-run folder is private"
     assert_eq "$(stat -c %a -- "$acl/state" "$acl/state/git-secret-guard")" $'700\n700' "the parent made and the state dir are private"
+}
+
+# ^ invariant off Windows a cygpath stand-in (prints its last argument) goes first on PATH => a forced gsg_is_windows resolves paths as given
+force_windows_paths() {
+    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then return 0; fi
+    mkdir -p -- "$SANDBOX/cygpath-bin" || return 1
+    # shellcheck disable=SC2016 # the stand-in expands its own $a and $l
+    printf '#!/bin/sh\nfor a; do l="$a"; done\nprintf "%%s\\n" "$l"\n' >"$SANDBOX/cygpath-bin/cygpath" &&
+        chmod 755 -- "$SANDBOX/cygpath-bin/cygpath" || return 1
+    set_env PATH="$SANDBOX/cygpath-bin:$TEST_BASE_PATH"
+}
+
+# ^ external System32 tar.exe -C fails on a folder over 258 characters (probed); staging extracts into <state dir>/gsg-stage.<12 hex>/out (#114 CI)
+# ^ invariant on Windows (forced here) a resolved state dir of 231 = 258 - 27 characters is used, of 232 refused with a reason naming the length
+test_a_state_dir_too_long_for_windows_programs_is_refused_with_a_reason() {
+    local max=231 base pad suffix=/git-secret-guard
+    state_dir_env || return 1
+    base="$(cd -P -- "$SANDBOX" && pwd -P)" || return 1
+    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then
+        base="$(cygpath -m -l -- "$base")" || return 1
+    fi
+    force_windows_paths || return 1
+    pad=$((max - ${#base} - ${#suffix} - 1))
+    printf -v pad '%0*d' "$pad" 0
+    set_env XDG_STATE_HOME="$SANDBOX/$pad"
+    # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+    st eval 'gsg_is_windows() { return 0; }; gsg_exec_state_usable; printf "rc=%s %s" "$?" "$REPLY"'
+    assert_contains "$OUT" "rc=0" "a state dir of $max characters is used"
+    set_env XDG_STATE_HOME="$SANDBOX/${pad}0"
+    # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+    st eval 'gsg_is_windows() { return 0; }; gsg_exec_state_usable; printf "rc=%s %s" "$?" "$REPLY"'
+    assert_contains "$OUT" "rc=1 the state dir $SANDBOX/${pad}0$suffix is too long for Windows programs" "one more is refused"
+    assert_contains "$OUT" "($((max + 1)) characters, at most $max)" "the reason names the length"
+}
+
+# ^ external Git for Windows curl and System32 tar.exe get a path outside the ANSI code page with ? (probed; curl exit 23, tar cannot open)
+# ^ invariant on Windows (forced here) an ASCII state dir is used, a non-ASCII one (Han, also Latin-1) refused with a reason, in any locale
+test_a_state_dir_with_non_ascii_characters_is_refused_on_windows() {
+    local loc name locales=(C)
+    state_dir_env && force_windows_paths || return 1
+    if utf8_locale_pick; then locales+=("$TEST_UTF8_LOCALE"); fi
+    for loc in "${locales[@]}"; do
+        set_env LC_ALL="$loc" XDG_STATE_HOME="$SANDBOX/st-state"
+        # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+        st eval 'gsg_is_windows() { return 0; }; gsg_exec_state_usable; printf "rc=%s %s" "$?" "$REPLY"'
+        assert_contains "$OUT" "rc=0" "an ASCII state dir is used (LC_ALL=$loc)"
+        for name in "st-"$'\xe6\xbc\xa2\xe5\xad\x97' "st-"$'\xc3\xa9'; do
+            set_env XDG_STATE_HOME="$SANDBOX/$name"
+            # shellcheck disable=SC2016 # the code is single-quoted on purpose, the child shell expands it
+            st eval 'gsg_is_windows() { return 0; }; gsg_exec_state_usable; printf "rc=%s %s" "$?" "$REPLY"'
+            assert_contains "$OUT" "rc=1 the state dir $SANDBOX/$name/git-secret-guard has characters Windows programs cannot use" \
+                "a non-ASCII state dir is refused with the reason (LC_ALL=$loc)"
+        done
+    done
 }
 
 # ^ invariant no state dir set (no paths_init) => the announced TMPDIR fallback, never an unbound-variable abort under set -u

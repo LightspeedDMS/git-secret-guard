@@ -19,7 +19,8 @@ This file is an index: each topic states what must not break and links the doc h
 - One-line installers `bootstrap/install.sh` and `install.ps1` (release assets; thin wrappers, bash 3.2, last-line call): [README](bootstrap/README.md),
   [install.md#the-one-line-install](docs/install.md#the-one-line-install); tests `tests/bootstrap/`.
 - Behaviour per area: [install.md](docs/install.md) (install, status, uninstall, git upgrade), [doctor.md](docs/doctor.md),
-  [exemptions.md](docs/exemptions.md), [platforms.md](docs/platforms.md), [smartgit.md](docs/smartgit.md) (`lib/integrations/smartgit/`).
+  [exemptions.md](docs/exemptions.md), [platforms.md](docs/platforms.md), [smartgit.md](docs/smartgit.md) (`lib/integrations/smartgit/`);
+  rare oddities go into [rarities.md](docs/rarities.md), never into an issue.
 - Tests: `tests/run.sh [FOLDER|FILE...]`, one folder per `lib/` context like `lib/` (`tests/{core,scan,install,inspect,autoupdate,gitup,
   integrations/smartgit,integrations/desktop,platform,cli}`, a README in each), `tests/project/` for gates on the repository itself, and no
   test or helper directly in `tests/` (`test_no_test_file_or_helper_sits_directly_in_tests`). Harness `tests/support/lib.sh`, helpers

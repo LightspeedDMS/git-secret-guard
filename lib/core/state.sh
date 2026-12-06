@@ -214,6 +214,8 @@ GSG_EXEC_MADE=()
 # ^ invariant the per-run folders gsg_exec_mktemp made in this shell and gsg_exec_drop has not removed; install_cleanup removes the rest on every exit
 GSG_EXEC_DIRS=()
 GSG_EXEC_MAX_PARENTS=64
+# ^ external System32 tar.exe -C fails on a folder over 258 characters (SetCurrentDirectory; probed with long paths off, LongPathsEnabled never read)
+GSG_EXEC_WIN_DIR_MAX=258
 
 # ^ invariant REPLY = $1 resolved (nearest existing folder through cd -P, the missing rest appended; on Windows cygpath -m -l, lower case)
 # ^ invariant rc 1 = REPLY ends a sentence saying why (over GSG_EXEC_MAX_PARENTS missing folders, relative, a .., a control character, not enterable)
@@ -269,9 +271,10 @@ gsg_exec_where() {
 gsg_exec_inside() { [ "$1" = "$2" ] || [ "${1#"${2%/}/"}" != "$1" ]; }
 
 # ^ invariant rc 0 when the state dir, resolved, lies outside TMPDIR and /tmp, both resolved; rc 1 sets REPLY to the reason (an unset state dir too)
+# ^ invariant on Windows rc 1 too when the resolved state dir holds a non-ASCII character or is longer than staging's tar.exe -C folder allows
 # ^ why refuse inside a temp folder, not use it; #101 moves what install runs out of TMPDIR, and a link to /tmp or TMPDIR is the same folder
 gsg_exec_state_usable() {
-    local sd state t
+    local sd state t max out=/out
     if [ -z "${GSG_STATE_DIR:-}" ]; then
         REPLY="the state dir is not set"
         return 1
@@ -282,6 +285,22 @@ gsg_exec_state_usable() {
         return 1
     }
     state="$REPLY"
+    # ^ coupled lib/install/install_tools.sh:install_stage_tools; tar.exe -C <state>/gsg-stage.<12 hex>/out => max = 258 - 27 = 231
+    if gsg_is_windows; then
+        # ^ external Git for Windows curl and System32 tar.exe get a path through the ANSI code page => outside it a ? (probed; curl exit 23)
+        # ^ why any non-ASCII, not a code-page probe; a refused state dir only means the announced TMPDIR fallback, the folder main stages in
+        # ^ external cygpath under LC_ALL=C drops a Han character from its output (probed) => the path as given is checked too
+        if [[ $GSG_STATE_DIR$state == *[![:ascii:]]* ]]; then
+            REPLY="the state dir $sd has characters Windows programs cannot use (any outside ASCII)"
+            return 1
+        fi
+        gsg_exec_name "" gsg-stage
+        max=$((GSG_EXEC_WIN_DIR_MAX - ${#REPLY} - ${#out}))
+        if [ "${#state}" -gt "$max" ]; then
+            REPLY="the state dir $sd is too long for Windows programs to run from (${#state} characters, at most $max)"
+            return 1
+        fi
+    fi
     for t in "${TMPDIR:-/tmp}" /tmp; do
         gsg_exec_where "$t" || {
             REPLY="the temp folder ${t//[[:cntrl:]]/?} $REPLY, so the state dir cannot be checked against it"
@@ -299,13 +318,23 @@ gsg_exec_state_usable() {
     done
 }
 
-# ^ invariant folder $1 gets mode 700 (Linux, macOS; NTFS permissions on Windows) by one mkdir in this shell; rc = mkdir's, on Windows 1 too when umask fails
-# ^ why mkdir -m 700 off Windows, not umask 077; a Linux parent's default ACL replaces the umask => 770; the mode argument masks it
-# ^ why umask 077 on Windows, not mkdir -m 700; Git for Windows mkdir -m makes the folder and fails its chmod => every install refused
+# ^ invariant rc 0 when this bash is an MSYS or Cygwin build (Git for Windows says x86_64-pc-cygwin; probed), whatever GSG_UNAME_S simulates
+# ^ why BASH_VERSINFO, not OSTYPE or MACHTYPE; bash sets it read-only, an exported OSTYPE or MACHTYPE replaces bash's own value (probed)
+gsg_host_msys() {
+    case "${BASH_VERSINFO[5]}" in
+        *-msys | *-cygwin) return 0 ;;
+    esac
+    return 1
+}
+
+# ^ invariant folder $1 gets mode 700 (Linux, macOS; NTFS permissions on Windows) by one mkdir in this shell; rc = mkdir's, on MSYS 1 too when umask fails
+# ^ why mkdir -m 700 off MSYS, not umask 077; a Linux parent's default ACL replaces the umask => 770; the mode argument masks it
+# ^ why umask 077 on MSYS, not mkdir -m 700; Git for Windows mkdir -m makes the folder and fails its chmod => every install refused
 gsg_exec_mkdir() {
     local um rc=0
     # ^ why this shell, not a subshell; a signal right after the mkdir must find the folder recorded (see tests/install/test_install_noexec_tmp.sh)
-    if ! gsg_is_windows; then
+    # ^ why gsg_host_msys, not gsg_is_windows; the route follows the host's mkdir => a macOS or WSL simulated on Windows still runs Git for Windows mkdir
+    if ! gsg_host_msys; then
         mkdir -m 700 -- "$1" 2>/dev/null
         return
     fi
@@ -366,12 +395,16 @@ gsg_exec_probe_write() {
     printf '#!/bin/sh\nexit 0\n' >"$1" && chmod 700 -- "$1"
 }
 
+# ^ invariant REPLY = BASE/PREFIX.<12 hex>; %04x of $RANDOM (at most 7fff) is always 4 digits => the length never varies
+gsg_exec_name() { printf -v REPLY '%s/%s.%04x%04x%04x' "$1" "$2" "$RANDOM" "$RANDOM" "$RANDOM"; }
+
 # ^ invariant rc 0 = REPLY is a new BASE/PREFIX.<hex> (mode 700, in GSG_EXEC_DIRS) a program just ran from; rc 1 = REPLY is the reason
 # ^ invariant rc 2 = as rc 1, and the folder could not be removed (gsg_exec_drop named it; it stays in GSG_EXEC_DIRS)
 # ^ order the name is recorded before its mkdir => a signal right after the mkdir still finds the folder; a failed mkdir unrecords it
 gsg_exec_mktemp() {
     local d probe rc=0 wrote=0 ext=""
-    printf -v d '%s/%s.%04x%04x%04x' "$1" "$2" "$RANDOM" "$RANDOM" "$RANDOM"
+    gsg_exec_name "$1" "$2"
+    d="$REPLY"
     if [ -e "$d" ] || [ -L "$d" ]; then
         REPLY="cannot create a folder in ${1//[[:cntrl:]]/?}"
         return 1

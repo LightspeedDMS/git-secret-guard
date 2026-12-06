@@ -678,7 +678,9 @@ Result: not yet recorded.
   `uname -s` once. (5) **Tests that fake the platform** keep their two ways: a `uname` on `PATH` before the process starts (`lc_fake_uname`), or a `uname` function defined
   **before** the libraries are sourced. The libraries fill at the first check, never at load, so a `uname` function redefined after sourcing but before any check still wins
   (`tests/platform/test_windows.sh` does this in a fresh `bash -c` per call); one redefined after a check already ran in the same shell is not seen,
-  because the answer is cached. (6) **Load order:** `proc.sh`, `tools.sh` and `wsl.sh` call functions of `common.sh` and refuse to load without it
+  because the answer is cached. A faked platform still runs the host's own tools: the one check of a host tool, `gsg_host_msys` (the `mkdir` route
+  of `gsg_exec_mkdir`), reads bash's `BASH_VERSINFO`, not `GSG_UNAME_S`, and is no platform check
+  ([install.md](install.md#maintainer-notes-git-upgrade)). (6) **Load order:** `proc.sh`, `tools.sh` and `wsl.sh` call functions of `common.sh` and refuse to load without it
   (`return 1` with a message), so a missing `common.sh` never reads as "not Windows" or "not WSL"; every sourcer loads `lib/core/common.sh` first.
   Tests: `tests/core/test_platform_fill.sh` (one `uname` for eleven checks through subshells, the failure never cached, never exported, a replaced wrapper
   still wins, the load guards) and `tests/install/test_platform_once.sh` (install, commit and doctor counted through a `uname` on `PATH`, an inherited

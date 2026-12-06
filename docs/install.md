@@ -157,12 +157,14 @@ it is not set; it is `TMPDIR` or `/tmp` or lies inside either (a link to them in
 `TMPDIR` or `/tmp` by device and inode, as a bind mount of either at the state dir is; a link inside a temp folder that
 leads to a folder outside it does not count); it or `TMPDIR`, as given or resolved, holds a
 control character (a newline would make the comparison unreliable); it has more than 64 missing folders above it or a
-`..` among them; it cannot be created, is not a folder, or (off Windows) belongs to another user (a state dir that is
+`..` among them; on Windows, it holds a character outside ASCII or is over 231 characters resolved (`C:/...`), the limits of
+the Windows programs staging runs ([why](#maintainer-notes-git-upgrade), "Folders install runs programs from"); it cannot be created, is not a folder, or (off Windows) belongs to another user (a state dir that is
 itself a link counts as the folder it leads to, as for `update-work` and `update-copy`, and that folder is checked); or the
 check program does not run there. A `.` component is no folder of its own, so a state dir such as `<new>/./state` is made
 as `mkdir -p` makes it. When the state dir is not used a note says why (a control character in either path is printed
 as `?`, so the note stays one line) and the folder is made in `TMPDIR` instead, with the same check. When that fails too, the step refuses with the reason and `set XDG_STATE_HOME or TMPDIR to a folder where
-programs can run`.
+programs can run`. The rare Windows cases these limits leave (long paths on, a jq-only install, a `TMPDIR` with characters
+outside the code page): [rarities.md](rarities.md).
 
 **The check.** Before a folder is used, a program is run from it: a two-line `#!/bin/sh` script on Linux and macOS, and on
 Windows a copy of `System32\whoami.exe`, because an execute deny or AppLocker stops an `.exe` (what staging runs) and lets a
@@ -1143,8 +1145,23 @@ Internals only here.
   runs. The build directory is `gsg-git-build.*` from `gsg_exec_dir` (`lib/core/state.sh`: the state dir when it lies outside `TMPDIR` and `/tmp`, else `TMPDIR`, each checked by running a program there), not `TMPDIR` first (#101), and `gitup_source_cleanup` drops it with `gsg_exec_drop` and returns its status (a failed removal stays recorded for `install_cleanup`); a failed build keeps `make.log` as `$TMPDIR/gsg-git-build-failed.*.log`.
 - **Folders install runs programs from** (`gsg_exec_*`, `lib/core/state.sh`). `gsg_exec_mktemp` picks the name, records it in
   `GSG_EXEC_DIRS`, then makes it with one `mkdir` in install's own shell (`gsg_exec_mkdir`; a failed `mkdir` unrecords it): `mkdir -m 700`
-  on Linux and macOS (a default ACL on the parent replaces the umask, the mode argument masks it), a plain `mkdir` under `umask 077` on
-  Windows only (Git for Windows `mkdir -m` makes the folder and fails its chmod); the state dir's missing folders are made the same way.
+  off MSYS (a default ACL on the parent replaces the umask, the mode argument masks it), a plain `mkdir` under `umask 077` on an MSYS
+  host (Git for Windows `mkdir -m` makes the folder and fails its chmod); the state dir's missing folders are made the same way.
+  `gsg_host_msys` picks the route from bash's own read-only `BASH_VERSINFO[5]` (`*-msys`, `*-cygwin`; Git for Windows says
+  `x86_64-pc-cygwin`), never from `GSG_UNAME_S`, `OSTYPE` or `MACHTYPE` (an exported value replaces bash's own for those two): it checks the
+  host's `mkdir`, not the platform, so a macOS or WSL a test simulates on Windows (`tests/platform/test_macos.sh`, `test_wsl.sh`,
+  `tests/inspect/test_doctor_home.sh`) still takes the Windows route. On Windows `gsg_exec_state_usable` also refuses a resolved state dir
+  over 231 characters: System32 `tar.exe -C` fails past `GSG_EXEC_WIN_DIR_MAX` (258) characters (probed, long paths off) and staging
+  (`install_stage_tools`) extracts into `<state dir>/gsg-stage.<12 hex>/out`, so the cap is 258 minus the length of
+  `gsg_exec_name "" gsg-stage` (the same name format `gsg_exec_mktemp` uses) minus `/out`: 258 - 27 = 231. It also refuses a
+  state dir with any non-ASCII character, resolved or as given (`cygpath` under `LC_ALL=C` drops such a character, probed): Git for Windows `curl` and
+  System32 `tar.exe` take their path arguments through the ANSI code page, so a character outside it arrives as `?` or a
+  best-fit letter, and the download fails with curl exit 23 or `tar.exe` cannot open the archive. Probed with code page 1252:
+  Cyrillic, Greek, `ł`, Han and an emoji failed, Latin-1 letters and `€` worked, and the `whoami.exe` check ran in every case,
+  so the check program cannot catch it. The rule is any non-ASCII, not a code-page probe: a refused state dir means only the
+  announced `TMPDIR` fallback, the folder install staged in before #101, so a state dir that would have worked costs a note,
+  and the install only when `TMPDIR` cannot run programs either (#118). The cases both rules leave (long paths on, jq-only,
+  `TMPDIR`, `LC_ALL=C`, inherited NTFS permissions): [rarities.md](rarities.md).
   So a signal right after the `mkdir` still finds
   it. `gsg_exec_drop` forgets a folder only after `rm` succeeded; a failed check whose folder it cannot remove is
   `gsg_exec_mktemp` status 2, and `gsg_exec_dir` refuses then without the `TMPDIR` fallback. The one EXIT trap body is

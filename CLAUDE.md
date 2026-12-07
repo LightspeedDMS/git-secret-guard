@@ -34,6 +34,7 @@ This file is an index: each topic states what must not break and links the doc h
 ## Rules for every task
 
 - **How the work moves** (issue labels, test runs and knobs, test machines, pull requests, releases, finishing): [agents.md](docs/agents.md).
+- **The release key** (create one, add a co-maintainer, assist a maintainer's signing, rotate, remove): read [maintainers.md](docs/maintainers.md) first.
 - **Never touch the real git setup.** Each test file runs in `~/.tmp/git-secret-guard-tests.XXXXXX` (scratch `HOME`, `GIT_CONFIG_GLOBAL`,
   `GIT_CONFIG_NOSYSTEM=1`, `env -i`). The real `~/.gitconfig` sets `core.hooksPath=~/.config/git/hooks`: it must never apply, nothing
   under `~/.config/git/` is modified. `PYTHONUSERBASE` points at the real `~/.local` (pre-commit is a `pip --user` install).

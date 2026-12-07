@@ -14,6 +14,8 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
 
 ## Releases
 
+- **The release key's lifecycle** (who may sign, creating a key, adding a co-maintainer, the signing flow of an agent
+  assisting a maintainer, rotation, removing a key): [maintainers.md](maintainers.md). An agent assisting a release reads it first.
 - Feature, fix, docs, test and CI pull requests never touch `VERSION`; a release is a separate pull request that changes only `VERSION`,
   its merge commit is tagged, and a tag is never moved: [CONTRIBUTING.md#versions](../CONTRIBUTING.md#versions).
 - **A tag is a deploy.** Auto-update moves every install that follows a checkout to the newest released tag within the hour
@@ -46,8 +48,8 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
         own key file, `grep -v '^#' lib/install/allowed_signers | cut -d' ' -f3- | ssh-keygen -l -E sha256 -f -` at
         `v<x.y.z>`, equals the one in the README and in the maintainer's own record of the key, then check the tag with that
         file (`git show v<x.y.z>:lib/install/allowed_signers > <temp file>`, the same `verify-tag`).
-     4. `ssh-add -D`, then `git push origin v<x.y.z>`; check with `git ls-remote --tags origin v<x.y.z>` that the tag peels to
-        that merge commit.
+     4. `ssh-add -D`, then `git push origin v<x.y.z>`; check with `git ls-remote --tags origin 'v<x.y.z>' 'v<x.y.z>^{}'` that the
+        `^{}` line (the commit the tag peels to) is that merge commit; the tag name alone lists only the tag object.
      The push starts `.github/workflows/release.yml`, which creates the Release page of the tag (title `v<x.y.z>`, notes the description of
      the release pull request and a link to it) after checking the tag name, that the commit is on `main`, `VERSION`, the release pull
      request and that no Release exists yet. Check it: `gh run list --workflow release.yml --limit 1`, `gh release view v<x.y.z>`. When it

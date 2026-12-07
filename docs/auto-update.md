@@ -324,11 +324,12 @@ its `bin/git-secret-guard install --auto-update` themselves; `update` never acts
 
 ### Signed releases
 
-Every release tag `v<x.y.z>` is signed with the project's SSH release key (ed25519). Its public half is in the tree, in
-`lib/install/allowed_signers`; its fingerprint, `SHA256:DKB1cIwLk+isQU9zjk+Xu4vCaAgwljl91HCYw5oK7m4`, is also in the
+Every release tag `v<x.y.z>` is signed with one of the project's SSH release keys (ed25519), one per maintainer. Their
+public halves are in the tree, in `lib/install/allowed_signers`; their fingerprints, `SHA256:DKB1cIwLk+isQU9zjk+Xu4vCaAgwljl91HCYw5oK7m4`
+(jsbattig) and `SHA256:PQtGs8JfuDxv6jAI2uGF2JjAfgSbNaF4Mudl6epufJc` (juanpio), are also in the
 [README](../README.md#license-and-maintainers).
 
-To check a clone by hand, the first command prints the fingerprint of the key file (compare it with the one above), the
+To check a clone by hand, the first command prints the fingerprints of the key file (compare them with the ones above), the
 second checks a tag against it:
 
 ```

@@ -1,2 +1,3 @@
-# git-secret-guard release signing key (public); install records it, auto-update checks every release tag against the recorded copy
+# git-secret-guard release signing keys (public, one per maintainer); install records them, auto-update checks every release tag against the recorded copy
 git-secret-guard-release namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP/UdL8kEwu7YN7gppJXPf0+k/P4O4gWyLDjGwWj3zIr
+git-secret-guard-release namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDOna1C4xhgOsdq4RSGcsr4vqVtUs2L0rvv9iFaTcUht

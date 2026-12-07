@@ -132,4 +132,4 @@ The full list: [docs/scan.md#limits](docs/scan.md#limits).
 ## License and maintainers
 
 Licensed under the terms in [LICENSE](LICENSE). Maintained by [jsbattig](https://github.com/jsbattig) (Lightspeed DMS) and
-[juanpio](https://github.com/juanpio). Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in a public issue. Release tags are signed with the SSH release key `SHA256:DKB1cIwLk+isQU9zjk+Xu4vCaAgwljl91HCYw5oK7m4` ([verifying a release](docs/auto-update.md#signed-releases)).
+[juanpio](https://github.com/juanpio). Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in a public issue. Release tags are signed with an SSH release key, jsbattig's `SHA256:DKB1cIwLk+isQU9zjk+Xu4vCaAgwljl91HCYw5oK7m4` or juanpio's `SHA256:PQtGs8JfuDxv6jAI2uGF2JjAfgSbNaF4Mudl6epufJc` ([verifying a release](docs/auto-update.md#signed-releases)).

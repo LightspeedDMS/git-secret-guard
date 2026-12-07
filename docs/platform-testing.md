@@ -583,3 +583,56 @@ downloaded; the downloads ran on macOS and Windows). The machines:
 
 Result: all checks passed (Linux 22, macOS 28, Windows 24). Not covered: macOS with a desktop login (auto-update through launchd).
 
+### The released one-line installer and the upgrade from 1.5.1, v1.6.0
+
+Run by hand on 2026-12-06, not by a workflow, on the same three machines and OS versions as v1.5.0 (git 2.56.0 on Linux, 2.56.1 on
+macOS, Git for Windows 2.56.0). v1.6.0 is the first release with a signed tag ([Signed releases](auto-update.md#signed-releases)).
+Every run used fresh throwaway standard users, made for the run and removed after it, and the public GitHub release and repository
+only: no private copy, no `GSG_REPO_URL`.
+
+**A fresh install.** The README one-liners, exactly as for v1.5.0. On all three:
+
+| Check | Result |
+|---|---|
+| The one-liner's exit status and its `1.6.0 is installed` line | exit 0 |
+| The clone, the state and the installed copy | a full clone on `main` at the v1.6.0 commit, clean; the state and the installed `VERSION` say 1.6.0 |
+| Tools | trufflehog 3.99.2 and betterleaks 1.9.0 downloaded and checked against `tools.lock` (also `jq` on Windows) |
+| The release key | the public key is recorded in `allowed_signers` of the state dir, and its fingerprint (`ssh-keygen -l`) is the release key's; install printed `tag v1.6.0 at HEAD is signed by this key, a verified release` |
+| `status` and `doctor` | exit 0 |
+| A commit adding a fake secret | blocked, and the value is not printed |
+| A clean commit | passes with one line |
+| A fake secret in the commit message only | blocked by the `commit-msg` run, `commit message:<line>` |
+| The trufflehog row on macOS (#121) | `<file>:<line>`, not the temporary scan path; checked with a separate commit of a fake GitHub token, because trufflehog reports no row for a lone AWS key ID ([Limits](scan.md#limits)) |
+| Auto-update | Linux: the systemd user timer; Windows: the hourly task. macOS without a desktop login: refused before any change, then one plain install, as for v1.5.0 |
+
+**The upgrade from 1.5.1.** The bootstrap cannot pick an older release: it lands on the newest release tag of `origin/main`
+([The one-line install](install.md#the-one-line-install)). So 1.5.1 was installed the manual way: a clone of the repository with
+`main` at `v1.5.1`, tracking `origin/main` (the state the bootstrap leaves), and `bin/git-secret-guard install --auto-update` from it.
+What followed depends on the platform:
+
+- **Linux:** the timer's own service ran the update. On the first attempt the timer fired while `install` was still running (the machine
+  had been up for longer than the timer's first delay); on a repeat with a new user its service was started by hand
+  (`systemctl --user start`). Both logged `update: updated 1.5.1 -> 1.6.0`, and the update record says `result=updated`, from 1.5.1 to 1.6.0.
+- **Windows:** the task runs only while its user is logged on to the machine, and these users only connected with an SSH key, which is no
+  such logon (`schtasks /Run` reports success and nothing runs: the accepted limit in
+  [Auto-update on Windows](auto-update.md#auto-update-on-windows)). So `git-secret-guard update`, the command the task runs, ran by hand:
+  `updated 1.5.1 -> 1.6.0`, and a second run said `current`.
+- **macOS without a desktop login:** 1.5.1's `install --auto-update` is refused before any change, so 1.5.1 was installed plainly, with no
+  job, and `update` says `auto-update is off`. The upgrade such a user has instead, the public one-liner run again over the 1.5.1 install,
+  fast-forwarded the clone and printed `tag v1.6.0 at HEAD is signed by this key, a verified release`.
+
+On Linux and Windows the update was 1.5.1's own, which checks no signature; the 1.6.0 install it started from the tag export recorded the
+release key, as [Signed releases](auto-update.md#signed-releases) says. After the upgrade, on all three: the clone is at the v1.6.0
+commit; the state, the installed `VERSION` and `status` say 1.6.0; the release key is recorded; `status` and `doctor` exit 0; the timer or
+the task still exists (Linux, Windows); a fake secret is still blocked.
+
+**`uninstall`** (without `--remove-tools`, [Uninstall](install.md#uninstall)) removed, for every user, the hook config, the installed
+copy, the state with the key record, the CLI link, and what it had recorded: the timer (Linux), the task and the user `Path` entry
+(Windows), the `~/.zprofile` block (macOS). It kept the downloaded scanners and the clone, as documented; they went with the users,
+whose homes or profiles were then removed.
+
+Result: every install, upgrade, scan and uninstall check passed. One check of the test plan did not hold as written: `status` shows neither
+the release key nor whether the release was verified. The install output confirmed the verification where an install checked the tag
+(the fresh installs and the macOS one-liner upgrade); `allowed_signers` confirms only that the key was recorded. Not covered:
+macOS with a desktop login (auto-update through launchd), and the Windows task started by Task Scheduler itself.
+

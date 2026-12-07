@@ -57,7 +57,8 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
      tag, first as a dry run: `gh workflow run release.yml --ref main -f tag=v<x.y.z> -f dry_run=true`, then with `-f dry_run=false`.
      The tag stays where it is.
   7. A wrong tag is never moved, deleted or re-created: the fix is the next version.
-- **A new release key** goes into `lib/install/allowed_signers` in an ordinary pull request, the README fingerprint with it.
+- **A new release key** goes into `lib/install/allowed_signers` in an ordinary pull request, the README fingerprint with it,
+  reviewed as [maintainers.md#review-a-release-trust-change](maintainers.md#review-a-release-trust-change) says.
   That transition file lists the old **and** the new key, and the release that carries it is still signed with the **old**
   key: installs accept it with the key they recorded, then record both. The following release lists the new key only and
   is signed with it (step 3 checks it against the transition file). An install offline across them tries every newer release,
@@ -73,6 +74,8 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
   `mergeStateStatus` and the check names on its head commit before suspecting the code.
 - The tag ruleset `release tags v*` covers `refs/tags/v*`: creating, moving and deleting such a tag is blocked for everyone but the
   maintainers' team it lets through (who still never move or delete one, step 7). It does not check signatures; installs do ([install.md](auto-update.md#signed-releases)).
+- No `.github/CODEOWNERS` yet: it comes once the team `gsg-release-managers` has write access to the repository, and blocks a merge
+  only if `main` then requires code-owner review ([maintainers.md#what-enforces-it](maintainers.md#what-enforces-it)).
 - CodeQL runs as GitHub's default setup for the language `actions` (the workflows); its language is set explicitly: enabled on an
   empty repository, it detects none and never runs.
 

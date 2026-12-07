@@ -137,6 +137,8 @@ library goes there and nowhere else. `tests/project/test_quality.sh` enforces th
   ([install.md#what-install-does](install.md#what-install-does)).
 - **No value is printed**: findings name the scanner, rule, file and line ([scan.md#how-it-works](scan.md#how-it-works)).
 - **Auto-update trusts the checkout's owner and whoever can push a release tag** ([auto-update.md#trust](auto-update.md#trust)).
+  A change to the keys or the code that checks a tag is confirmed by a maintainer, never by an agent's judgment
+  ([maintainers.md#review-a-release-trust-change](maintainers.md#review-a-release-trust-change)).
 
 ## The lifecycle loops
 

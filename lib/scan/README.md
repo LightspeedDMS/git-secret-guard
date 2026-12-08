@@ -4,6 +4,9 @@ Loaded by the hook; the CLI also loads `exempt.sh` (doctor reuses its exemption 
 reminder (`report.sh`), the scanner runner (`run-scanner.sh`), the adapters (`scanners/trufflehog.sh`, `scanners/betterleaks.sh`)
 and our betterleaks rule file (`betterleaks-rule.toml`).
 
+- **LLM allow file:** `llm-allow.sh` reads HEAD's `.sensitive-info-allow` (through `exempt_head_blob`, so never the index or the work tree),
+  validates it against the rule catalogue `llm-rules.tsv`, and holds the one glob matcher, the built-in settings and skip lists and the
+  lookups the LLM step calls (allow entries, organization names, `~` descriptions). Tests: `tests/scan/test_llm_allow.sh`.
 - **May depend on:** `lib/core/` only.
 - **Hook loading:** the libraries and files of this folder that the hook reads are listed in `GSG_HOOK_LIBS` and `GSG_HOOK_FILES`
   in `core/common.sh`, relative to `lib/` (for example `scan/extract.sh`). A new hook library goes into that list and nowhere else.

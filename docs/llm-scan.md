@@ -8,7 +8,65 @@ adapter and its stand-in are built on. Each fact names where it was observed; an
 
 ## Maintainer notes
 
-Each CLI adapter has its own section here.
+Each CLI adapter has its own section here, after the runner they share.
+
+### The CLI runner
+
+`lib/scan/llm-run.sh` (hook only, after `lib/core/common.sh`, `lib/core/proc.sh` and the adapters in `lib/scan/llm-cli/`) runs
+one chunk as one job: `llm_run_chunk ADAPTER BIN BLOCK PROMPT SCHEMA JOB REG DEADLINE`. `DEADLINE` is an absolute `$SECONDS`
+of the caller's shell, and `JOB` must not exist yet. It prints exactly one line and returns 0:
+
+| Line | When |
+|---|---|
+| `valid` | the adapter found an answer object, the output is at most 1 MiB and has no duplicate key; `JOB/answer.json` holds the object |
+| `invalid-answer` | an answer object exists, but the output is over 1 MiB or repeats a key within one object (raw bytes, `llm_run_duplicate_keys`) |
+| `unavailable timeout` | the deadline came first (the group is killed), or had passed before the start or at dispatch (nothing is started) |
+| `unavailable local` | the job folder, the registry write, the CLI's start or the poll's `sleep` failed on this machine |
+| `unavailable broken` | besides the adapter's own cause: stdout or stderr reached the 16 MiB storage cap (truncated, not one document) |
+| `unavailable <cause> [<reset epoch>]` | the adapter's classification, cause `login quota rate-limit provider-down network broken` |
+| `hook-error` | an unknown adapter, an adapter function failing, a classify output other than exactly one vocabulary line plus LF, or a capture sink (`head -c` of stdout or stderr) failed |
+
+The order is fixed: deadline, a lost capture, start failure, the storage cap, adapter classification at any exit status, then the 1 MiB cap and
+duplicate keys, then extraction. The runner holds no policy (cooldowns, wording): the caller decides what each line means for the
+commit.
+
+- **Adapters** are called through `llm_run_call`, a plain `case` on registered names (`GSG_LLM_CLIS` in
+  `lib/core/llm-cli/registry.sh`). Each provides `version_ok BIN JOB REG`, `argv PROMPT SCHEMA` (fills `LLM_CLI_ARGV`), `env` (fills
+  `LLM_CLI_ENV_PASS` and `LLM_CLI_ENV_SET`), `classify OUT ERR RC` and `extract OUT ANSWER`.
+- **Process:** a launcher bash per job (`set -u`), its own process group through `proc_start_group` (on Windows, a tree
+  `taskkill /T` ends). It appends its pid to `REG` before it starts the CLI, runs the CLI in a pipeline and waits; it never
+  `exec`s, so a CLI wrapper that exits early leaves the tree root alive. A wrapper that exits while a child still holds its
+  stdout or stderr keeps the job open until the deadline (`unavailable timeout`, the child is stopped:
+  [rarity](rarities.md#llm-cli-a-wrapper-that-exits-early-with-a-child-holding-its-output)). It writes `JOB/status` (`rc N`, or `local` when the CLI
+  never started). The caller polls it in bounded 0.1 s ticks until the deadline, then always stops the group, so on Linux and
+  macOS a wrapper's leftover child is ended too
+  ([not on Windows](rarities.md#windows-a-child-left-by-an-llm-cli-wrapper-that-exits-early)). A failing poll `sleep` stops the
+  group as well and reads as `unavailable local` (on Windows a stop within the job's first second can miss processes still being
+  forked: [rarity](rarities.md#windows-an-llm-job-stopped-within-its-first-second)). The deadline is checked again right before dispatch. On Windows, a `.cmd` runs
+  through `cmd.exe /d /c`.
+- **Version check:** `llm_run_version_line BIN JOB REG` runs `BIN --version` as a job of its own, through the same launcher, group
+  and poll as a chunk (see **Environment** and **Files** below). Its environment starts empty and holds `HOME`, a private `TMPDIR`
+  (`JOB/tmp`) and `PATH` = the CLI's folder plus the system folders, nothing else; cwd `JOB/cwd`, stdin `/dev/null`, stdout
+  `JOB/out`. The whole tree is bounded by `LLM_RUN_VERSION_SECONDS` (10), so a wrapper's child holding stdout cannot extend the
+  wait, and is stopped with the group. It needs status `rc 0` and no lost capture; output over 256 bytes is refused.
+- **Environment:** the CLI starts from an empty environment (`/usr/bin/env -i`). It gets `HOME`, a private `TMPDIR` (`JOB/tmp`),
+  `PATH` = the CLI's folder plus the system folders, the adapter's set pairs and its pass-through names when set, nothing else:
+  no `GIT_*`, no exported function, and no inherited entry bash cannot hold as a variable (`EXTRA.NAME`). Only the fixed pairs
+  are on a command line; the pass-through `NAME=value` pairs go NUL-separated through a pipe on fd 3 to a small bash, which exports
+  them and runs the CLI under `env -u SHLVL` (bash's `exec` writes `SHLVL` itself). No pass-through value enters an argv, a file,
+  a log or the output, nor a trace file: every launcher stage starts without `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS` and
+  `BASH_XTRACEFD` and turns xtrace off first, and so does the feeder, even when the caller traces
+  (`test_no_pass_through_value_reaches_an_xtrace_file`). On Windows a native program also gets the names the MSYS runtime adds for it (`SYSTEMROOT`, `WINDIR`,
+  `MSYSTEM`) and, through `cmd.exe`, its own (`COMSPEC`, `PATHEXT`, `PROMPT`), all set by the platform, none inherited (Windows
+  Server 2019, Git for Windows 2.56).
+- **Files:** cwd `JOB/cwd` (empty), stdin the chunk file, stdout `JOB/out`, stderr `JOB/err`, each through `head -c` of
+  `LLM_RUN_STORE_CAP` (16 MiB), so neither file grows past it and jq never reads more. Each `head` sink's exit status is
+  checked apart from the CLI's (stopping at the cap is no failure): a failed sink (write error, file-size limit, disk full)
+  writes `JOB/capture-failed` and the line is `hook-error`, never `valid`, with no answer file. If that marker cannot be
+  written either, the launcher writes no status and the line is `unavailable broken`, still never `valid`. The answer is written to
+  `JOB/answer.part` and renamed to `JOB/answer.json` only when complete.
+- Tests: `tests/scan/test_llm_run.sh`, `tests/scan/test_llm_run_process.sh`, `tests/scan/test_llm_cli_claude.sh`, all with the
+  `claude` stand-in.
 
 ### Answer checker
 
@@ -71,8 +129,8 @@ npm, Homebrew and the Windows `.cmd` forms were not installed anywhere ([install
 - **An unknown `--effort` is not an error.** Valid: `low`, `medium`, `high`, `xhigh`, `max`. Anything else prints
   `Warning: Unknown --effort value '<v>' — ignoring it and using the default effort. ...` on stderr and answers normally with exit 0
   (Linux, Windows, macOS, 2.1.339). The envelope does not report the effort used. Known limit, accepted: `low` was valid in every
-  version checked; the [version gate](#version-check) admits only checked versions, so a later build that might drop `low`
-  (it would show only that warning) is not admitted until it is checked.
+  version checked. The [version gate](#version-check) is a minimum version, so a later build that dropped `low` would still be
+  admitted; it would show only that warning and answer at the default effort (slower, more expensive, still a valid scan).
 - Four isolated runs in parallel all answered (Linux).
 
 #### The envelope
@@ -86,7 +144,8 @@ npm, Homebrew and the Windows `.cmd` forms were not installed anywhere ([install
   `fast_mode_state`, `fast_mode_disabled_reason` (`session_id` and `uuid` were present too, and removed from the saved copies). In
   some only: `result` (missing after SIGINT), `api_error_status` (missing after SIGINT), `api_error` (not logged in),
   `api_error_type` (unknown model), `errors` (SIGINT), `structured_output`, `credential_expires_at`, timing fields (`ttft_ms`,
-  `time_to_request_ms`, ...). The runner reads only `is_error`, `api_error` and `structured_output`; a stand-in drops the fields
+  `time_to_request_ms`, ...). The fields the adapter reads and the causes they map to:
+  [What the adapter reads](#engine-health-limits-outages-expired-login); a stand-in drops the fields
   marked missing in the cases named.
 - **`structured_output` is a top-level key, present only when the CLI accepted an object for the schema**; otherwise the key is
   absent (not `null`). On success `result` repeats the answer as a JSON string, so the envelope grows about twice as fast as the
@@ -137,14 +196,17 @@ Nothing real was exhausted.
 - Every case: `is_error` true, `subtype` `success`, `terminal_reason` `api_error`, stderr empty, and **no `api_error` key** (it
   appeared only for `no_credential`). The real API adds `api_error_origin` (`first_party`). Before its first request the CLI sent
   one `HEAD /api/hello` to the stand-in in every run.
-- **The runner needs no new field:** `is_error` is true in every case, so each is already unscanned under the fields it reads
-  (`is_error`, `api_error`, `structured_output`). Whether `api_error_status`, `api_error_type` or `result` is used to name a
-  cause (for a cooldown) is for the failure model; the credit case shares `invalid_request_error` with many request errors, and
-  only its `result` text tells it apart. The real 401 shows an invalid token only; an expired one was not tested.
+- **What the adapter reads (decided, T3b):** `is_error`, `api_error`, `api_error_status`, `api_error_type` and whether
+  `structured_output` is an object; never `result` or the answer, which the model writes. `no_credential`, 401 or
+  `authentication_error` = `unavailable login`; 429 or `rate_limit_error` = `unavailable rate-limit` (no field tells a usage limit
+  from a rate limit, so `quota` is never named); `overloaded_error` or any 5xx = `unavailable provider-down`; every other engine
+  error, the 400 credit case included (only its `result` text tells it apart), = `unavailable broken`. The real 401 shows an
+  invalid token only; an expired one was not tested.
 - **Retries:** with the default, the 429, 529 and API-key 401 runs made 11 requests, the later ones about 36 s apart (one 429 run:
   requests at 0.4, 1.6, 2.7, 4.9, 9.0, 18.6, 37.6, 73.7, 110.7, 142.9 and 181.0 s); in these runs a 60 s deadline would have met
   the call still retrying. `CLAUDE_CODE_MAX_RETRIES=1` made two requests (429). The variable cuts the number of requests; it does
-  not bound the time, so the runner's deadline stays. A candidate for `LLM_CLI_ENV_SET`, not decided here.
+  not bound the time, so the runner's deadline stays. **Decided (T3b):** `LLM_CLI_ENV_SET` sets `CLAUDE_CODE_MAX_RETRIES=0`, so a
+  429, 529 or 401 ends after one request instead of retrying past the deadline.
 - **No reset time** reaches the envelope in any case, not even when the 429 carried `anthropic-ratelimit-unified-reset`.
 - **Only documented** (strings in the 2.1.339 binary, not run): `api_error_type` is the response body's `error.type`, copied when
   it is a plain identifier, and after the retries of a 529 it is the type of the last response; `API_TIMEOUT_MS` and
@@ -173,9 +235,11 @@ Nothing real was exhausted.
   the login keychain is locked (`security show-keychain-info` answers "User interaction is not allowed") and, without the token, the
   CLI answers `no_credential`, with the allow-list and with the full inherited environment alike. With `CLAUDE_CODE_OAUTH_TOKEN`:
   `HOME`, `TMPDIR`, `PATH=/usr/bin:/bin` and the token answered; so did adding `USER` and `LOGNAME`, and two reruns with the token
-  and without `PATH` (`HOME`, `TMPDIR`, token) or without `TMPDIR` (`HOME`, `PATH`, token). **Unverified:** whether the isolated run without the token, under the allow-list, reaches the keychain login in a desktop session
-  (a terminal or a GUI client), and which variables (`USER`, `LOGNAME`, `__CF_USER_TEXT_ENCODING`) it needs there: unverified,
-  pending the maintainer's desktop run.
+  and without `PATH` (`HOME`, `TMPDIR`, token) or without `TMPDIR` (`HOME`, `PATH`, token). **Desktop session (the maintainer's run):** without the token, under the
+  allow-list (which holds neither `LOGNAME` nor `__CF_USER_TEXT_ENCODING`), the isolated run reaches the keychain login when `USER`
+  is set and fails without it; hence the `USER` decision below.
+- **Decided (T3b): `USER` is passed through when set.** The maintainer's desktop run showed that the keychain login on a macOS
+  desktop fails without it. Elsewhere it is harmless.
 - **Decided: the child's environment sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`**, a value the runner sets, never one inherited
   ([why](#isolation)). Honoured on Linux (2.1.339, 2.1.336), Windows (2.1.339) and macOS (2.1.339).
 - **Decided: `CLAUDE_CODE_OAUTH_TOKEN` is passed through when set** (the headless login of `claude setup-token`, "Set up a
@@ -184,11 +248,15 @@ Nothing real was exhausted.
   folder; the CLI then wrote `.claude.json`, `.claude/backups/`, `.claude/plugins/store/`, `.claude/policy-limits.json*`,
   `.claude/remote-settings.json*` and `.claude/sessions/` into that folder. Not checked on Linux or Windows (no token there).
   `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` also exists in the binary; not adopted.
-- **Deliberately left out by #132's allow-list** (every other CLI or API override is removed): `CLAUDE_CONFIG_DIR`, API-key and
-  cloud-provider login variables, proxy and CA variables (`HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`). Possible consequence,
-  not tested per variable: a user who logs in only through one of them gets `no_credential` (unscanned), and one behind a mandatory
-  proxy may get no answer before the deadline (unscanned). What was tested: `CLAUDE_CONFIG_DIR` to an empty folder gives
-  `no_credential`, and a closed proxy port gives no output for at least 150 s (Linux).
+- **Decided (T3b): also passed through when set:** `ANTHROPIC_API_KEY` and `CLAUDE_CONFIG_DIR` (a login kept there), the proxy
+  variables `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and their lower-case forms, and the CA variables `NODE_EXTRA_CA_CERTS`,
+  `SSL_CERT_FILE`, `SSL_CERT_DIR` (a mandatory proxy or company CA). The full list is `LLM_CLI_ENV_PASS` in
+  `lib/scan/llm-cli/claude.sh`. As with the token, values are never logged, printed or put in argv. Tested before the decision:
+  `CLAUDE_CONFIG_DIR` to an empty folder gives `no_credential`; a closed proxy port gives no output for at least 150 s (Linux),
+  which the runner's deadline ends.
+- **Unsupported: Bedrock, Vertex and gateway logins.** `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `ANTHROPIC_BASE_URL`,
+  `ANTHROPIC_AUTH_TOKEN` and every other CLI or API override stay out. A user who logs in only that way gets `no_credential`,
+  which fails open: `unavailable login`, the commit unscanned by this step.
 
 #### Install forms and the child `PATH`
 
@@ -271,13 +339,19 @@ evidence of persistence was found within these limits.
 
 `<cli> --version` prints `<x.y.z> (Claude Code)` and a newline with exit 0 (Linux 2.1.336, 2.1.337, 2.1.339; Windows and macOS
 2.1.339, under `env -i PATH=/usr/bin`; macOS also with `HOME` pointing to an empty folder). On Linux (2.1.339) it took about 45 ms,
-made no network connection, started no process, wrote no file under `HOME`, and worked with a `HOME` that does not exist. #132 has
-the version gate pin the versions checked here: **2.1.336** and **2.1.339** were checked for behaviour (2.1.337 for `--version`
-output only); any other version is treated as unavailable. Isolation and effort behaviour were observed only on these versions.
+made no network connection, started no process, wrote no file under `HOME`, and worked with a `HOME` that does not exist.
+**2.1.336** and **2.1.339** were checked for behaviour (2.1.337 for `--version` output only).
+
+**Decided (T3b): the gate is a minimum version, 2.1.336,** not a pin of the checked versions (the CLI updates almost daily).
+`llm_cli_claude_version_ok` runs `<cli> --version` through the runner's version check ([The CLI runner](#the-cli-runner): an
+empty environment plus `HOME`, a private `TMPDIR` and the child `PATH`, cwd `JOB/cwd`), bounded by `LLM_RUN_VERSION_SECONDS`
+(10 s) and 256 bytes, with no network. The line must be exactly `<x.y.z> (Claude Code)`. Anything
+else, an older version, a failure or a hang is refused with `version <x.y.z> not supported` or `version unknown not supported`.
+Isolation and effort behaviour were observed only on the checked versions: a later version that changes them is a known risk.
 
 #### macOS
 
 Observed on macOS 12 x86_64, 2.1.339 (native installer, `~/.local/bin/claude` linked to `~/.local/share/claude/versions/2.1.339`,
 Mach-O), from ssh, with the login of `CLAUDE_CODE_OAUTH_TOKEN` (the keychain login is unreachable from ssh, [login](#environment-and-login)).
 Results are in the sections above. Not run on macOS: the project `CLAUDE.md` and skill canaries, a system-call trace, the
-unmeetable-schema and dead-proxy cases, and any run from a desktop terminal or GUI client relying on the keychain login (desktop keychain access: unverified, pending the maintainer's desktop run).
+unmeetable-schema and dead-proxy cases, and any run from a desktop terminal or GUI client relying on the keychain login (the maintainer's desktop run settled the keychain login, see [login](#environment-and-login)).

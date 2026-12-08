@@ -90,8 +90,11 @@ test_lfs 260 27
 test_lifecycle_e2e - 17
 test_llm_allow - 4
 test_llm_catalogue - 0
+test_llm_cli_claude - 5
 test_llm_locate - 2
 test_llm_payload - 4
+test_llm_run - 9
+test_llm_run_process - 5
 test_llm_verdict - 3
 test_mac_runner - 0
 test_macos 315 21

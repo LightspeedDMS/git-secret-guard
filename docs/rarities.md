@@ -197,3 +197,43 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **If hit.** The checker errs toward blocking. The commit is blocked as an invalid answer even when the value occurs in
   the cited row.
 - **Possible fix.** Align the wire encoding and the answer check for these characters.
+
+## Windows: a child left by an LLM CLI wrapper that exits early
+
+- **What.** The LLM scan's runner stops each job's whole process tree after the job ends. On Windows there are no process
+  groups: a CLI wrapper that starts a background child and exits leaves that child outside the tree the stop walks, so it keeps
+  running (seen on the Windows test machine, `test_a_wrapper_that_exits_early_leaves_no_child_behind`). Linux and macOS stop it
+  through the job's process group.
+- **Why rare.** The supported installs do not do this: the native `claude.exe` starts only `ps`, and a `.cmd` shim waits for
+  the program it starts. It needs a hand-written wrapper that backgrounds a child.
+- **If hit.** The scan result is unaffected (the job's output is complete when it ends). The leftover child runs until it exits
+  by itself.
+- **Possible fix.** A Windows job object around each job, which bash cannot create without a helper program.
+
+## LLM CLI: a wrapper that exits early with a child holding its output
+
+- **What.** The runner captures the CLI's stdout and stderr through pipes, and a job ends only when every writer of those pipes
+  has closed them. A CLI wrapper that prints a complete answer and exits while a background child still holds stdout or stderr
+  keeps the job open until its deadline: the chunk ends as `unavailable timeout`, and the child is stopped with the job's group
+  on Linux and macOS (seen in review on Linux); on Windows it can escape the stop
+  ([Windows: a child left by an LLM CLI wrapper that exits early](#windows-a-child-left-by-an-llm-cli-wrapper-that-exits-early)). The same wrapper with the child's streams redirected ends at once as `valid`.
+- **Why rare.** The supported installs do not do this: the native `claude` and `claude.exe` and the `.cmd` shim leave no child
+  on those streams. It needs a hand-written wrapper that backgrounds a helper without redirecting its output.
+- **If hit.** The chunk is unavailable, never a pass, and the scan reports it like any other timeout. Redirect the helper's
+  streams in the wrapper (`helper >/dev/null 2>&1 &`).
+- **Possible fix.** Observe the CLI's own exit apart from the end of its output, and keep what was captured during a bounded
+  cleanup of the leftover writers.
+
+## Windows: an LLM job stopped within its first second
+
+- **What.** On Windows the runner stops a job by walking its process tree once (no process groups). A job's tree takes about a
+  second to form (each fork of the launcher, its pipeline and the CLI's bash is slow under Cygwin). A stop in that window misses
+  the processes forked after the walk; they keep running with the job folder as their cwd (seen on the Windows test machine,
+  `test_a_failing_poll_sleep_stops_the_job_as_unavailable_local`, whose `sleep` fails on the first tick). Linux and macOS stop
+  them through the job's process group.
+- **Why rare.** It takes a stop right after dispatch: the poll's `sleep` failing (a broken system), or a deadline ending within
+  a second of the start. The runner checks the deadline right before dispatch, and a stop after the tree has formed (a normal
+  deadline kill) reaches every process.
+- **If hit.** The job's line is still right (`unavailable local` or `unavailable timeout`). The leftover processes run until the
+  CLI exits by itself, and the job folder stays busy until then.
+- **Possible fix.** The caller dispatches no chunk with less than about 2 s left; or a Windows job object around each job.

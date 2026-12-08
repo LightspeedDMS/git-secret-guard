@@ -705,6 +705,20 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   The awk unquotes C-quoted names, refuses `..`, `.`, empty components and absolute paths (exit 2), and dies on a hunk
   line that is not `+ - space \` or a diff that ends early. Its stderr goes through `_extract_clean_stderr` and its status
   comes from `PIPESTATUS` (`test_an_extraction_write_failure_blocks_with_a_message_about_extraction_and_keeps_the_awk_line`).
+- **LLM payload preparation** reuses the extraction parser and the staged LFS pointer check. Payload mode writes its records to
+  the private file named by `GSG_EXTRACT_PAYLOAD_ROWS` and leaves stdout empty. The offline context scope keeps the staged line numbers
+  of whole hunks that supply additions. macOS awk stops reading a row at its first NUL. The payload patch reader escapes percent and NUL
+  before awk reads it. Git for Windows uses binary mode for this step to preserve CRLF. The context writer restores both escaped bytes,
+  and the wire renderer restores percent and emits one `?` per NUL.
+  This preserves the original scanner input and keeps chunk limits based on wire bytes. On macOS and Windows the context phase
+  lists paths changed by the wire transform in `local-failed` before opening a scope file. This covers invalid UTF-8 names, which
+  APFS refuses, and ASCII controls other than tab. Windows also withholds context for paths with Windows-specific unsafe
+  components. The renderer still sends eligible added rows for those paths. The scope writer checks for an existing destination
+  to catch filesystem aliases, including names that normalize to the same path. The caller lists every line in each finding
+  range in HITS and lists the path in FAILED when the end line is unknown. Malformed HITS, nonpositive or noninteger coordinates,
+  and hit paths absent from the context scope abort rendering
+  before it writes any block. A hit on an added row of a known file leaves the addition unchanged. A positive line outside the indexed
+  rows of a known file withholds that file's context. See [the scan libraries](../lib/scan/README.md).
 - **Private-key frames (#106).** `staged_diff` requests full object IDs. `extract.awk:flush_files` uses `git grep`
   on batches of up to 64 staged blob IDs for edited text files. The extractor streams added text to disk and records
   added line ranges for edited files in private scratch files. `restore_key_frames` reads matching staged blobs

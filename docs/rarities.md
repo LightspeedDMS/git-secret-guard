@@ -89,6 +89,14 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   bound, for the update lock's holder to exit, as #104 does for the systemd service with `systemctl --user stop`; add a race test
   like `test_uninstall_stops_a_service_run_the_timer_just_started`.
 
+## macOS: a staged name contains invalid UTF-8 bytes
+
+- **What.** Git can store a path with invalid UTF-8 in a tree. The LLM payload's offline context uses the staged name for the
+  scanner input file, and APFS can refuse to create that file. See [LLM payload preparation](scan.md#maintainer-notes).
+- **Why rare.** The bytes cannot be staged from a regular file on the affected volume. The tree has to come from another
+  filesystem or be made directly with Git plumbing.
+- **If hit.** On macOS the payload withholds context for the path before opening a scope file. Its added rows are still sent.
+
 ## Doctor: a failed config comparison silences the hook's reminder
 
 - **What.** Before a `--recheck`, doctor compares the current global git config selection (`GIT_CONFIG_GLOBAL`) with the one

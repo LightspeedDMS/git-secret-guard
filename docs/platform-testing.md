@@ -156,7 +156,11 @@ The gitup tests that build the signed stand-in (a certificate with a key) skip w
   `lib/integrations/smartgit/smartgit.sh`, `lib/gitup/gitup_apt.sh`, `gitup_source.sh`, `gitup_takeover.sh`) are not run by it. `tests/scan/test_awk_portability.sh` runs the programs it covers under each interpreter that is
   installed and compares mawk with gawk when both are (the platform test installs both; on a machine with one of them the other tests skip with
   a reason). The corpus includes odd file names, `++`/`--`/`@@` lookalike lines, a 25000-line file, a 200000-character line, backslashes,
-  malformed diffs, and numeric edge cases (9 against 10, a 3 GB file against a 2 GiB bound).
+  malformed diffs, and numeric edge cases (9 against 10, a 3 GB file against a 2 GiB bound). Separate cases run payload mode in
+  `lib/scan/extract.awk` and `lib/scan/llm-payload.awk` on each available gawk, mawk and macOS awk. They check file-only extraction, rows above 8 KiB
+  and 100 KiB, and whole-row overlap after the chunk boundary. When gawk is available, they compare complete rendered chunks and
+  wire literals byte for byte with the other interpreters. The fixtures include NUL in a staged row, tabs, other ASCII controls,
+  invalid UTF-8 and valid multibyte characters.
 - **Checked and found identical:** `realpath -m`, `stat`, `sha256sum`, `setsid`, `timeout --foreground`, `mktemp --suffix`,
   `tar`, `sed -E`, coreutils 9.4, bash 5.2, and dash as `/bin/sh` (the hook and the CLI use no `sh -c`; the test stand-ins use `#!/bin/sh`).
   The backup-bounds walk uses `find -printf` on Linux, unchanged by the macOS work (the macOS size source only runs where `find` has no `-printf`).

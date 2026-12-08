@@ -2,9 +2,11 @@
 
 Tests of the hook and of `lib/scan/`: extraction of the added lines, exemptions, the two scanner adapters, the commit message scan,
 the coverage reminder, Git LFS pointers, coexistence with other hooks, signals, the PII rules, the credential rules (with the AI vendor keys) and the bypass catalog. The `*_real.sh`
-files run the pinned scanners; the others use the stand-ins of `tests/stubs/`. `test_llm_allow.sh` is the exception: a library test of the
+files run the pinned scanners. Hook tests without the pinned scanners use the stand-ins of `tests/stubs/`. `test_llm_allow.sh` is a library test of the
 `.sensitive-info-allow` parser and glob matcher (`lib/scan/llm-allow.sh`), which it loads into a plain bash, using a sandboxed git
 repository for the HEAD-only cases and no scanner or stand-in.
+`test_llm_payload.sh` also runs without scanners or stand-ins. It builds C3 payloads from sandboxed Git trees and supplies
+context hit coordinates directly to exercise withholding, citations, and chunk boundaries.
 
 - **Covers:** `hooks/secret-scan`, `lib/scan/`, and `lib/core/` as the hook loads it.
   [test_llm_catalogue.sh](test_llm_catalogue.sh) checks the benchmark prompt, rule catalogue and output schema against contracts C1 and C4.

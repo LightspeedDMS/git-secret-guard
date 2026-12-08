@@ -5,6 +5,7 @@ the coverage reminder, Git LFS pointers, coexistence with other hooks, signals, 
 files run the pinned scanners; the others use the stand-ins of `tests/stubs/`.
 
 - **Covers:** `hooks/secret-scan`, `lib/scan/`, and `lib/core/` as the hook loads it.
+  [test_llm_catalogue.sh](test_llm_catalogue.sh) checks the benchmark prompt, rule catalogue and output schema against contracts C1 and C4.
 - **Helpers owned:** `guidance_helpers.sh` (reads the marker and the fingerprint the hook printed, loaded by the real-scanner files that apply
   the block guidance of #3; `test_guidance.sh` pins its text with stand-ins) and `catalog_helpers.sh` (the catalog's results table, the
   real-tool setup and the block assertions, loaded by `test_bypass_catalog.sh` and `test_bypass_formats_real.sh`), `message_helpers.sh`

@@ -1,0 +1,256 @@
+# The LLM scan
+
+The LLM scan (story #132) checks a commit's staged changes with an LLM command-line tool (the Claude Code adapter first) for
+sensitive information that has no fixed pattern: internal hostnames, addresses, names of people and similar. It is being built;
+what is sent and to whom, the switch, the repository opt-out, the timeout and the failure classes are documented here when the
+feature lands. For now this page holds the maintainer notes: facts about each supported CLI, observed on real installs, that its
+adapter and its stand-in are built on. Each fact names where it was observed; anything not listed as observed is not established.
+
+## Maintainer notes
+
+Each CLI adapter has its own section here.
+
+### Claude Code adapter
+
+"Isolated run" means the command line of #132 (`-p --model sonnet --effort low --tools "" --setting-sources "" --strict-mcp-config
+--disable-slash-commands --no-session-persistence --output-format json --system-prompt-file <file> --json-schema <schema>`), a
+3-line synthetic diff on stdin, from an empty private folder, under `env -i` with only the variables named. The probes used a
+small findings-only schema, not the shipped C4 schema: how the CLI handles the shipped schema is still to be checked.
+
+#### Where it was checked
+
+| Platform | Install form | Version | What was run |
+|---|---|---|---|
+| Linux x86_64 (Rocky 9) | native installer | 2.1.339 | flags, envelope cases, signals, environment, system-call traces, isolation, persistence |
+| Linux x86_64 | native installer | 2.1.336 | baseline isolated run, not logged in, auto-memory canary with and without the switch, persistence (small input) |
+| Linux x86_64 | native installer | 2.1.337 | `--version` output only |
+| Windows Server 2019, Git for Windows 2.56 bash | native installer | 2.1.339 | baseline, environment reduction, not logged in, unknown model and effort, TERM/KILL/INT, project hook, MCP, skill and auto-memory canaries, persistence |
+| macOS 12 x86_64 | native installer, login by `CLAUDE_CODE_OAUTH_TOKEN` | 2.1.339 | baseline, environment reduction, token with `HOME` elsewhere, not logged in, unknown model and effort, TERM/KILL/INT/HUP, child-process poll, project hook, MCP and auto-memory canaries, persistence ([macOS](#macos)) |
+
+npm, Homebrew and the Windows `.cmd` forms were not installed anywhere ([install forms](#install-forms-and-the-child-path)).
+
+#### Command line
+
+- Every flag of the isolated run is accepted by 2.1.336 and 2.1.339 (Linux) and 2.1.339 (Windows, macOS). `--setting-sources ""`
+  (empty) is accepted. Never `--bare`: it ignores the OAuth login.
+- **`--json-schema` takes the schema text, not a path.** A path fails with `Error: --json-schema is not valid JSON`, exit 1, nothing
+  on stdout; so does invalid JSON (Linux). Decided: the runner passes the shipped `lib/scan/llm-schema.json`'s content inline as one
+  argument (it holds no per-commit data).
+- `--system-prompt-file` that does not exist: `Error: System prompt file not found: <path>` on stderr, exit 1, nothing on stdout
+  (Linux).
+- `--model sonnet` is an alias the CLI resolves itself (2.1.339: `claude-sonnet-5-5`, the key of `modelUsage`). An unknown model:
+  exit 1, `is_error` true, `api_error_status` 404, stderr `[claude-code:unrecognized_model] {...}` (Linux, Windows, macOS);
+  `api_error_type` `not_found_error` (Linux).
+- **An unknown `--effort` is not an error.** Valid: `low`, `medium`, `high`, `xhigh`, `max`. Anything else prints
+  `Warning: Unknown --effort value '<v>' — ignoring it and using the default effort. ...` on stderr and answers normally with exit 0
+  (Linux, Windows, macOS, 2.1.339). The envelope does not report the effort used. Known limit, accepted: `low` was valid in every
+  version checked; the [version gate](#version-check) admits only checked versions, so a later build that might drop `low`
+  (it would show only that warning) is not admitted until it is checked.
+- Four isolated runs in parallel all answered (Linux).
+
+#### The envelope
+
+- When stdout held anything, it was one line, one JSON object and a newline (Linux, Windows, macOS); the runner still accepts
+  exactly one JSON document, as #132 requires. stderr was empty on success,
+  except for the unknown-effort warning above.
+- **The field list is what the recorded envelopes held, not a contract.** In every saved envelope: `type` (`result`), `subtype`,
+  `is_error`, `terminal_reason`, `stop_reason`, `num_turns`, `usage`, `modelUsage`, `total_cost_usd`, `duration_ms`,
+  `duration_api_ms`, `permission_denials`, `subagent_stats`, `safety_stops`, `queued_turn_count`, `result_index`,
+  `fast_mode_state`, `fast_mode_disabled_reason` (`session_id` and `uuid` were present too, and removed from the saved copies). In
+  some only: `result` (missing after SIGINT), `api_error_status` (missing after SIGINT), `api_error` (not logged in),
+  `api_error_type` (unknown model), `errors` (SIGINT), `structured_output`, `credential_expires_at`, timing fields (`ttft_ms`,
+  `time_to_request_ms`, ...). The runner reads only `is_error`, `api_error` and `structured_output`; a stand-in drops the fields
+  marked missing in the cases named.
+- **`structured_output` is a top-level key, present only when the CLI accepted an object for the schema**; otherwise the key is
+  absent (not `null`). On success `result` repeats the answer as a JSON string, so the envelope grows about twice as fast as the
+  answer: the 1 MiB cap applies to the stdout bytes as received.
+- **`subtype` is `success` even when `is_error` is true** (not logged in, unknown model): never judge by `subtype`.
+- The same key names repeat in different nested objects (`type`, `input_tokens`, `cache_creation`, ...): a duplicate-key check must
+  compare keys within one object only. No key repeated inside one object in the five saved envelopes.
+
+| Case (where observed) | Exit | stdout | Signal in the envelope |
+|---|---|---|---|
+| success (Linux, Windows, macOS) | 0 | envelope | `is_error` false, `structured_output` object |
+| schema the answer cannot meet (Linux) | 0 | envelope | `is_error` false, `subtype` `success`, no `structured_output`, `result` is prose (the model retried and gave up) |
+| not logged in (Linux, Windows, macOS) | 1 | envelope | `is_error` true, `api_error` `no_credential`, `result` `Not logged in · Please run /login`, stderr empty |
+| unknown model (Linux, Windows, macOS) | 1 | envelope | `is_error` true, `api_error_status` 404 |
+| SIGINT (Linux, macOS) | 0 | envelope | `is_error` true, `subtype` `error_during_execution`, `terminal_reason` `aborted_streaming`, no `result` |
+| SIGINT (Windows, Git Bash `kill -INT` at 1 s) | 130 | a complete success envelope | none: the exit status and the envelope disagree |
+| SIGTERM / SIGKILL / SIGHUP (Linux, macOS) | 143 / 137 / 129 | empty | none |
+| SIGTERM / SIGKILL (Windows) | 143 / 137 | empty | none; no `claude.exe` left afterwards |
+| unreachable proxy (Linux, `HTTPS_PROXY` to a closed port) | — | empty | no output and still running at 150 s, when the probe killed it |
+| `--json-schema` not JSON, prompt file missing (Linux) | 1 | empty | stderr `Error: ...` |
+
+A runner that stops the CLI records that it did; the exit status alone does not say so (SIGINT gave 0 on Linux and macOS).
+
+#### Not logged in
+
+The signal observed is `api_error` = `no_credential` with `is_error` true (exit 1, no stderr): Linux 2.1.339 and 2.1.336, Windows
+2.1.339 (before the login existed, and with `HOME` and `USERPROFILE` pointing to an empty folder), macOS 2.1.339 (from ssh without
+the token, with the real or an empty `HOME`). The `result` text is meant for people and may change. On Linux, `CLAUDE_CONFIG_DIR`
+pointing to a folder without a login gives the same.
+
+#### Engine health: limits, outages, expired login
+
+How the CLI reports problems with the service rather than with the commit. The outcome each gets (#132: these fail open with a
+warning) is decided by #132's failure model; these are the signals observed. Linux 2.1.339, one run per row: against a local
+stand-in API on `127.0.0.1` (through `ANTHROPIC_BASE_URL` with a fake API key, probe only; the runner removes that variable)
+answering every request with one scripted error, and against the real API with a fake OAuth token of the real token's shape.
+Nothing real was exhausted.
+
+| Case | Exit | `api_error_status` | `api_error_type` | `result` (for people; may change) | Default retries | `CLAUDE_CODE_MAX_RETRIES=0` |
+|---|---|---|---|---|---|---|
+| 429 rate limit | 1 | 429 | `rate_limit_error` | `API Error: Request rejected (429) · <server message>` | 11 requests, 181 s | 1 request, 1 s |
+| 429 usage limit, with `anthropic-ratelimit-unified-status: rejected` and a reset header | 1 | 429 | `rate_limit_error` | as above | 11 requests, 182 s | 1 request, 1 s |
+| 529 overloaded | 1 | 529 | `overloaded_error` | `API Error: 529 Overloaded. This is a server-side issue, usually temporary ...` | 11 requests, 180 s | 1 request, 1 s |
+| 400 credit balance too low | 1 | 400 | `invalid_request_error` | `Credit balance is too low` | 1 request, 1 s | 1 request, 1 s |
+| 401 with an API key | 1 | 401 | `authentication_error` | `Invalid API key · Fix external API key` | 11 requests, 183 s | 1 request, 1 s |
+| 401, real API, invalid OAuth token | 1 | 401 | `authentication_error` | `Failed to authenticate. API Error: 401 OAuth access token is invalid.` | ended in 3 s (requests not observable) | ended in 2 s |
+
+- Every case: `is_error` true, `subtype` `success`, `terminal_reason` `api_error`, stderr empty, and **no `api_error` key** (it
+  appeared only for `no_credential`). The real API adds `api_error_origin` (`first_party`). Before its first request the CLI sent
+  one `HEAD /api/hello` to the stand-in in every run.
+- **The runner needs no new field:** `is_error` is true in every case, so each is already unscanned under the fields it reads
+  (`is_error`, `api_error`, `structured_output`). Whether `api_error_status`, `api_error_type` or `result` is used to name a
+  cause (for a cooldown) is for the failure model; the credit case shares `invalid_request_error` with many request errors, and
+  only its `result` text tells it apart. The real 401 shows an invalid token only; an expired one was not tested.
+- **Retries:** with the default, the 429, 529 and API-key 401 runs made 11 requests, the later ones about 36 s apart (one 429 run:
+  requests at 0.4, 1.6, 2.7, 4.9, 9.0, 18.6, 37.6, 73.7, 110.7, 142.9 and 181.0 s); in these runs a 60 s deadline would have met
+  the call still retrying. `CLAUDE_CODE_MAX_RETRIES=1` made two requests (429). The variable cuts the number of requests; it does
+  not bound the time, so the runner's deadline stays. A candidate for `LLM_CLI_ENV_SET`, not decided here.
+- **No reset time** reaches the envelope in any case, not even when the 429 carried `anthropic-ratelimit-unified-reset`.
+- **Only documented** (strings in the 2.1.339 binary, not run): `api_error_type` is the response body's `error.type`, copied when
+  it is a plain identifier, and after the retries of a 529 it is the type of the last response; `API_TIMEOUT_MS` and
+  `CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS` raise the CLI's waits for a slow API or gateway; messages for out-of-credits and usage
+  limits exist ("Credit balance is too low", "You've hit your usage limit", "out of usage credits", ...); an
+  `anthropic-ratelimit-unified-reset` header is read for the CLI's own display.
+- **An empty stdin is refused** at once: `Error: Input must be provided either through stdin or as a prompt argument
+  when using --print` on stderr, exit 1, nothing on stdout.
+
+#### Environment and login
+
+- **Linux (2.1.339):** `HOME`, `TMPDIR` and `PATH=/usr/bin:/bin` are enough; an empty `PATH` worked too. The login is
+  `$HOME/.claude/.credentials.json` with `$HOME/.claude.json`, found through `HOME`. `CLAUDE_CONFIG_DIR` moves the whole folder,
+  the login included.
+- **Windows (2.1.339), tested recipe:** from Git Bash, `env -i HOME=<home> USERPROFILE=<profile> SYSTEMROOT=<windows dir>
+  TMPDIR=<private dir> TEMP=<private dir, C:\ form> TMP=<same> PATH=<CLI dir>:/usr/bin:/c/Windows/System32 <claude.exe> <flags>
+  --system-prompt-file <C:\ form>`, answered. The reduction probes dropped one variable at a time (`SYSTEMROOT` included: the MSYS
+  runtime adds it back, see below), then kept only `HOME` plus `SYSTEMROOT`, or only `USERPROFILE` plus `SYSTEMROOT`: each answered. They show which variables the login needs, nothing more; where the CLI
+  writes its temporary files when `TEMP`, `TMP` and `TMPDIR` are dropped was not checked.
+  - The Git Bash `env -i` is not empty for a native program: the MSYS runtime adds `COMSPEC`, `MSYSTEM`, `PATHEXT`, `PROMPT`,
+    `SYSTEMROOT`, `WINDIR` and `PATH` (converted) to the child.
+  - With neither `HOME` nor `USERPROFILE` set, the CLI still found the login (probably from the account's profile folder; the
+    mechanism was not traced). Both pointing to another folder do override it (that is how "not logged in" was produced). The
+    login is `%USERPROFILE%\.claude\.credentials.json`.
+- **macOS (2.1.339):** the interactive login is a keychain item, not a file (no `~/.claude/.credentials.json`). From an ssh session
+  the login keychain is locked (`security show-keychain-info` answers "User interaction is not allowed") and, without the token, the
+  CLI answers `no_credential`, with the allow-list and with the full inherited environment alike. With `CLAUDE_CODE_OAUTH_TOKEN`:
+  `HOME`, `TMPDIR`, `PATH=/usr/bin:/bin` and the token answered; so did adding `USER` and `LOGNAME`, and two reruns with the token
+  and without `PATH` (`HOME`, `TMPDIR`, token) or without `TMPDIR` (`HOME`, `PATH`, token). **Unverified:** whether the isolated run without the token, under the allow-list, reaches the keychain login in a desktop session
+  (a terminal or a GUI client), and which variables (`USER`, `LOGNAME`, `__CF_USER_TEXT_ENCODING`) it needs there: unverified,
+  pending the maintainer's desktop run.
+- **Decided: the child's environment sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`**, a value the runner sets, never one inherited
+  ([why](#isolation)). Honoured on Linux (2.1.339, 2.1.336), Windows (2.1.339) and macOS (2.1.339).
+- **Decided: `CLAUDE_CODE_OAUTH_TOKEN` is passed through when set** (the headless login of `claude setup-token`, "Set up a
+  long-lived authentication token (requires Claude subscription)"; the help does not name the variable, the binary reads it). The
+  runner never logs or prints its value. On macOS (2.1.339) the isolated run answered with the token and `HOME` pointing to an empty
+  folder; the CLI then wrote `.claude.json`, `.claude/backups/`, `.claude/plugins/store/`, `.claude/policy-limits.json*`,
+  `.claude/remote-settings.json*` and `.claude/sessions/` into that folder. Not checked on Linux or Windows (no token there).
+  `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` also exists in the binary; not adopted.
+- **Deliberately left out by #132's allow-list** (every other CLI or API override is removed): `CLAUDE_CONFIG_DIR`, API-key and
+  cloud-provider login variables, proxy and CA variables (`HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`). Possible consequence,
+  not tested per variable: a user who logs in only through one of them gets `no_credential` (unscanned), and one behind a mandatory
+  proxy may get no answer before the deadline (unscanned). What was tested: `CLAUDE_CONFIG_DIR` to an empty folder gives
+  `no_credential`, and a closed proxy port gives no output for at least 150 s (Linux).
+
+#### Install forms and the child `PATH`
+
+- **Native installer, Linux:** `~/.local/bin/claude` is a link to `~/.local/share/claude/versions/<version>`, one ELF executable.
+  It needs nothing on `PATH`. A system-call trace of an isolated run (2.1.339) showed it starting only `/bin/sh -c "/usr/bin/ps -o
+  command= -p <parent pid>"` (it reads its parent's command line) and itself (`/proc/self/exe`, as `rg`) for `--files --hidden
+  <cwd>`, which lists the file names in the cwd: the cwd must be empty. `ps` polling showed no child left after it exited.
+- **Native installer, macOS:** the same link layout, a Mach-O executable; it answered with no `PATH` at all. Not traced: a `ps` poll
+  every 0.1 s saw no child process, which does not rule out short-lived ones. No process was left after any signal.
+- **Native installer, Windows:** `%USERPROFILE%\.local\bin\claude.exe`, the same size as
+  `%USERPROFILE%\.local\share\claude\versions\<version>` (copy or link not established), no `.cmd` or `.ps1` shim. Git Bash runs it
+  directly; `--version` works under `env -i PATH=/usr/bin`.
+- **npm** (package `@anthropic-ai/claude-code` 2.1.339, downloaded and read, not installed or run): `bin/claude.exe` is a 500-byte
+  placeholder that the postinstall script replaces with the platform's native binary (a hard link, else a copy) from an optional
+  dependency; `cli-wrapper.cjs` is a manual `#!/usr/bin/env node` fallback. If the postinstall worked, the npm form runs the same
+  native binary. Without it (`--ignore-scripts`, `--omit=optional`) the placeholder is a shell snippet without `#!` that prints an
+  error and exits 1 when run by a shell; what Git Bash does with the placeholder named `.exe` was not checked. The npm shims on Windows
+  were not checked.
+- Homebrew: not checked.
+
+#### Isolation
+
+The canary repository held a `CLAUDE.md` instruction (Linux), `.claude/settings.json` hooks writing marker files, a `.mcp.json`
+stdio server writing a marker, and a project skill (Linux, Windows). Where a positive control exists, it is the same setup run
+without the isolating flags.
+
+| Mechanism | Positive control | Isolated run |
+|---|---|---|
+| project hooks, Linux (SessionStart, UserPromptSubmit, Stop, SessionEnd) | ran (4 markers) | none ran: empty cwd; empty cwd with inherited `GIT_DIR`/`GIT_WORK_TREE`; cwd = the repository |
+| project hooks, Windows and macOS (SessionStart, UserPromptSubmit, Stop) | ran (3 markers) | none ran: cwd = the repository; empty cwd (Windows also with `GIT_DIR`/`GIT_WORK_TREE`) |
+| project MCP server (`.mcp.json`, `enableAllProjectMcpServers`), Linux, Windows, macOS | started | not started |
+| project `CLAUDE.md`, Linux | followed in a trusted folder, in the cwd and in its parent | not followed, same folders |
+| project `CLAUDE.md`, Windows and macOS | not run | — |
+| project skill, Linux and Windows | discovered: debug `getSkills returning: 60 skill dir commands` (Linux, with the user's own skills), 1 (Windows) | 0 skill dir commands; 33 bundled skills still discovered (Linux). Whether one can start with `--tools ""` was not tested |
+| user settings hooks (`~/.claude/settings.json`, Linux) | no control | the file is opened; the trace shows no process started besides `ps` and `rg`. No user-hook canary was run |
+| user `~/.claude/CLAUDE.md` (Linux) | no control | never opened (trace) |
+| **auto-memory** `~/.claude/projects/<cwd>/memory/MEMORY.md` | the canary itself shows it | **followed** from an empty cwd: Linux 2.1.339 3 of 3, 2.1.336 1 of 1, Windows 1 of 1 (with `GIT_DIR`), macOS 1 of 1. With cwd = the repository: not followed on Linux (1 run), followed on Windows and macOS (1 run each) |
+| auto-memory with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` | — | not followed: Linux 2 of 2, 2.1.336 1 of 1, Windows 1 of 1, macOS 1 of 1 |
+
+- **Auto-memory is not stopped by the flags.** The CLI loads the memory index of the folder it runs in, named after the cwd with
+  every character outside `A-Za-z0-9` turned into `-` (Windows: of the `C:\...` form). The hook's cwd is a fresh random folder, so no
+  memory exists for it; the runner sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` as decided (`CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` and
+  `--settings '{"autoMemoryEnabled":false}'` also stopped it on Linux, one run each). The debug log does not record memory
+  loading: the evidence is the canary in the answer.
+- **Read, but not shown to take effect** (Linux trace of an isolated run): `~/.claude/.credentials.json`, `~/.claude.json`,
+  `~/.claude/settings.json`, plugin manifests, the model-catalog cache, `~/.config/git/config` and `~/.config/git/ignore`. Five
+  built-in plugins register in every run ("Registered 0 hooks from 5 plugins").
+- **Managed (administrator) settings:** the CLI probes `/etc/claude-code/managed-settings.json`, `managed-settings.d/`,
+  `/etc/claude-code/CLAUDE.md` and `/etc/claude-code/.claude/{rules,skills}`. On the test host they do not exist; what a populated one
+  does under the flags was not tested (the CLI's help says managed settings still apply in its restricted modes). They belong to the
+  machine's administrator, like the CLI itself.
+
+#### What the CLI writes
+
+Linux 2.1.339, isolated run, from a trace of the files it opened for writing:
+
+- `~/.claude/sessions/<pid>.json` (pid, session id, cwd, version, status, socket path) and `<pid>.<hash>.key`: removed at exit.
+- `~/.local/state/claude/locks/<version>#<pid>.lock`: removed at exit.
+- `~/.claude/plugins/store/cc-plugin-agents-md_builtin-<hash>.json`: rewritten on every run (also seen on Windows and macOS).
+- `~/.claude.json`: rewritten whole in some runs; the run's folder name did not appear in it.
+- `$TMPDIR/claude-<uid>/fswatch-probe-*` (removed) and `$TMPDIR/cc-socks/<pid>.sock` (removed at exit; a SIGKILL leaves it). On
+  Windows the run's `TMPDIR` held a `claude` folder afterwards; on macOS it was empty.
+- macOS with the token also rewrote `~/.claude/remote-settings.json*` and `~/.claude/policy-limits.json*`.
+- No transcript under `~/.claude/projects/` and no `history.jsonl` entry were seen. Without `--no-session-persistence` the CLI does
+  write a transcript there, even when not logged in (seen on macOS).
+
+**Persistence, measured.** A random token was placed in the system prompt and in stdin, and the model was asked to repeat it in the
+answer (it did). After the run, `find` listed the regular files under the home folder, `/tmp` and `/var/tmp` (Windows: the profile,
+`/tmp` and `%LOCALAPPDATA%\Temp`; macOS: the home folder, `/tmp`, `/private/var/tmp` and the `DARWIN_USER_TEMP_DIR` and
+`DARWIN_USER_CACHE_DIR` folders) on the same file system whose modification time was newer than a marker made at the start, outside
+the run's private folder; each was searched for the whole token as plain text. `find` and `grep` errors (unreadable folders and
+files) were suppressed, so such files were not searched. No hit on Linux 2.1.339 (141-byte and 172 KB stdin), Linux 2.1.336,
+Windows 2.1.339 and macOS 2.1.339 (9 files found, the private folder's among them). On Linux, a trace of the `write`, `pwrite64`, `writev`, `pwritev` and
+`pwritev2` calls of one run showed the whole token only in writes to the CLI's own stdout file. Limits: a file removed before the
+search (session, key, lock) is covered only as far as a traced call showed the whole token; a part of the token, an encoded or
+compressed copy, writes through memory-mapped files, files whose time was not updated and other file systems were not searched. No
+evidence of persistence was found within these limits.
+
+#### Version check
+
+`<cli> --version` prints `<x.y.z> (Claude Code)` and a newline with exit 0 (Linux 2.1.336, 2.1.337, 2.1.339; Windows and macOS
+2.1.339, under `env -i PATH=/usr/bin`; macOS also with `HOME` pointing to an empty folder). On Linux (2.1.339) it took about 45 ms,
+made no network connection, started no process, wrote no file under `HOME`, and worked with a `HOME` that does not exist. #132 has
+the version gate pin the versions checked here: **2.1.336** and **2.1.339** were checked for behaviour (2.1.337 for `--version`
+output only); any other version is treated as unavailable. Isolation and effort behaviour were observed only on these versions.
+
+#### macOS
+
+Observed on macOS 12 x86_64, 2.1.339 (native installer, `~/.local/bin/claude` linked to `~/.local/share/claude/versions/2.1.339`,
+Mach-O), from ssh, with the login of `CLAUDE_CODE_OAUTH_TOKEN` (the keychain login is unreachable from ssh, [login](#environment-and-login)).
+Results are in the sections above. Not run on macOS: the project `CLAUDE.md` and skill canaries, a system-call trace, the
+unmeetable-schema and dead-proxy cases, and any run from a desktop terminal or GUI client relying on the keychain login (desktop keychain access: unverified, pending the maintainer's desktop run).

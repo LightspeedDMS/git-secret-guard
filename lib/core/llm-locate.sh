@@ -55,25 +55,72 @@ llm_locate_refuse() {
     return 2
 }
 
+llm_locate_primary_group_accounts() {
+    local account count=0 owner_seen=0 shared=0 max_accounts=65536
+    while IFS= read -r account || [ -n "$account" ]; do
+        count=$((count + 1))
+        [ "$count" -le "$max_accounts" ] && gsg_re "$account" "$passwd_re" || return 2
+        if [ "${BASH_REMATCH[1]}" = "$login" ] && [ "${BASH_REMATCH[2]}" = "$owner" ]; then
+            [ "$owner_seen" -eq 0 ] && [ "${BASH_REMATCH[3]}" = "$gid" ] || return 2
+            owner_seen=1
+        elif [ "${BASH_REMATCH[3]}" = "$gid" ]; then
+            shared=1
+        fi
+    done
+    [ "$owner_seen" -eq 1 ] || return 2
+    return "$shared"
+}
+
+# ^ invariant rc 0 means private, rc 1 means shared or non-primary, rc 2 means unverified
+llm_locate_private_group() {
+    local owner="$1" gid="$2" account group login primary_gid members
+    local passwd_re='^([^:[:cntrl:]]+):[^:]*:([0-9]+):([0-9]+):[^:]*:[^:]*:[^:]*$'
+    local group_re='^[^:[:cntrl:]]+:[^:]*:([0-9]+):([^:[:cntrl:]]*)$'
+    local -a lookup_status
+    # ^ security pin getent and restrict NSS to local files
+    account="$(/usr/bin/getent -s files passwd "$owner" 2>/dev/null)" || return 2
+    [[ $account != *$'\n'* ]] && gsg_re "$account" "$passwd_re" && [ "${BASH_REMATCH[2]}" = "$owner" ] || return 2
+    login="${BASH_REMATCH[1]}" primary_gid="${BASH_REMATCH[3]}"
+    group="$(/usr/bin/getent -s files group "$gid" 2>/dev/null)" || return 2
+    [[ $group != *$'\n'* ]] && gsg_re "$group" "$group_re" && [ "${BASH_REMATCH[1]}" = "$gid" ] || return 2
+    members="${BASH_REMATCH[2]}"
+    [ "$gid" = "$primary_gid" ] && [[ -z $members || $members = "$login" ]] || return 1
+
+    /usr/bin/getent -s files passwd 2>/dev/null | llm_locate_primary_group_accounts
+    lookup_status=("${PIPESTATUS[@]}")
+    [ "${lookup_status[0]}" -eq 0 ] || return 2
+    return "${lookup_status[1]}"
+}
+
 llm_locate_trust() {
-    local path="$1" metadata mode owner
-    local metadata_re='^([d-][rwxstST-]{9})[+.@]?[[:blank:]]+[0-9]+[[:blank:]]+([0-9]+)[[:blank:]]'
+    local path="$1" metadata mode owner gid group_rc
+    local metadata_re='^([d-][rwxstST-]{9})[+.@]?[[:blank:]]+[0-9]+[[:blank:]]+([0-9]+)[[:blank:]]+([0-9]+)[[:blank:]]'
     # ^ security the directory of a candidate may plant utilities on PATH; read permission data with the system ls
     if ! metadata="$(LC_ALL=C /bin/ls -ldn "$path" 2>/dev/null)" || ! gsg_re "$metadata" "$metadata_re"; then
         llm_locate_refuse "$path" "has unreadable ownership or permissions"
         return "$?"
     fi
-    mode="${BASH_REMATCH[1]}" owner="${BASH_REMATCH[2]}"
+    mode="${BASH_REMATCH[1]}" owner="${BASH_REMATCH[2]}" gid="${BASH_REMATCH[3]}"
     if [ "$owner" != 0 ] && [ "$owner" != "$EUID" ]; then
         llm_locate_refuse "$path" "is owned by uid $owner"
         return "$?"
     fi
-    if [ "${mode:5:1}" = w ]; then
-        llm_locate_refuse "$path" "is group-writable"
-        return "$?"
-    fi
     if [ "${mode:8:1}" = w ]; then
         llm_locate_refuse "$path" "is world-writable"
+        return "$?"
+    fi
+    if [ "${mode:5:1}" = w ]; then
+        if [ "$GSG_UNAME_S" != Linux ]; then
+            llm_locate_refuse "$path" "is group-writable (group privacy cannot be determined on this platform)"
+            return "$?"
+        fi
+        group_rc=0
+        llm_locate_private_group "$owner" "$gid" || group_rc=$?
+        case "$group_rc" in
+            0) return 0 ;;
+            1) llm_locate_refuse "$path" "is group-writable by a shared or non-primary group" ;;
+            *) llm_locate_refuse "$path" "is group-writable by a group that cannot be checked" ;;
+        esac
         return "$?"
     fi
 }

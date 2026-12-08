@@ -201,23 +201,135 @@ test_the_locator_requires_common_and_resolvable_exclusions() {
     assert_contains "$OUT" "cannot be resolved as a repository directory" "explain the invalid root"
 }
 
+llm_test_private_primary_group() (
+    set -o pipefail
+    local gid="$1" account
+    [ "$TEST_OS" = Linux ] || return 1
+    account="$(/usr/bin/getent -s files passwd "$EUID")" || return 1
+    /usr/bin/getent -s files group "$gid" | awk -F: -v login="${account%%:*}" -v gid="$gid" '
+        $3 == gid && ($4 == "" || $4 == login) { private_group = 1 }
+        END { exit !private_group }
+    ' || return 1
+    /usr/bin/getent -s files passwd | awk -F: -v uid="$EUID" -v gid="$gid" '
+        $4 == gid && $3 == uid { owner++ }
+        $4 == gid && $3 != uid { shared = 1 }
+        END { exit (owner != 1 || shared) }
+    '
+)
+
+llm_test_group_writable_executable() {
+    llm_test_executable "$1" && chgrp -- "$2" "$1" && chmod 775 "$1"
+}
+
+test_linux_accepts_a_group_writable_executable_in_a_private_group_directory() {
+    [ "$TEST_OS" = Linux ] || skip_test "requires Linux local group lookups"
+    local gid dir target
+    gid="$(id -g)" || return 1
+    llm_test_private_primary_group "$gid" || skip_test "the test user's primary group is not verifiably private"
+    dir="$(cd -P -- "$SANDBOX" && pwd -P)/private-group" || return 1
+    target="$dir/bin/claude"
+    mkdir -p -- "$dir/"{alias,bin} && llm_test_group_writable_executable "$target" "$gid" &&
+        chgrp -- "$gid" "$dir/"{alias,bin} && chmod 775 "$dir/"{alias,bin} &&
+        ln -s -- ../bin/claude "$dir/alias/claude" || return 1
+    llm_test_run "$dir/alias" claude
+    assert_rc 0 "accept a private primary group's writable executable and both directories"
+    assert_eq "$OUT" "$target" "return the private group's executable"
+}
+
+test_linux_refuses_a_group_writable_link_directory_in_a_supplementary_group() {
+    [ "$TEST_OS" = Linux ] || skip_test "requires Linux local group lookups"
+    local primary gids gid shared_gid="" dir
+    primary="$(id -g)" && gids="$(id -G)" || return 1
+    local -a groups
+    IFS=' ' read -r -a groups < <(printf '%s\n' "$gids") || return 1
+    for gid in "${groups[@]}"; do
+        if [ "$gid" != "$primary" ] && /usr/bin/getent -s files group "$gid" >/dev/null 2>&1; then
+            shared_gid="$gid"
+            break
+        fi
+    done
+    [ -n "$shared_gid" ] || skip_test "the test user has no locally resolvable supplementary group"
+    dir="$(cd -P -- "$SANDBOX" && pwd -P)/shared-group" || return 1
+    mkdir -- "$dir" && llm_test_executable "$SANDBOX/claude" && ln -s -- ../claude "$dir/claude" &&
+        chgrp -- "$shared_gid" "$dir" && chmod 775 "$dir" || return 1
+    llm_test_run "$dir:$SANDBOX" claude
+    assert_rc 2 "refuse the first candidate in a supplementary group"
+    assert_eq "$OUT" "$dir is group-writable by a shared or non-primary group" "name the untrusted link directory"
+}
+
+test_linux_refuses_group_writable_files_with_unknown_or_foreign_primary_groups() {
+    [ "$TEST_OS" = Linux ] && [ "$EUID" -eq 0 ] || skip_test "requires root on Linux to assign arbitrary gids"
+    local primary foreign unknown="" gid status target reason
+    primary="$(id -g)" || return 1
+    foreign="$(set -o pipefail; /usr/bin/getent -s files passwd | awk -F: -v primary="$primary" '
+        $3 != 0 && $4 == primary { shared = $4 }
+        $3 != 0 && $4 != primary && foreign == "" { foreign = $4 }
+        END { print (shared != "" ? shared : foreign) }
+    ')" || return 1
+    if [ -z "$foreign" ] || ! /usr/bin/getent -s files group "$foreign" >/dev/null; then
+        skip_test "no second local account with a resolvable primary group"
+    fi
+    for ((gid = 60000; gid < 60032; gid++)); do
+        status=0
+        /usr/bin/getent -s files group "$gid" >/dev/null 2>&1 || status=$?
+        if [ "$status" -eq 2 ]; then unknown="$gid"; break; fi
+        [ "$status" -eq 0 ] || return 1
+    done
+    [ -n "$unknown" ] || skip_test "no unassigned gid in the fixture range"
+    target="$(cd -P -- "$SANDBOX" && pwd -P)/claude" || return 1
+    for gid in "$unknown" "$foreign"; do
+        llm_test_group_writable_executable "$target" "$gid" || return 1
+        reason="a shared or non-primary group"
+        if [ "$gid" = "$unknown" ]; then reason="a group that cannot be checked"; fi
+        llm_test_run "${target%/*}" claude
+        assert_rc 2 "refuse the group-writable file with $reason"
+        assert_eq "$OUT" "$target is group-writable by $reason" "explain the refusal"
+    done
+}
+
+test_darwin_refuses_group_writable_files_even_in_the_primary_group() {
+    [ "$TEST_OS" = Darwin ] || skip_test "requires macOS group ownership"
+    local gid target
+    gid="$(id -g)" && target="$(cd -P -- "$SANDBOX" && pwd -P)/claude" || return 1
+    llm_test_group_writable_executable "$target" "$gid" || return 1
+    llm_test_run "${target%/*}" claude
+    assert_rc 2 "refuse the group-writable file on macOS"
+    assert_eq "$OUT" "$target is group-writable (group privacy cannot be determined on this platform)" "explain the refusal"
+}
+
 test_unix_modes_refuse_unsafe_files_and_link_directories() {
     [ "$TEST_IS_WINDOWS" -eq 0 ] || skip_test "Windows skips POSIX metadata checks"
-    local base dir target row subject mode reason
+    local base dir target row subject mode reason gid expected private=0
     mkdir -p -- "$SANDBOX/modes/"{start,target} "$SANDBOX/modes/"$'link\n' || return 1
     base="$(cd -P -- "$SANDBOX/modes" && pwd -P)" || return 1
     dir="$base/"$'link\n'
     target="$base/target/claude"
     llm_test_executable "$target" || return 1
     ln -s -- "$target" "$dir/hop" && ln -s -- "$dir/hop" "$base/start/claude" || return 1
-    for row in 'target/claude 720 group' 'target/claude 702 world' 'target 720 group' 'link 702 world'; do
+    gid="$(id -g)" && chgrp -- "$gid" "$target" "$base/target" || return 1
+    if llm_test_private_primary_group "$gid"; then private=1; fi
+    for row in 'target/claude 720 group' 'target/claude 702 world' 'target/claude 722 world' 'target 720 group' 'link 702 world'; do
         IFS=' ' read -r subject mode reason <<<"$row" || return 1
         subject="$base/$subject"
         if [ "$subject" = "$base/link" ]; then subject="$dir"; fi
         chmod "$mode" "$subject" || return 1
         llm_test_run "$base/start:$base/target" claude
-        assert_rc 2 "refuse unsafe mode $mode"
-        assert_eq "$OUT" "${subject//[[:cntrl:]]/?} is $reason-writable" "name the unsafe entry"
+        if [ "$reason" = group ] && [ "$private" -eq 1 ]; then
+            assert_rc 0 "accept mode $mode in the owner's private group"
+            assert_eq "$OUT" "$target" "return the private group's executable"
+        else
+            assert_rc 2 "refuse unsafe mode $mode"
+            expected="${subject//[[:cntrl:]]/?} is $reason-writable"
+            case "$reason:$TEST_OS" in
+                group:Linux)
+                    case "$OUT" in
+                        "$expected by a shared or non-primary group" | "$expected by a group that cannot be checked") ;;
+                        *) fail "expected a group refusal for $subject" ;;
+                    esac ;;
+                group:*) assert_eq "$OUT" "$expected (group privacy cannot be determined on this platform)" "name the unsafe entry" ;;
+                world:*) assert_eq "$OUT" "$expected" "name the unsafe entry" ;;
+            esac
+        fi
         chmod 700 "$subject" || return 1
     done
 }

@@ -87,6 +87,7 @@ test_launchd - 17
 test_launchd_update - 13
 test_lfs 260 27
 test_lifecycle_e2e - 17
+test_llm_allow - 4
 test_llm_catalogue - 0
 test_llm_locate - 2
 test_mac_runner - 0

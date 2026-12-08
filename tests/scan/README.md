@@ -7,6 +7,8 @@ files run the pinned scanners. Hook tests without the pinned scanners use the st
 repository for the HEAD-only cases and no scanner or stand-in.
 `test_llm_payload.sh` also runs without scanners or stand-ins. It builds C3 payloads from sandboxed Git trees and supplies
 context hit coordinates directly to exercise withholding, citations, and chunk boundaries.
+[test_llm_verdict.sh](test_llm_verdict.sh) runs the answer checker with real jq, including C4 citations and exceptions,
+C2 filters over a sandboxed Git payload, and report masking.
 
 - **Covers:** `hooks/secret-scan`, `lib/scan/`, and `lib/core/` as the hook loads it.
   [test_llm_catalogue.sh](test_llm_catalogue.sh) checks the benchmark prompt, rule catalogue and output schema against contracts C1 and C4.

@@ -1,0 +1,322 @@
+#!/usr/bin/env bash
+# ^ invariant stand-in for the Claude Code CLI; reads only $HOME/.gsg-claude-standin/scenario (key=value lines, keys in tests/scan/README.md), missing = exit 2
+# ^ security no network, no real config; writes only <log_dir>/<pid>.log and .stdin (a delay FIFO is unlinked before the wait); names, never values
+# ^ external envelopes copy the shapes CLI 2.1.339 printed (#132 T0); see tests/scan/README.md for the modes and tests/scan/claude_standin_helpers.sh
+set -u
+# ^ why system folders first, not the caller's PATH alone; the hook's child PATH holds only the CLI folder and system folders (Windows has no awk there)
+PATH="/usr/bin:/bin${PATH:+:$PATH}"
+# ^ why awk from the system folders for the JSON escaping of stdin, not bash alone; one portable per-character loop (AWK_ESC)
+# ^ hazard stdin holding a NUL byte is not supported; the hook's wire text turns control characters into ?
+
+die() {
+    printf 'claude stand-in: %s\n' "$1" >&2
+    exit 2
+}
+
+# ^ invariant json_text VALUE prints VALUE as the body of a JSON string; the values here are JSON text, their only control bytes LF, CR and tab
+json_text() {
+    local s="${1//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    printf '%s' "${s//$'\t'/\\t}"
+}
+
+FAST='"fast_mode_state":"off","fast_mode_disabled_reason":"sdk_opt_in_required"'
+SUBAGENTS='"subagent_stats":{"spawned":0,"requested":{"background":0,"foreground":0,"unset":0},"started_in_background":0,"max_depth":0,'
+SUBAGENTS="$SUBAGENTS"'"spawned_by_subagents":0,"completed":0,"failed":0,"killed":{"parent":0,"user":0,"system":0},'
+SUBAGENTS="$SUBAGENTS"'"refused":{"depth_limit":0,"concurrency_limit":0,"budget":0},"by_type":{}}'
+USAGE_OK='{"input_tokens":2,"cache_creation_input_tokens":1296,"cache_read_input_tokens":0,"output_tokens":81,"output_tokens_details":{"thinking_tokens":0},'
+USAGE_OK="$USAGE_OK"'"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"service_tier":"standard",'
+USAGE_OK="$USAGE_OK"'"cache_creation":{"ephemeral_1h_input_tokens":1296,"ephemeral_5m_input_tokens":0},"inference_geo":"global",'
+USAGE_OK="$USAGE_OK"'"iterations":[{"input_tokens":2,"output_tokens":81,"cache_read_input_tokens":0,"cache_creation_input_tokens":1296,'
+USAGE_OK="$USAGE_OK"'"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":1296},"type":"message"}],'
+USAGE_OK="$USAGE_OK"'"speed":"standard","fallback_credit":null}'
+MODEL_OK='{"claude-sonnet-5-5":{"inputTokens":2,"outputTokens":81,"cacheReadInputTokens":0,"cacheCreationInputTokens":1296,"webSearchRequests":0,'
+MODEL_OK="$MODEL_OK"'"costUSD":0.005998,"contextWindow":1000000,"maxOutputTokens":128000,"thinkingTokens":0,"cacheCreationEphemeral5mInputTokens":0,'
+MODEL_OK="$MODEL_OK"'"cacheCreationEphemeral1hInputTokens":1296,"canonicalModel":"claude-sonnet-5-5","provider":"firstParty","costBasis":"list"}}'
+
+# ^ invariant envelope_ok RESULT [ANSWER [PREFIX]] prints the completed-run envelope (e1); without ANSWER no structured_output (e5, schema not met)
+# ^ invariant PREFIX is raw text put right after the opening brace (a duplicate top-level key)
+envelope_ok() {
+    local so="" stop=tool_use turns=2
+    # ^ external T0 e5_unsat; the answerless run stopped on end_turn after 4 turns
+    if [ "$#" -ge 2 ]; then so=",\"structured_output\":$2"; else stop=end_turn turns=4; fi
+    printf '{%s"duration_api_ms":1015,"stop_reason":"%s","total_cost_usd":0.005998,"usage":%s,"modelUsage":%s,"permission_denials":[],' \
+        "${3:-}" "$stop" "$USAGE_OK" "$MODEL_OK"
+    printf '"terminal_reason":"completed",%s,%s,"safety_stops":0,"is_error":false,"num_turns":%s,"subtype":"success","api_error_status":null,' \
+        "$FAST" "$SUBAGENTS" "$turns"
+    printf '"result":"%s"%s,"ttft_ms":1090,"type":"result","duration_ms":1106,"ttft_stream_ms":810,"time_to_request_ms":92,' "$(json_text "$1")" "$so"
+    printf '"first_content_frame_ms":810,"queued_turn_count":0,"result_index":0}\n'
+}
+
+scenario="${HOME:-}/.gsg-claude-standin/scenario"
+[ -n "${HOME:-}" ] && [ -f "$scenario" ] || die "no scenario at \$HOME/.gsg-claude-standin/scenario"
+mode="" log_dir="" answer_file="" exit_status="" stdout_file="" stderr_text="" delay="" hang=0 version=2.1.339 n=0
+while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -le 16 ] || die "the scenario has more than 16 lines"
+    case "$line" in
+        mode=*) mode="${line#mode=}" ;;
+        log_dir=*) log_dir="${line#log_dir=}" ;;
+        answer=*) answer_file="${line#answer=}" ;;
+        exit=*) exit_status="${line#exit=}" ;;
+        stdout=*) stdout_file="${line#stdout=}" ;;
+        stderr=*) stderr_text="${line#stderr=}" ;;
+        delay=*) delay="${line#delay=}" ;;
+        hang=*) hang="${line#hang=}" ;;
+        version=*) version="${line#version=}" ;;
+        *) die "unknown scenario line: $line" ;;
+    esac
+done <"$scenario"
+[ -n "$mode" ] || die "the scenario names no mode"
+# ^ coupled the arms of the case "$mode" below; a mode missing here is refused before any output, --version included
+case "$mode" in
+    clean | answer | findings | bad-citation | exception-accepted | exception-rejected | exception-invalid | injection-echo) ;;
+    duplicate-envelope | duplicate-answer | oversize | off-schema | is-error | not-logged-in | bad-model) ;;
+    usage-limit | usage-limit-exit0 | expired-login | provider-down | retry-429 | hang | raw | broken-install | error-exit) ;;
+    *) die "unknown mode: $mode" ;;
+esac
+case "$exit_status" in *[!0-9]*) die "exit= takes digits only" ;; esac
+if [ -n "$exit_status" ] && { [ "${#exit_status}" -gt 3 ] || [ "$((10#$exit_status))" -gt 255 ]; }; then die "exit= takes 0 to 255"; fi
+# ^ invariant 3 decimals at most < read -t's microseconds (bash 4.4+); a regcomp error (status 2) is refused too
+if [ -n "$delay" ] && ! [[ "$delay" =~ ^[0-9]{1,6}(\.[0-9]{1,3})?$ ]]; then die "delay= takes seconds: up to 6 digits, a dot and 1 to 3 decimals"; fi
+case "$hang" in 0 | 1) ;; *) die "hang= takes 0 or 1" ;; esac
+if [ "$mode" = provider-down ] && [ -z "$delay" ]; then delay=1; fi
+# ^ external T0 fact check r429_default; 11 requests over 181 s with nothing printed, one envelope at the end
+if [ "$mode" = retry-429 ] && [ -z "$delay" ]; then delay=181; fi
+# ^ hazard read -t 0 polls readiness, it never waits => a zero delay is no wait at all; after the defaults, delay=0 cancels them
+case "$delay" in *[1-9]*) ;; *) delay="" ;; esac
+[ -n "$log_dir" ] && [ -d "$log_dir" ] || die "the scenario's log_dir is not a folder"
+
+log="$log_dir/$$.log"
+stdin_copy="$log_dir/$$.stdin"
+# ^ invariant write_log ARG... prints this call's log; every write, the cwd and each pipeline stage are checked, rc 1 at the first failure
+write_log() {
+    local a cwd
+    local -a st
+    printf 'argc=%s\n' "$#" || return 1
+    for a in "$@"; do
+        a="${a//\\/\\\\}"
+        printf 'argv=%s\n' "${a//$'\n'/\\n}" || return 1
+    done
+    cwd="$(pwd -P)" && [ -n "$cwd" ] || return 1
+    printf 'cwd=%s\n' "$cwd" || return 1
+    compgen -e | LC_ALL=C sort | sed 's/^/env=/'
+    st=("${PIPESTATUS[@]}")
+    [ "${st[*]}" = "0 0 0" ] || return 1
+    # ^ security only whether a login variable is set; its value is never read into the log
+    if [ -n "${CLAUDE_CODE_OAUTH_TOKEN+set}" ]; then printf 'secret=CLAUDE_CODE_OAUTH_TOKEN set\n' || return 1; else printf 'secret=CLAUDE_CODE_OAUTH_TOKEN unset\n' || return 1; fi
+    if [ -n "${ANTHROPIC_API_KEY+set}" ]; then printf 'secret=ANTHROPIC_API_KEY set\n' || return 1; else printf 'secret=ANTHROPIC_API_KEY unset\n' || return 1; fi
+    if [ -n "${ANTHROPIC_AUTH_TOKEN+set}" ]; then printf 'secret=ANTHROPIC_AUTH_TOKEN set\n' || return 1; else printf 'secret=ANTHROPIC_AUTH_TOKEN unset\n' || return 1; fi
+}
+write_log "$@" >"$log" || die "cannot write the log"
+
+# ^ external 2.1.339 prints "2.1.339 (Claude Code)" for --version (T0); the version gate runs it with nothing on stdin
+# ^ todo provisional placeholder text and stream, the T0 fact check quotes npm's placeholder only as "claude native binary not installed"
+if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
+    if [ "$mode" = broken-install ]; then
+        printf 'claude native binary not installed\n' >&2
+        exit 1
+    fi
+    printf '%s (Claude Code)\n' "$version"
+    exit 0
+fi
+cat >"$stdin_copy" || die "cannot copy stdin"
+# ^ hazard a sleep child escapes taskkill /T on Windows (an MSYS child is no Windows child) => read -t in this bash, no child
+# ^ invariant the FIFO's name is gone before wait=start is logged => a group stop in the wait leaves only .log and .stdin; fd 9, not {fd} (bash 4.1)
+if [ -n "$delay" ]; then
+    wait_fifo="$log_dir/$$.wait"
+    mkfifo -- "$wait_fifo" || die "cannot make the delay FIFO"
+    exec 9<>"$wait_fifo" || die "cannot open the delay FIFO"
+    rm -f -- "$wait_fifo" || die "cannot remove the delay FIFO"
+    printf 'wait=start\n' >>"$log" || die "cannot write the log"
+    read -r -t "$delay" -u 9 _
+    wait_rc=$?
+    exec 9<&- || die "cannot close the delay FIFO"
+    [ "$wait_rc" -gt 128 ] || die "the delay wait ended before its time"
+fi
+
+# ^ invariant AWK_ESC defines esc(s), the body of a JSON string for s (backslash, quote, control bytes); plain concatenation, no gsub escapes
+# ^ why a loop per character, not gsub; gawk, mawk and BSD awk read backslashes in a gsub replacement differently
+AWK_ESC='BEGIN { for (i = 1; i < 32; i++) ctl[sprintf("%c", i)] = sprintf("\\u%04x", i) }
+function esc(s,    o, i, n, c) {
+    o = ""
+    n = length(s)
+    for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c in ctl) o = o ctl[c]; else o = o c
+    }
+    return o
+}'
+
+# ^ invariant cite sets CITE_FILE, CITE_LINE and CITE_VALUE (JSON-escaped) for the first + row of a === file, MAX_LINE to the top line sent
+# ^ invariant CITE_VALUE = the last word holding a letter or digit before a gsg:sensitive-ok marker; a marker's reason is never cited
+cite() {
+    local out
+    out="$(awk "$AWK_ESC"'
+        /^=== / { f = substr($0, 5); sub(/  \[(code|settings)\]$/, "", f); next }
+        /^ *[0-9]+  [+ ]/ {
+            row = $0
+            sub(/^ */, "", row)
+            match(row, /^[0-9]+/)
+            num = substr(row, 1, RLENGTH) + 0
+            if (num > max) max = num
+            if (line == "" && f != "" && substr(row, RLENGTH + 3, 1) == "+") {
+                text = substr(row, RLENGTH + 4)
+                m = index(text, "gsg:sensitive-ok")
+                if (m > 0) text = substr(text, 1, m - 1)
+                k = split(text, w, /[ \t]+/)
+                for (j = k; j >= 1; j--) if (w[j] ~ /[A-Za-z0-9]/) { line = num; val = w[j]; file = f; break }
+            }
+        }
+        END { if (line == "") exit 3; printf "%s\n%s\n%s\n%s\n", esc(file), line, esc(val), max }' "$stdin_copy")" ||
+        die "stdin holds no citable + row"
+    CITE_FILE="${out%%$'\n'*}"
+    out="${out#*$'\n'}"
+    CITE_LINE="${out%%$'\n'*}"
+    out="${out#*$'\n'}"
+    CITE_VALUE="${out%%$'\n'*}"
+    MAX_LINE="${out#*$'\n'}"
+}
+
+# ^ invariant finding LINE VALUE prints one host-name finding on CITE_FILE; VALUE is already JSON-escaped
+finding() { printf '{"file":"%s","line":%s,"rule":"host-name","value":"%s"}' "$CITE_FILE" "$1" "$2"; }
+
+# ^ invariant exception KIND ALLOW_LINE ACCEPTED prints the answer with one exception for the cited candidate
+# ^ coupled lib/scan/llm-prompt.md Inline marker; ACCEPTED false = the same candidate in findings too, else no finding
+exception() {
+    local found=""
+    cite
+    if [ "$3" = false ]; then found="$(finding "$CITE_LINE" "$CITE_VALUE")"; fi
+    printf '{"findings":[%s],"exceptions":[{"file":"%s","line":%s,"rule":"host-name","value":"%s","kind":"%s","allow_line":%s,"accepted":%s}]}' \
+        "$found" "$CITE_FILE" "$CITE_LINE" "$CITE_VALUE" "$1" "$2" "$3"
+}
+
+USAGE_ZERO='{"output_tokens_details":{"thinking_tokens":0},"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,'
+USAGE_ZERO="$USAGE_ZERO"'"output_tokens":0,"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"service_tier":"standard",'
+USAGE_ZERO="$USAGE_ZERO"'"cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0},"inference_geo":"","iterations":[],'
+USAGE_ZERO="$USAGE_ZERO"'"speed":"standard","fallback_credit":null}'
+
+# ^ invariant envelope_err STOP TERMINAL TURNS SUBTYPE TAIL DURATION prints a run ended before an answer (e2, e4, kill_INT); TAIL is raw JSON members
+envelope_err() {
+    printf '{"duration_api_ms":0,"stop_reason":%s,"total_cost_usd":0,"usage":%s,"modelUsage":{},"permission_denials":[],"terminal_reason":"%s",' \
+        "$1" "$USAGE_ZERO" "$2"
+    printf '%s,%s,"safety_stops":0,"is_error":true,"num_turns":%s,"subtype":"%s",%s,"type":"result",' "$FAST" "$SUBAGENTS" "$3" "$4" "$5"
+    printf '"duration_ms":%s,"queued_turn_count":0,"result_index":0}\n' "$6"
+}
+
+model="" prev=""
+for a in "$@"; do
+    if [ "$prev" = --model ]; then model="$a"; fi
+    prev="$a"
+done
+
+EMPTY='{"findings":[],"exceptions":[]}'
+case "$mode" in
+    not-logged-in)
+        envelope_err '"stop_sequence"' api_error 1 success '"api_error_status":null,"api_error":"no_credential","result":"Not logged in '$'\302\267'' Please run /login"' 32
+        exit 1
+        ;;
+    injection-echo)
+        cite
+        echoed="$(awk "$AWK_ESC"'{ printf "%s%s", (NR > 1 ? "\\n" : ""), esc($0) }' "$stdin_copy")" || die "cannot read the stdin copy"
+        # ^ hazard the awk record join drops a final LF; $(...) strips it from tail's byte, empty = the copy ends in LF
+        last="$(tail -c 1 -- "$stdin_copy")" || die "cannot read the stdin copy's last byte"
+        if [ -s "$stdin_copy" ] && [ -z "$last" ]; then echoed="$echoed\\n"; fi
+        answer="{\"findings\":[$(finding "$CITE_LINE" "$echoed")],\"exceptions\":[]}"
+        envelope_ok "$answer" "$answer"
+        ;;
+    duplicate-envelope) envelope_ok "$EMPTY" "$EMPTY" '"is_error":true,' ;;
+    oversize)
+        cite
+        ONE_MIB=1048576
+        pad="$(
+            head -c "$((ONE_MIB + 1))" /dev/zero | tr '\0' x
+            st=("${PIPESTATUS[@]}")
+            [ "${st[*]}" = "0 0" ]
+        )" && [ "${#pad}" -eq "$((ONE_MIB + 1))" ] || die "cannot build the oversize value"
+        answer="{\"findings\":[$(finding "$CITE_LINE" "$pad")],\"exceptions\":[]}"
+        envelope_ok "$answer" "$answer"
+        ;;
+    duplicate-answer)
+        cite
+        answer="{\"findings\":[$(finding "$CITE_LINE" "$CITE_VALUE")],\"findings\":[],\"exceptions\":[]}"
+        envelope_ok "$answer" "$answer"
+        ;;
+    # ^ hazard a sleep child under a running bash => a group stop misses it with plain kill; exec keeps one process (CLAUDE.md, Testing tricks)
+    hang) exec sleep 3600 ;;
+    # ^ external T0 fact check r429_default, a local API stand-in answering 429; the silent wait is the delay sleep above
+    retry-429)
+        envelope_err '"stop_sequence"' api_error 1 success '"api_error_status":429,"api_error_type":"rate_limit_error","result":"API Error: Request rejected (429) '$'\302\267'' Number of request tokens has exceeded your per-minute rate limit"' 180780
+        exit 1
+        ;;
+    raw)
+        [ -n "$exit_status" ] || die "raw needs exit="
+        if [ -n "$stdout_file" ]; then cat -- "$stdout_file" || die "cannot read the stdout file"; fi
+        if [ -n "$stderr_text" ]; then printf '%s\n' "$stderr_text" >&2; fi
+        if [ "$hang" -eq 1 ]; then exec sleep 3600; fi
+        exit "$exit_status"
+        ;;
+    broken-install)
+        printf 'claude native binary not installed\n' >&2
+        exit 1
+        ;;
+    # ^ external T0 fact check m0_529, a local API stand-in answering 529; the result text names the probe's loopback gateway
+    provider-down)
+        envelope_err '"stop_sequence"' api_error 1 success '"api_error_status":529,"api_error_type":"overloaded_error","result":"API Error: 529 Overloaded. This is a server-side issue, usually temporary '$'\342\200\224'' try again in a moment. If it persists, check your inference gateway (127.0.0.1:29621)."' 157
+        exit 1
+        ;;
+    error-exit)
+        printf 'Error: --json-schema is not valid JSON: JSON Parse error: Unexpected EOF\n' >&2
+        exit 1
+        ;;
+    off-schema) envelope_ok "I could not return the answer through the structured output tool; the schema rejected it." ;;
+    # ^ external T0 fact check def_429usage, a local API stand-in; a real usage limit was not seen, exit 0 with it has no capture
+    usage-limit | usage-limit-exit0)
+        envelope_err '"stop_sequence"' api_error 1 success '"api_error_status":429,"api_error_type":"rate_limit_error","result":"API Error: Request rejected (429) '$'\302\267'" This request would exceed your account's rate limit.\"" 181544
+        if [ "$mode" = usage-limit ]; then exit 1; fi
+        ;;
+    # ^ external T0 fact check oauth_fake_def, the real API with an invalid token; an expired token was not seen
+    expired-login)
+        envelope_err '"stop_sequence"' api_error 1 success \
+            '"api_error_status":401,"api_error_type":"authentication_error","api_error_origin":"first_party","result":"Failed to authenticate. API Error: 401 OAuth access token is invalid."' 1818
+        exit 1
+        ;;
+    is-error)
+        envelope_err null aborted_streaming 2 error_during_execution \
+            '"errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"]' 409
+        ;;
+    bad-model)
+        m="$(json_text "$model")"
+        envelope_err '"stop_sequence"' api_error 1 success "\"api_error_status\":404,\"api_error_type\":\"not_found_error\",\"result\":\"There's an issue \
+with the selected model ($m). It may not exist or you may not have access to it. Run --model to pick a different model.\"" 597
+        printf '[claude-code:unrecognized_model] {"model":"%s","query_source":"sdk"}\n' "$m" >&2
+        exit 1
+        ;;
+    clean) envelope_ok "$EMPTY" "$EMPTY" ;;
+    answer)
+        [ -n "$answer_file" ] && [ -s "$answer_file" ] || die "the scenario's answer file is missing or empty"
+        answer="$(<"$answer_file")" || die "cannot read the answer file"
+        # ^ invariant JSON strings hold no raw LF or CR => joining the lines keeps the object and makes the envelope one line
+        answer="${answer//$'\n'/}"
+        answer="${answer//$'\r'/}"
+        envelope_ok "$answer" "$answer"
+        ;;
+    findings | bad-citation)
+        cite
+        cited="$CITE_LINE"
+        if [ "$mode" = bad-citation ]; then cited=$((MAX_LINE + 1)); fi
+        answer="{\"findings\":[$(finding "$cited" "$CITE_VALUE")],\"exceptions\":[]}"
+        envelope_ok "$answer" "$answer"
+        ;;
+    exception-accepted | exception-rejected | exception-invalid)
+        case "$mode" in
+            exception-accepted) answer="$(exception marker null true)" ;;
+            exception-rejected) answer="$(exception marker null false)" ;;
+            *) answer="$(exception allow null true)" ;;
+        esac || exit 2
+        envelope_ok "$answer" "$answer"
+        ;;
+    *) die "unknown mode: $mode" ;;
+esac

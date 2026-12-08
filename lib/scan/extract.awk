@@ -93,6 +93,10 @@ function flush_files(    slot, sha, args, cmd, rc, requested, framed) {
 }
 
 function finish_file(    escaped) {
+    if (payload) {
+        if (payload_adds) print sprintf("C\t%d\t", payload_adds) payload_path > payload_rows
+        payload_adds = 0
+    }
     if (out == "") return
     if (!count_only && close(out) != 0) die("write error on " clean(path))
     if (merge_counts != "") {
@@ -140,6 +144,13 @@ function start_file(    slash, d) {
 
 function add_line(text) {
     if (path == "") die("added line outside any file")
+    if (payload) {
+        if (!payload_hunk_added) print "A\t" payload_hunk > payload_rows
+        payload_hunk_added = 1
+        payload_adds++
+        print sprintf("R\t%d\t+", lineno) text > payload_rows
+        return
+    }
     if (out == "") start_file()
     if (lineno <= outline) die("non-increasing line numbers in " clean(path))
     if (ranges != "") {
@@ -155,6 +166,15 @@ function add_line(text) {
     }
     outline = lineno
     nlines++
+}
+
+# ^ security the optional function label can come from removed or unscanned content => only the range fields go to the builder
+function payload_header(    header, i, fields) {
+    fields = parents ? parents + 3 : 4
+    header = $1
+    for (i = 2; i <= fields; i++) header = header " " $i
+    print sprintf("H\t%d\t", ++payload_hunk) header > payload_rows
+    payload_hunk_added = 0
 }
 
 # ^ invariant only original additions count; framing lines occupy their own staged line numbers
@@ -259,14 +279,19 @@ function combined_line(row,    prefix, deleted) {
 }
 
 BEGIN {
-    root = ENVIRON["GSG_SCAN_DIR"]
-    scratch = ENVIRON["GSG_EXTRACT_SCRATCH"]
-    key_begin = "^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----"
-    putty_begin = "^PuTTY-User-Key-File-[23]: "
-    if (!count_only && root == "") die("GSG_SCAN_DIR is not set")
-    parents = ENVIRON["GSG_MERGE_PARENT_COUNT"] + 0
-    merge_counts = count_only ? "" : ENVIRON["GSG_MERGE_PATH_COUNTS"]
-    for (i = 0; parents > 0 && i <= parents; i++) marks = marks "@"
+    if (!payload_aux) {
+        root = ENVIRON["GSG_SCAN_DIR"]
+        scratch = ENVIRON["GSG_EXTRACT_SCRATCH"]
+        key_begin = "^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----"
+        putty_begin = "^PuTTY-User-Key-File-[23]: "
+        if (payload) {
+            payload_rows = ENVIRON["GSG_EXTRACT_PAYLOAD_ROWS"]
+            if (payload_rows == "") die("GSG_EXTRACT_PAYLOAD_ROWS is not set")
+        } else if (!count_only && root == "") die("GSG_SCAN_DIR is not set")
+        parents = ENVIRON["GSG_MERGE_PARENT_COUNT"] + 0
+        merge_counts = count_only ? "" : ENVIRON["GSG_MERGE_PATH_COUNTS"]
+        for (i = 0; parents > 0 && i <= parents; i++) marks = marks "@"
+    }
 }
 
 # ^ invariant deletion rows consume no result lines; the next hunk or file may begin only after the result range ends
@@ -279,7 +304,10 @@ combined_active {
     c = substr($0, 1, 1)
     if (c == "+") { add_line(substr($0, 2)); lineno++; new-- }
     else if (c == "-") { old-- }
-    else if (c == " ") { lineno++; old--; new-- }
+    else if (c == " ") {
+        if (payload) print sprintf("R\t%d\t ", lineno) substr($0, 2) > payload_rows
+        lineno++; old--; new--
+    }
     else if (c != "\\") die("unexpected line inside a hunk")
     next
 }
@@ -310,6 +338,7 @@ combined_active {
 /^\+\+\+ / {
     finish_file()
     p = substr($0, 5)
+    if (payload) gsub(/%25/, "%", p)
     sub(/\t$/, "", p)
     path = ""
     if (p == "/dev/null") next
@@ -321,12 +350,21 @@ combined_active {
     p = substr(p, 3)
     check_path(p)
     path = p
+    if (payload) {
+        # ^ coupled with llm-payload.sh:_llm_payload_key and llm-payload.awk:unkey; encode % before tab and LF
+        payload_path = path
+        gsub(/%/, "%25", payload_path)
+        gsub(/\t/, "%09", payload_path)
+        gsub(/\n/, "%0A", payload_path)
+        print "F\t" payload_path > payload_rows
+    }
     next
 }
 
 /^@@@/ {
     if (parents < 2) die("combined hunk without merge parents")
     combined_header()
+    if (payload) payload_header()
     next
 }
 
@@ -339,16 +377,23 @@ combined_active {
     old = (o[2] == "" ? 1 : o[2] + 0)
     lineno = w[1] + 0
     new = (w[2] == "" ? 1 : w[2] + 0)
+    if (payload) payload_header()
     next
 }
 
 END {
+    if (payload_aux) exit
     if (!failed && (old > 0 || new > 0)) die("diff ended inside a hunk")
-    if (count_only) {
+    if (count_only && !payload) {
         if (!failed) print nfiles + 0
         exit
     }
-    if (!failed) {
+    if (!failed && payload) {
+        finish_file()
+        print "S" > payload_rows
+        if (close(payload_rows) != 0) die("write error on payload records")
+    }
+    if (!failed && !payload) {
         finish_file()
         flush_files()
     }

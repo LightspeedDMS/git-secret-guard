@@ -324,4 +324,73 @@ test_malformed_diffs_fail_the_same_way_under_bwk() { check_malformed_with bwk; }
 test_the_inline_awk_programs_give_the_expected_results_under_bwk() { check_inline_with bwk; }
 test_an_awk_write_error_on_an_odd_path_is_sanitized_under_bwk() { check_awk_error_with bwk; }
 
+render_long_payload_with() {
+    local dir="$2"
+    mkdir -- "$dir" &&
+        printf '+++ b/long.txt\n@@ -1 +1,3 @@\n+%08988d\000\001\t\377\r\303\251%%00%%25\n+%0110000d\n tail\n' 0 0 >"$dir/patch" &&
+        printf 'code\tlong.txt\n' >"$dir/selection" &&
+        printf '1\n' >"$dir/active" &&
+        touch "$dir/local-failed" "$dir/failed" "$dir/hits" "$dir/positions" || return 1
+    # shellcheck disable=SC2016 # the child Bash expands its own arguments
+    run_cap inline_run "$1" '
+        source "$1/lib/core/common.sh" &&
+        source "$1/lib/scan/extract.sh" &&
+        source "$1/lib/scan/llm-payload.sh" &&
+        _llm_payload_extract "$2" 0
+    ' _ "$GSG_PROJECT" "$dir"
+    assert_rc 0 "$1 extracts payload records"
+    if [ -s "$SANDBOX/.out" ]; then fail "$1 payload extraction wrote to stdout"; fi
+    [ -s "$dir/rows" ] || return 1
+    # shellcheck disable=SC2016 # the child Bash expands its own arguments
+    run_cap inline_run "$1" '
+        source "$1/lib/scan/extract.sh" &&
+        source "$1/lib/scan/llm-payload.sh" &&
+        LP_DIR="$2" LC_ALL=C _llm_payload_awk -v phase=render "$2/rows"
+    ' _ "$GSG_PROJECT" "$dir"
+    assert_rc 0 "$1 renders long payload rows"
+    [ "$RC" -eq 0 ]
+}
+
+check_payload_with() {
+    local dir="$SANDBOX/payload-$1" reference="$SANDBOX/payload-reference" chunk
+    awk_binary "$1" >/dev/null || skip_test "$1 is not installed"
+    render_long_payload_with "$1" "$dir" || return 1
+    assert_eq "$(<"$dir/chunk-count")" 2 "$1 closes the chunk after the large row"
+    run_cap env LC_ALL=C awk "FNR > 2 { print substr(\$0, 1, 8), length(\$0) }" "$dir/body.1" "$dir/body.2"
+    assert_rc 0 "$1 reads rendered rows"
+    assert_eq "$OUT" $'    1  + 9011\n    2  + 110010\n    1    9011\n    2    110010\n    3    14' "$1 keeps both rows and their overlap whole"
+    printf '    1  +  %08988d??\t??\303\251%%00%%25\n' 0 >"$dir/expected-row" &&
+        sed -n '3p' "$dir/body.1" >"$dir/actual-row" || return 1
+    cmp -s "$dir/expected-row" "$dir/actual-row" || fail "$1 garbled or truncated the wire row"
+    if [ "$1" != gawk ] && awk_binary gawk >/dev/null; then
+        render_long_payload_with gawk "$reference" || return 1
+        for chunk in 1 2; do
+            cmp -s "$reference/body.$chunk" "$dir/body.$chunk" || fail "$1 and gawk differ in chunk $chunk"
+        done
+        rm -rf -- "$reference" || return 1
+    fi
+}
+
+test_long_payload_rows_under_gawk() { check_payload_with gawk; }
+test_long_payload_rows_under_mawk() { check_payload_with mawk; }
+test_long_payload_rows_under_bwk() { check_payload_with bwk; }
+
+test_payload_wire_text_matches_across_awks() {
+    local name reference="$SANDBOX/wire-expected" actual
+    local input=$'lead\001\010\t\012\015\037\177\377\300\257\303\251\342\202\254\360\237\230\200%00%25'
+    printf 'lead??\t???????\303\251\342\202\254\360\237\230\200%%00%%25' >"$reference" || return 1
+    for name in gawk mawk bwk; do
+        awk_binary "$name" >/dev/null || continue
+        actual="$SANDBOX/wire-$name"
+        # shellcheck disable=SC2016 # the child Bash expands its own arguments
+        inline_run "$name" '
+            source "$1/lib/scan/extract.sh" &&
+            source "$1/lib/scan/llm-payload.sh" &&
+            llm_payload_wire_text "$2"
+        ' _ "$GSG_PROJECT" "$input" >"$actual" || return 1
+        cmp -s "$reference" "$actual" || fail "$name wire literal differs from the reference bytes"
+        if [ "$name" = gawk ]; then reference="$actual"; fi
+    done
+}
+
 run_file_tests

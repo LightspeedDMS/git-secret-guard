@@ -111,8 +111,8 @@ they are not part of `tests/run.sh`.
 ## Rules for changes
 
 - **Tests first.** A bug fix starts with a test that fails without it; a feature comes with tests for its behaviour,
-  including the failure paths. Prefer real git and real files; the scanner stand-ins in `tests/stubs/` exist to
-  drive cases the real tools cannot produce on demand.
+  including the failure paths. Prefer real git and real files; the stand-ins in `tests/stubs/` (the scanners and the
+  `claude` CLI, [tests/scan/README.md](tests/scan/README.md#the-claude-stand-in)) exist to drive cases the real tools cannot produce on demand.
 - **No secret-looking literals, anywhere.** Fake credentials are built at runtime from fragments (`fake_aws_key`,
   `fake_github_token` in `tests/support/lib.sh`) and never printed. `tests/project/test_quality.sh` scans the tree with the real
   scanners, and this repository is guarded by its own hook.

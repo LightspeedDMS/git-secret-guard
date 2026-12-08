@@ -12,6 +12,11 @@ The LLM scan step reads [llm-prompt.md](llm-prompt.md) for instructions, [llm-ru
   lookups the LLM step calls (allow entries, organization names, `~` descriptions). Tests: `tests/scan/test_llm_allow.sh`.
 - **LLM payload** uses [llm-payload.sh](llm-payload.sh) and [llm-payload.awk](llm-payload.awk) to prepare the offline context scope
   from the staged snapshot and render the private C3 blocks and citation manifest from scanner results.
+- **LLM CLI runner** [llm-run.sh](llm-run.sh) runs one chunk through a coding-agent CLI as an isolated job (own process group, empty
+  private cwd and TMPDIR, an allow-listed environment, a deadline) and prints one class line; the execution adapters in `llm-cli/`
+  (now [llm-cli/claude.sh](llm-cli/claude.sh)) give it the version gate, argv, environment, classification and answer extraction.
+  Detail: [docs/llm-scan.md](../../docs/llm-scan.md#the-cli-runner). Tests: `tests/scan/test_llm_run.sh`,
+  `tests/scan/test_llm_run_process.sh`, `tests/scan/test_llm_cli_claude.sh`.
 - **May depend on:** `lib/core/` only.
 - **Hook loading:** the libraries and files of this folder that the hook reads are listed in `GSG_HOOK_LIBS` and `GSG_HOOK_FILES`
   in `core/common.sh`, relative to `lib/` (for example `scan/extract.sh`). A new hook library goes into that list and nowhere else.

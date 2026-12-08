@@ -10,6 +10,33 @@ adapter and its stand-in are built on. Each fact names where it was observed; an
 
 Each CLI adapter has its own section here.
 
+### Answer checker
+
+The [answer checker](../lib/scan/llm-verdict.sh) consumes an adapter's extracted object and one C3 chunk. Load it with the
+allow and payload libraries. Call `llm_verdict_identity_load` once before dispatch. It reads the author and committer from
+Git and returns 1 if either identity is unusable. An empty email is valid. The name and the full `Name <>` form
+remain eligible for an identity match. The check uses the allow tables already loaded from HEAD.
+
+`llm_verdict_check ANSWER PAYLOAD CHUNK RESULT CATALOGUE` creates a new private result directory. Only exit 0 publishes a
+usable result. Exit 1 means an invalid answer. Exit 2 means an internal error and sets `LLM_VERDICT_ERROR` to a fixed
+diagnostic phrase. The checker writes no terminal output. It caps the original answer at 1 MiB and compares jq's raw stream
+events with a stream rebuilt from the parsed object to catch repeated decoded keys. Line numbers use decimal integer tokens
+within jq's exact integer range. Each citation must match a plus row in the named chunk, including chunks from a
+combined merge diff. See [LLM answer checker rarities](rarities.md#llm-answer-checker-a-control-character-in-a-model-value) and
+[new-name literal rarities](rarities.md#llm-answer-checker-a-literal-in-a-quoted-new-name) for wire text edge cases.
+
+- `findings` holds six NUL-terminated fields per surviving candidate in arbitrary order. They are raw path, kind (`file` or
+  `paths`), line or name index, rule ID, value, and rejected bit (0 or 1). Use the value only to deduplicate.
+- `clean` holds decimal indices, one per line, for sent name rows with no finding or exception in the answer before filtering.
+- `counts` holds the keys `accepted`, `identity`, `organization`, `literal`, `star`, and `scope` as `key=decimal` lines.
+  A candidate contributes one count to the disposition that dropped it.
+
+For reporting, call `llm_verdict_rules_load CATALOGUE` and `llm_verdict_mask_load PAYLOAD CLEAN_UNION`. The union contains the
+clean indices from completed chunks. Both loaders return 2 on local failure. Use `llm_verdict_display_path RAW_PATH` to set
+`REPLY` for warnings and `llm_verdict_report_line RAW_PATH LINE RULE REJECTED` to write a finding. The mask covers names in
+the manifest or the unscanned list until the completed chunks verify them clean. The caller merges, sorts and deduplicates
+the rows across chunks.
+
 ### Claude Code adapter
 
 "Isolated run" means the command line of #132 (`-p --model sonnet --effort low --tools "" --setting-sources "" --strict-mcp-config

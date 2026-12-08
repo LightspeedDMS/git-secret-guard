@@ -181,3 +181,19 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   over smart HTTP, which does not take that path.
 - **If hit.** A warning only. The clone and the install succeed.
 - **Possible fix.** None in this project; it is Git for Windows' own temp file handling. Test over smart HTTP.
+
+## LLM answer checker: a literal in a quoted new name
+
+- **What.** A `:paths` allow literal containing a backslash, double quote or invalid UTF-8 never drops a finding. The
+  checker compares the literal with the Git-quoted name sent on the wire, where those bytes are escaped.
+- **Why rare.** It takes both a new name with those bytes and an allow literal containing them.
+- **If hit.** The checker errs toward reporting. The literal filter leaves the finding in place.
+- **Possible fix.** Compare against the decoded name for this filter after verifying the citation against the wire row.
+
+## LLM answer checker: a control character in a model value
+
+- **What.** The wire text keeps tabs and U+0080–U+009F. A model value containing any of them makes the answer invalid.
+- **Why rare.** The model has to include the character in the reported value itself.
+- **If hit.** The checker errs toward blocking. The commit is blocked as an invalid answer even when the value occurs in
+  the cited row.
+- **Possible fix.** Align the wire encoding and the answer check for these characters.

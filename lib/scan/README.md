@@ -12,6 +12,8 @@ The LLM scan step reads [llm-prompt.md](llm-prompt.md) for instructions, [llm-ru
   lookups the LLM step calls (allow entries, organization names, `~` descriptions). Tests: `tests/scan/test_llm_allow.sh`.
 - **LLM payload** uses [llm-payload.sh](llm-payload.sh) and [llm-payload.awk](llm-payload.awk) to prepare the offline context scope
   from the staged snapshot and render the private C3 blocks and citation manifest from scanner results.
+- **LLM answer checker** uses [llm-verdict.sh](llm-verdict.sh) and [llm-verdict.jq](llm-verdict.jq) for C4 validation, C2 filtering,
+  and path masking. See the [maintainer interface](../../docs/llm-scan.md#answer-checker).
 - **May depend on:** `lib/core/` only.
 - **Hook loading:** the libraries and files of this folder that the hook reads are listed in `GSG_HOOK_LIBS` and `GSG_HOOK_FILES`
   in `core/common.sh`, relative to `lib/` (for example `scan/extract.sh`). A new hook library goes into that list and nowhere else.

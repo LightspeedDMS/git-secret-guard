@@ -743,6 +743,9 @@ Result: not yet recorded.
   PPA install into a silent source build. A failed redirection is reported before `2>/dev/null` applies: write
   `{ mapfile ... <"$f"; } 2>/dev/null`. bash 5.3 in the C locale reads a UTF-8 `…` after `$name` as part of the name: write `${name}…`.
 - **awk portability**: `tests/scan/test_awk_portability.sh` picks each interpreter through `awk_farm` and skips with a reason when one is absent.
+  mawk 1.3.4 20240123 (Ubuntu 24.04's `awk`) cannot compile an interval (`{4}`, `{2,}`, `{1,3}`) directly followed by `(`: the regex fails with
+  `REcompile() - panic: values still on machine stack`. Write the alternatives out instead, as `tests/scan/test_llm_catalogue.sh` does
+  (`T[0-9]{4}|T[0-9]{4}\.[0-9]{3}`, not `T[0-9]{4}(\.[0-9]{3})?`). CI's `suite (head)` runs mawk; locally only a machine with mawk shows it.
 - **No `realpath` at start-up.** macOS 12 has no `realpath` in `/usr/bin` or `/bin` (Homebrew coreutils links one into `/usr/local/bin` only), and a GUI
   git client or SmartGit starts the hook with a PATH that has nothing else. `hooks/secret-scan` and `bin/git-secret-guard` therefore find their own location
   with builtins plus plain `readlink` (no `-f`, BSD has none): `cd -P` on the directory part under `CDPATH=`, then a symlink is read and the walk repeats,

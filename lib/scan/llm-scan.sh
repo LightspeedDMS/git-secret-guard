@@ -83,17 +83,19 @@ llm_scan_configure() {
     LLM_SCAN_CATALOGUE="$SHARE/lib/scan/llm-rules.tsv"
 }
 
+# ^ why scratch alone is unavailable:local, not every preparation failure; a git or parse failure can be ours => hook-error (doc:llm-scan.md)
+llm_scan_prep_failed() {
+    if [ "$1" -eq 2 ]; then llm_scan_unavailable local scratch; else LLM_SCAN_ERROR="$2"; fi
+}
+
 llm_scan_prepare() {
     local scan_work="$1"
     [ "$LLM_SCAN_ACTIVE" -eq 1 ] || return 0
     LLM_SCAN_PAYLOAD="$scan_work/llm-payload"
-    if ! llm_payload_collect "$LLM_SCAN_PAYLOAD"; then
-        LLM_SCAN_ERROR='payload preparation'
-        return 0
-    fi
+    llm_payload_collect "$LLM_SCAN_PAYLOAD" || { llm_scan_prep_failed "$?" 'payload preparation'; return 0; }
     if [ "$LLM_PAYLOAD_CANDIDATES" -eq 0 ]; then return 0; fi
     LLM_SCAN_STARTED=1
-    if ! llm_payload_context "$LLM_SCAN_PAYLOAD"; then LLM_SCAN_ERROR='context preparation'; return 0; fi
+    llm_payload_context "$LLM_SCAN_PAYLOAD" || { llm_scan_prep_failed "$?" 'context preparation'; return 0; }
     llm_context_start "$scan_work" || return 0
 }
 
@@ -328,6 +330,7 @@ llm_scan_cooldown() {
         case "$cause" in
             quota) seconds=1800 ;;
             rate-limit | provider-down | network) seconds=300 ;;
+            not-installed) seconds=86400 ;;
             timeout)
                 [ "$LLM_SCAN_FINISHED" -eq 0 ] || continue
                 seconds=1800 ;;
@@ -415,6 +418,7 @@ llm_scan_step() {
     LLM_SCAN_LAST="$SECONDS" LLM_SCAN_EXPIRED=0
     LLM_SCAN_DEADLINE=$((LLM_SCAN_LAST + LLM_SCAN_TIMEOUT))
     if [ -n "$LLM_SCAN_ERROR" ]; then llm_scan_finish hook-error; return 1; fi
+    if [ -n "${LLM_SCAN_DETAILS[local]+set}" ]; then llm_scan_finish unavailable; return 0; fi
     [ "$LLM_PAYLOAD_CANDIDATES" -gt 0 ] || return 0
     LLM_SCAN_STARTED=1
     if ! llm_scan_assets_ok 2>/dev/null; then
@@ -446,13 +450,24 @@ llm_scan_step() {
         llm_scan_finish hook-error
         return 1
     fi
-    if llm_scan_state cooldown; then llm_scan_finish cooldown; return 0; fi
+    # ^ why silent during a not-installed cooldown, not the cooldown WARNING; a user without the CLI is told once a day (decision 2026-12-09)
+    if llm_scan_state cooldown; then
+        llm_scan_finish cooldown
+        if [ "$LLM_SCAN_CAUSE" = not-installed ]; then LLM_SCAN_WARNING=''; fi
+        return 0
+    fi
 
     rc=0
     llm_scan_before_dispatch "$scan_work" 2>/dev/null || rc=$?
     case "$rc" in
         0) ;;
-        1) llm_scan_finish unavailable; return 0 ;;
+        1)
+            llm_scan_finish unavailable
+            # ^ invariant any state warning => the cooldown may be lost => the next commit warns again => no once-a-day claim
+            if [ "$LLM_SCAN_CAUSE" = not-installed ] && [ -n "$LLM_SCAN_WARNING" ] && [ -z "$LLM_SCAN_STATE_WARNING" ]; then
+                LLM_SCAN_WARNING+='; shown again at most once a day; turn the check off with git-secret-guard llm-scan disable'
+            fi
+            return 0 ;;
         2) llm_scan_finish hook-error; return 1 ;;
         3)
             llm_scan_unavailable timeout "$LLM_SCAN_TIMEOUT"

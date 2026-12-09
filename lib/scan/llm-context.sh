@@ -42,7 +42,7 @@ llm_context_report() {
 # ^ invariant all matching lines of a range are withheld; a missing end withholds the complete file
 # ^ security intersect with the prepared line index instead of trusting a scanner number as a loop bound
 llm_context_hits() {
-    local file first last key line path
+    local file first last key line path scanner
     local -A scope_paths=() scope_lines=() failed_paths=() starts=() ends=()
     local -a paths=()
     while IFS=$'\t' read -r key line; do
@@ -50,21 +50,23 @@ llm_context_hits() {
         scope_paths["$REPLY"]=1
         scope_lines["$key:$line"]=1
     done <"$LLM_SCAN_PAYLOAD/positions" || return 1
-    while IFS= read -r -d '' file; do
-        IFS= read -r -d '' first && IFS= read -r -d '' last || return 1
-        case "$file" in
-            .gitleaksignore.gsg-committed | .betterleaksignore.gsg-committed)
-                if [ -d "$LLM_CONTEXT_OUT/betterleaks-tree" ]; then file="${file%.gsg-committed}"; fi ;;
-        esac
-        [ -n "$file" ] && [ -n "${scope_paths[$file]:-}" ] || return 1
-        if [[ $first == '?' || $last == '?' ]] || [ "$last" -lt "$first" ]; then
-            failed_paths["$file"]=1
-        else
-            paths+=("$file")
-            starts[${#paths[@]}]="$first" ends[${#paths[@]}]="$last"
-        fi
-    done <"$LLM_CONTEXT_OUT/private.rows" || return 1
-    [ -z "$file" ] || return 1
+    for scanner in "${GSG_SCANNERS[@]}"; do
+        while IFS= read -r -d '' file; do
+            IFS= read -r -d '' first && IFS= read -r -d '' last || return 1
+            case "$file" in
+                .gitleaksignore.gsg-committed | .betterleaksignore.gsg-committed)
+                    if [ -d "$LLM_CONTEXT_OUT/betterleaks-tree" ]; then file="${file%.gsg-committed}"; fi ;;
+            esac
+            [ -n "$file" ] && [ -n "${scope_paths[$file]:-}" ] || return 1
+            if [[ $first == '?' || $last == '?' ]] || [ "$last" -lt "$first" ]; then
+                failed_paths["$file"]=1
+            else
+                paths+=("$file")
+                starts[${#paths[@]}]="$first" ends[${#paths[@]}]="$last"
+            fi
+        done <"$LLM_CONTEXT_OUT/$scanner.private" || return 1
+        [ -z "$file" ] || return 1
+    done
 
     # ^ security only actual prepared positions can become hits, including all context positions between StartLine and EndLine
     local i
@@ -104,7 +106,7 @@ llm_context_withhold() {
 }
 
 llm_context_collect() {
-    local root="$LLM_SCAN_PAYLOAD/context" windows=0 file
+    local root="$LLM_SCAN_PAYLOAD/context" windows=0 file scanner
     if proc_is_windows; then
         windows=1
         root="$(cygpath -m "$root")" || return 1
@@ -112,13 +114,18 @@ llm_context_collect() {
     [ -f "$LLM_CONTEXT_OUT/trufflehog.errors" ] && [ ! -s "$LLM_CONTEXT_OUT/trufflehog.errors" ] &&
         [ -f "$LLM_CONTEXT_OUT/betterleaks.errors" ] && [ ! -s "$LLM_CONTEXT_OUT/betterleaks.errors" ] &&
         [ -f "$LLM_CONTEXT_OUT/trufflehog.json" ] && [ -s "$LLM_CONTEXT_OUT/betterleaks.json" ] || return 1
+    llm_context_report "$LLM_CONTEXT_OUT/trufflehog.json" trufflehog "$root" "$windows" >"$LLM_CONTEXT_OUT/trufflehog.private" ||
+        return 1
     {
-        llm_context_report "$LLM_CONTEXT_OUT/trufflehog.json" trufflehog "$root" "$windows" || return 1
         for file in "$LLM_CONTEXT_OUT"/betterleaks{,-extra}.json; do
             if [ -f "$file" ]; then llm_context_report "$file" betterleaks "$root" "$windows" || return 1; fi
         done
-    } >"$LLM_CONTEXT_OUT/private.rows" || return 1
-    [ -s "$LLM_CONTEXT_OUT/private.rows" ] || return 0
+    } >"$LLM_CONTEXT_OUT/betterleaks.private" || return 1
+    # ^ security a found marker without a row of its own scanner => its report was lost; rc 1 withholds all; see report.sh:_report_cross_check
+    for scanner in "${GSG_SCANNERS[@]}"; do
+        if [ -e "$LLM_CONTEXT_OUT/$scanner.found" ] && [ ! -s "$LLM_CONTEXT_OUT/$scanner.private" ]; then return 1; fi
+    done
+    [ -s "$LLM_CONTEXT_OUT/trufflehog.private" ] || [ -s "$LLM_CONTEXT_OUT/betterleaks.private" ] || return 0
     llm_context_hits
 }
 

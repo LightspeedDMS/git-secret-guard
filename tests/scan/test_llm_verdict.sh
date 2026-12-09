@@ -228,6 +228,9 @@ code.txt|19|host-name|with spaces|example with spaces|drop
 code.txt|20|host-name|misplaced.example|misplaced.example|keep
 code.txt|21|net-ip-address|192.0.2.10|192.0.2.10|drop
 code.txt|22|host-name|wire?.example|$wire_literal|drop
+code.txt|23|id-person-name|Example|Example|keep
+code.txt|24|id-account-name|/srv/committer/build|/srv/committer/build|keep
+code.txt|25|host-path|/srv/Example Author/build|/srv/Example Author/build|keep
 values.yaml|1|host-name|example|unused|drop
 values.yaml|1|host-path|example|unused|keep
 special.txt|1|host-name|example|unused|drop

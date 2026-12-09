@@ -58,11 +58,12 @@ _llm_payload_extract() (
 )
 
 # ^ invariant args = fresh absolute dir under hook work dir; rc 0 sets LLM_PAYLOAD_CANDIDATES before HEAD allow lookup; rc 1 no payload
+# ^ invariant rc 2 = the private folder cannot be made (scratch, unavailable:local); any later failure is rc 1
 llm_payload_collect() {
     local LC_ALL=C dir="$1" parents=0 kind key path="" n complete=0
     local -A added=() names=() binary=() selected=() lfs=()
     LLM_PAYLOAD_CANDIDATES=0
-    (umask 077 && mkdir -- "$dir") || return 1
+    (umask 077 && mkdir -- "$dir") || return 2
     if [ "${#GSG_EXCLUDES[@]}" -eq 0 ]; then
         _llm_payload_diff "$dir" 2>"$dir/git-errors" || return 1
     else
@@ -115,11 +116,13 @@ llm_payload_collect() {
 }
 
 # ^ invariant args = collected dir; rc 0 writes the offline context tree before HEAD allow lookup; rc 1 no prepared scope
+# ^ invariant rc 2 = its folder or empty scratch files cannot be made (unavailable:local); a bad parents file or awk failure is rc 1
 llm_payload_context() (
     local LC_ALL=C dir="$1" windows=0 macos=0 parents
-    umask 077 || return 1
-    read -r parents <"$dir/parents" && mkdir -- "$dir/context" || return 1
-    : >"$dir/local-failed" && : >"$dir/positions" || return 1
+    umask 077 || return 2
+    read -r parents <"$dir/parents" || return 1
+    mkdir -- "$dir/context" || return 2
+    : >"$dir/local-failed" && : >"$dir/positions" || return 2
     if gsg_is_windows; then
         windows=1
     elif gsg_os_fill && [ "$GSG_UNAME_S" = Darwin ]; then

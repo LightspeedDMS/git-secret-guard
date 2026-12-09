@@ -30,7 +30,8 @@ C2 filters over a sandboxed Git payload, and report masking.
 [test_llm_hook.sh](test_llm_hook.sh) drives `git commit` with the Claude and scanner stand-ins. The shared harness disables
 the LLM check in both the hook sandbox and the installed lifecycle state fixture. This file enables it and exercises findings, answer failures, context withholding,
 the HEAD allow-file order, the deadline after the primary verdict, and signal cleanup. Installed-hook cases cover the
-first-use notice and the cooldown across commits. A direct context test checks the withholding list at the deadline.
+first-use notice and the cooldown across commits. Direct context tests check the withholding list at the deadline and the
+failed private scope after a scanner hit without a readable row.
 
 ## The `claude` stand-in
 

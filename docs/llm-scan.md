@@ -11,7 +11,8 @@ for the fixed model and effort.
   lines and names new relative to every parent, without unchanged context.
 - Up to three unchanged context lines on each side of an ordinary change. Both local scanners check that context offline.
   The hook substitutes `[withheld]` for flagged context. A finding without a usable range withholds the affected file's
-  context. An incomplete scanner result or unattributable finding withholds the whole context scope.
+  context. An incomplete scanner result, an unattributable finding, or a scanner that reports a hit without a readable row
+  withholds the whole context scope.
 - Paths of changed files already at HEAD, and the rule fields, globs and text of
   [description exceptions](llm-allow.md#walkthrough) from HEAD. File sections carry a code or settings label. Hunk labels
   from the source are omitted. Control bytes such as the CR of CRLF are represented by `?`.
@@ -75,7 +76,7 @@ step: 60 s by default, 10 to 600 s with `llm-scan timeout`.
 An unavailable check normally lets the commit proceed with one warning, such as:
 
 ```text
-git-secret-guard: WARNING: LLM check skipped (claude: not found); not checked: this commit
+git-secret-guard: WARNING: LLM check skipped (claude: not found); not checked: this commit; shown again at most once a day; turn the check off with git-secret-guard llm-scan disable
 ```
 
 When available, the warning lists unchecked paths or path and line numbers. A new name stays masked as `new file <N>` until
@@ -84,7 +85,7 @@ own warning.
 
 | Cause | Text inside the warning | Default cooldown |
 |---|---|---|
-| CLI missing | `not found` | None |
+| CLI missing | `not found` | 24 hours, without a warning while it holds |
 | CLI refused by the locator | `refused: <reason>` if a reason is available | None |
 | Version refused | `version <version> not supported` | None |
 | Login missing or expired | `not logged in` | None |
@@ -94,11 +95,21 @@ own warning.
 | Network failure | `network unreachable` | 5 minutes |
 | Deadline | `no answer within <seconds> s` | 30 minutes if no chunk finished with an answer or other engine result |
 | CLI failed or returned no usable answer object | `did not run correctly`, sometimes with `(exit <n>)` | None |
-| Local preparation or launch failure | `local problem`, with a detail when available | None |
+| Local preparation or launch failure | `local problem`, with a detail when available (`scratch`, `jq`) | None |
 
 Cooldowns apply per adapter. If an adapter reports a future reset time, the hook uses it, capped at 24 hours. While the
 cooldown holds, the hook skips discovery and dispatch and appends `retrying after <HH:MM>, or now with git-secret-guard llm-scan enable`
-to the warning. A malformed or out-of-range cooldown is ignored. The current Claude adapter does not classify network failures
+to the warning. A missing CLI is the exception: its warning appears on the first eligible commit and then at most once a day,
+and while its cooldown holds a commit passes without a warning. `git-secret-guard llm-scan disable` silences it for good,
+and `llm-scan enable` clears the cooldown: run it after [installing Claude Code](#status-and-doctor). If
+the hook cannot save that cooldown, it says `could not save the LLM cooldown`, leaves out the once-a-day hint and warns
+again on the next commit. A malformed or out-of-range cooldown is ignored.
+
+The hook prepares the payload and the context scope in its scratch folder before the pattern scan. If it cannot create
+that folder or write its files there (a full disk, for example), the check is unavailable with `local problem: scratch`
+and the commit passes once the pattern scan does. A Git or parsing failure while preparing the payload blocks as an
+internal failure, `the LLM check failed inside git-secret-guard (payload preparation)`, because it may be a defect in the
+hook rather than in the machine. The current Claude adapter does not classify network failures
 separately or report a reset time. It treats HTTP 429 as rate limiting. See [engine health](#engine-health-limits-outages-expired-login).
 A plan usage limit also says `rate limited` with the 5-minute cooldown, because Claude Code reports it with the same
 engine fields ([a known limit](rarities.md#claude-code-a-plan-usage-limit-reads-as-a-rate-limit)).
@@ -144,9 +155,20 @@ Claude Code found only inside them reads `on, claude not found`. Doctor lists re
 `llm-scan: claude is not found when this repository's folders are excluded`, or
 `llm-scan: claude cannot be located here; git cannot name this repository's folders` when git cannot name them.
 
-The missing-Claude warning is standing while the check is enabled and the locator cannot find Claude Code. Install Claude
-Code in a trusted location available to the locator, or turn off the check machine-wide with `git-secret-guard llm-scan disable`.
-A repository opt-out leaves the machine setting enabled.
+The missing-Claude warning in `status` and `doctor` is standing while the check is enabled and the locator cannot find
+Claude Code; at commit time it appears at most once a day. Install Claude Code in a trusted location available to the
+locator, or turn off the check machine-wide with `git-secret-guard llm-scan disable`. A repository opt-out leaves the
+machine setting enabled.
+
+If you install Claude Code while the 24-hour cooldown of a missing CLI holds, your commits get no LLM check and no
+message until that cooldown ends. Run `git-secret-guard llm-scan enable` after installing it: that clears the cooldown,
+so the next commit is checked.
+
+On an Intel Mac, Homebrew leaves `/usr/local/bin` writable by the `admin` group. A Claude Code installed there with
+`npm install -g` is refused on every commit with a `refused: ... is group-writable` reason, because the locator cannot tell
+on macOS who else is in that group; a refusal starts no cooldown. Install Claude Code with its native installer, which
+puts it in `~/.local/bin`, or remove the group write bit from the folder the reason names (`chmod g-w <folder>`, with
+`sudo` when you do not own it).
 
 ## Maintainer notes
 
@@ -155,7 +177,17 @@ A repository opt-out leaves the machine setting enabled.
 `lib/scan/llm-scan.sh` and `lib/scan/llm-context.sh` run in the hook worker. The worker reads settings and the repository
 opt-out before it prepares the extra context scope. Each scanner writes that scope to a private directory. The worker
 uses report metadata to associate findings with the staged paths and line ranges. If a diagnostic has no reliable path,
-all context in the private scope is withheld. The primary scanner verdict uses its own reports.
+all context in the private scope is withheld. `llm_context_collect` keeps each scanner's rows apart (`<scanner>.private`)
+and fails the whole scope when a scanner's `<scanner>.found` marker exists without a row of its own, the same loss
+`_report_cross_check` blocks on in the primary scope. The primary scanner verdict uses its own reports.
+
+`llm_payload_collect` and `llm_payload_context` return 2 only when their scratch folder or empty scratch files cannot be
+made; `llm_scan_prep_failed` turns that into `unavailable:local` (detail `scratch`), which `llm_scan_step` reports right
+after the primary verdict. Every other preparation failure (Git, the extract parser, a malformed intermediate file) is
+`hook-error`, because it cannot be told apart from a defect. A missing CLI starts a 24-hour cooldown in
+`llm_scan_cooldown`; `llm_scan_step` adds the `llm-scan disable` hint to that warning only when no state warning is set
+(a lost cooldown save would make its once-a-day claim false) and empties the warning of a commit
+inside a `not-installed` cooldown, which still records the outcome `cooldown`.
 
 After the primary scan passes, the worker checks HEAD's allow file if there are candidates. It applies `[skip]` before
 the notice, identity, cooldown, CLI discovery and version checks. It checks the shipped prompt, catalogue and schema

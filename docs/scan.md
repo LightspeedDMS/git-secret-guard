@@ -112,8 +112,8 @@ To bypass this check for one commit: git commit --no-verify
    repository-local `hook.git-secret-guard.enabled=false`, a git older than 2.54 that ignores config hooks; a
    `core.hooksPath` does not stop config hooks). Exemption notices and warnings (`using .gitleaks.toml from HEAD ...`,
    `.gitleaks.toml at HEAD does not load on its own and was skipped ...`, `N staged file(s) excluded ...`) come before it. Any
-   [LLM availability warning](llm-scan.md) follows the pass line, before [the coverage reminder](#the-coverage-reminder), when
-   they apply:
+   warning from the [LLM check](llm-scan.md) follows the pass line, before [the coverage reminder](#the-coverage-reminder), when
+   it applies. The LLM check runs at pre-commit after both pattern scanners pass:
    - **Scanned:** `git-secret-guard: scanned 3 files, 214 added lines (trufflehog 3.99.2, betterleaks 1.9.0): no findings, 1s`.
    - **Paths only** (for example, a pure rename or an added binary file): `git-secret-guard: scanned 1 file, 0 added lines (...): no findings, 1s`.
      A path finding appears as `paths of this commit:<line>`. Each listed path occupies one line, starting at 1.
@@ -124,7 +124,7 @@ To bypass this check for one commit: git commit --no-verify
 
    The file and line counts describe the extracted content. When only paths are scanned, the single path input is counted as one file.
    The versions are the pinned
-   ones `install` verified and recorded in the settings file; the hook never runs `--version`, and a settings file from an older
+   ones `install` verified and recorded in the settings file. The hook never runs the pattern scanners with `--version`. A settings file from an older
    install (or a value that is not digits and dots) prints the tool names without versions. The time is whole seconds
    (`$SECONDS`, because bash 4.4 and BSD `date` have no sub-second clock), so it can be off by one. The line holds no path, no
    candidate value and no scanner text. The counts are what was handed to both scanners; betterleaks' default config still skips some

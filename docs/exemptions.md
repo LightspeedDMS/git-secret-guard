@@ -1,7 +1,7 @@
 # Exemptions
 
 False positives are recorded **in the repository**, so everyone who clones it gets the same result and every exemption
-is versioned and reviewable. Three in-repo mechanisms exist, plus three local switches. All the in-repo files are read
+is versioned and reviewable. All the in-repo exemption files are read
 **from HEAD**, never from the index or the work tree: a commit cannot exempt itself, and the first commit that an
 exemption covers is the one after it was committed. The one exception: `git commit --amend` of the commit that added an
 exemption is covered by it, because HEAD already holds it (the `git commit --amend` row below).
@@ -78,6 +78,11 @@ Verified with the real trufflehog 3.99.2 and betterleaks 1.9.0
 
 betterleaks honours both of its markers natively, `gitleaks:allow` and `betterleaks:allow`. The marker must be on the **same line** as the value; a marker on the line above
 mutes nothing. A secret that only one of the tools detects needs only that tool's marker.
+
+## LLM exemptions
+
+Use the [`.sensitive-info-allow` walkthrough](llm-allow.md) for LLM findings, LLM-only path skips and settings locations.
+It also covers [`gsg:sensitive-ok`](llm-allow.md#inline-markers) claims on individual lines.
 
 ## Accepting a PII false positive
 

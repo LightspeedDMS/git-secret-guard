@@ -8,7 +8,7 @@ for secrets. Findings from either scanner block the commit.
 
 - **Global and additive.** It is a git config-based hook (git 2.54+), so it covers every repository, including ones cloned
   later, and runs alongside the hooks a repository brings (husky, the pre-commit framework, `.git/hooks`).
-- **Fails closed.** A missing tool, a broken setting or a scanner error blocks the commit; it never passes unscanned.
+- **Pattern scans fail closed.** A missing scanner, broken scanner settings or a scanner error blocks the commit.
 - **Never prints a secret.** Findings name the scanner, rule, file and line, never the value.
 - **Pinned, verified tools.** The scanners are downloaded at the versions in `tools.lock` and checked by SHA-256.
 - **Coverage report.** `doctor` finds the repositories and git installs on the machine that are not protected, and why.
@@ -65,7 +65,7 @@ anything: run plain `install`, and run it again from a newer checkout to upgrade
 git commit ...                      # scanned automatically
 git-secret-guard status             # what is installed and what git resolves; exit 1 on any MISMATCH or MISSING
 git-secret-guard doctor             # which repositories and gits on this machine are not protected, and why
-git-secret-guard llm-scan disable   # the LLM check: enable, disable, timeout (docs/install.md#sections-levels-and-the-summary)
+git-secret-guard llm-scan disable   # turn off the LLM check (enable, disable, timeout, cli)
 git-secret-guard uninstall          # restore what was there before
 git-secret-guard help               # every command and flag, llm-scan's too
 ```
@@ -100,14 +100,11 @@ Details: [docs/exemptions.md](docs/exemptions.md).
 - Merge scans check added lines relative to every parent. Reverts, cherry-picks, `git am`, `rebase -i` picks, squash and fixup,
   tags and notes fall outside these checks. [Coverage by Git command](docs/scan.md#the-commit-message).
 - Binary files, including UTF-16 text, are not scanned.
-- PII is blocked too (US SSN, credit cards, IBAN, phone numbers), with limits: cards and IBANs only when their checksum passes, bare or
+- The pattern scanners block PII too (US SSN, credit cards, IBAN, phone numbers), with limits: cards and IBANs only when their checksum passes, bare or
   spaced SSNs and phone numbers only next to a keyword on the same line, no email addresses; a `.gitleaks.toml` at HEAD that betterleaks
   loads turns these rules off, and a legitimate value that matches blocks until it is accepted
   ([docs/scan.md#pii-rules](docs/scan.md#pii-rules), [docs/exemptions.md](docs/exemptions.md#accepting-a-pii-false-positive)).
-- Scanning is pattern-only: no credential is ever tested against a vendor, so every match blocks, real or not (a fake token in a
-  test fixture does too). Accept a false positive with a committed `.secret-scan-ignore` entry or the inline markers
-  ([docs/exemptions.md](docs/exemptions.md)).
-- Each commit costs a few seconds, mostly trufflehog's start-up.
+- Pattern scanners run without credential verification. The [LLM scan](docs/llm-scan.md) can send eligible staged changes to its provider.
 
 The full list: [docs/scan.md#limits](docs/scan.md#limits).
 
@@ -118,6 +115,7 @@ The full list: [docs/scan.md#limits](docs/scan.md#limits).
 | [docs/architecture.md](docs/architecture.md) | how the parts fit together: the commit path, the CLI, `lib/`, the trust model, the platforms |
 | [docs/install.md](docs/install.md) | install, upgrade, uninstall, `status`, the `core.hooksPath` takeover, GitHub Desktop on Linux; auto-update and signed releases: [docs/auto-update.md](docs/auto-update.md); rare cases: [docs/rarities.md](docs/rarities.md) |
 | [docs/scan.md](docs/scan.md) | how a scan runs, its output, the settings file, signals, Git LFS, the scan's limits |
+| [docs/llm-scan.md](docs/llm-scan.md) | what the LLM check sends, controls, warnings and outcomes |
 | [docs/exemptions.md](docs/exemptions.md) | `.secret-scan-ignore`, inline markers, betterleaks config, local switches |
 | [docs/doctor.md](docs/doctor.md) | the coverage report, its checks and exit status, the weekly timer |
 | [docs/platforms.md](docs/platforms.md) | supported platforms and the git upgrade on Linux, macOS, Windows and WSL |

@@ -93,11 +93,8 @@ outer bound.
 
 **On Windows** the update wrapper `update-task.cmd` takes the place of the two units: `auto-update: timer inactive: <path> is missing` (or `was not written by git-secret-guard`) is the unit finding, the interval is always `1h`, the age rule reads the wrapper's mtime when no run is recorded and its hint names `update.log`, there is no linger line, and `schtasks` is never run.
 
-**LLM check.** After auto-update the machine section prints the `llm-scan:` lines (WARNING, info and ok only, never a PROBLEM): the same lines and levels as `status`, from the settings file, the adapter locator's
-verdict and the outcome record, with no engine started ([install.md](install.md#sections-levels-and-the-summary)). They count in `warnings:` and never change the exit status. A repository that set `git config --local gsg.llmScan false`
-gets the info finding `llm-scan: off for this repository (gsg.llmScan=false)`; a value git cannot read as a boolean is a WARNING finding.
-The machine lines locate the engine with no repository excluded. A repository gets one more WARNING finding, `llm-scan: <engine> is not found when this repository's folders are excluded`,
-only when the engine is found machine-wide but sits inside that repository's work tree, git dir or common dir (the commit there would not find it); when both verdicts agree there is no line.
+**LLM check.** After auto-update the machine section prints the [LLM check status](llm-scan.md#status-and-doctor).
+Machine discovery does not exclude repository directories. LLM warnings count in the report's warning total.
 
 These are machine lines like the others: a PROBLEM is recorded in the findings record and comes back in `--recheck`.
 
@@ -134,7 +131,7 @@ repository is, and it is reported under the bare repository's path (its common d
 | HEAD `.gitleaks.toml` | a symlink or directory at HEAD, or a file git cannot read, is a PROBLEM (the hook blocks every commit); otherwise the hook's own pre-flight (`betterleaks_config_preflight`, under the smaller of `DOCTOR_TIMEOUT_SECONDS` and `SCAN_TIMEOUT_SECONDS`): a config betterleaks refuses to load (a relative `[extend] path`, a rule it does not have, a syntax error) is the hook's WARNING sentence that the config is skipped (the hook scans every commit without it, [exemptions](exemptions.md#the-repositorys-own-betterleaks-configuration)); a timeout or another load failure is a PROBLEM; one that loads but leaves betterleaks' built-in rules off is the hook's WARNING sentence. If betterleaks or timeout is unusable the check is reported as not done (WARNING), never skipped silently |
 | `.pre-commit-config.yaml` | info when `<common-dir>/hooks/pre-commit` is not the pre-commit framework's hook (`pre-commit install not run`) |
 | Repo-local `core.hooksPath` | info (husky and similar): config hooks run whatever it says, so it is harmless, and it is listed so you can see it |
-| LLM check opt-out | `git config --local gsg.llmScan false` is info (`llm-scan: off for this repository (gsg.llmScan=false)`); a local value git cannot read as a boolean is a WARNING (`llm-scan: gsg.llmScan of this repository cannot be read; set it to true or false`). Only the local scope counts; the key elsewhere is ignored. Never a PROBLEM |
+| LLM check | Reports the [repository-local setting and engine lookup](llm-scan.md#status-and-doctor). |
 | A check that cannot run | PROBLEM, never silence: `cannot read the hook config (git config exit N: ...)`, `cannot read core.hooksPath (...)`, `cannot read the hooks git runs (...)`, a checkout or worktree that `cannot be entered` |
 
 ## Output and exit status

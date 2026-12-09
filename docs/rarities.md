@@ -290,3 +290,22 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **Why rare.** Install copies the assets with the rest of the hook. A missing or unreadable asset indicates a damaged share.
 - **If hit.** The hook blocks the commit even if LLM scanning is off or the repository has opted out.
 - **Possible fix.** Run `git-secret-guard doctor` to diagnose the share and reinstall to restore the shipped files.
+
+## LLM locator: an inaccessible PATH directory
+
+- **What.** An absolute PATH entry that exists but cannot be entered stops the locator before later candidates are tried.
+- **Why rare.** Interactive sessions normally contain directories the current user can enter, even when the directory is empty.
+- **If hit.** The LLM check reports the locator's refusal. Remove the inaccessible directory from PATH or correct its permissions.
+
+## LLM locator: a host without the fixed system utilities
+
+- **What.** The locator uses `/bin/ls` and `/usr/bin/readlink` on Linux. A host without these paths, such as some NixOS
+  setups, can refuse a CLI even if equivalent utilities are on PATH.
+- **If hit.** The LLM check warns and skips dispatch. The locator requires the fixed utilities to verify a candidate.
+
+## LLM locator: Linux ACLs and Apple Silicon Homebrew modes
+
+- **Linux ACLs.** The locator checks ownership and Unix mode bits. It does not inspect ACL entries separately.
+  Use a CLI and containing directories whose permissions are controlled by you or the system administrator.
+- **Apple Silicon.** The descriptor includes `/opt/homebrew/bin`. The locator's ownership and mode checks for that
+  installation layout were not exercised on an Apple Silicon machine in the original locator tests.

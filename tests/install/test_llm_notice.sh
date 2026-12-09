@@ -8,6 +8,7 @@ NOTICE_HEAD="git-secret-guard: new LLM check"
 
 test_install_prints_the_notice_until_the_settings_file_says_it_was_shown_and_writes_nothing() {
     local state
+    local LC_KEEP_LLM_DEFAULT=1
     lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
     gsg install
     assert_rc 0 "first install"

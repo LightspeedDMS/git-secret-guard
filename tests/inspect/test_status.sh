@@ -780,7 +780,7 @@ st_installed_damage_loop() {
         assert_rc 1 "$rel $mode, installed CLI"
         assert_not_contains "$OUT" "files present and readable" "$rel $mode: no healthy line"
         case "$rel" in
-            core/common.sh | scan/exempt.sh | core/llm-cli/registry.sh | core/llm-settings.sh)
+            core/common.sh | scan/exempt.sh | core/llm-cli/registry.sh | core/llm-cli/claude.sh | core/llm-locate.sh | core/llm-settings.sh)
                 assert_contains "$ERR" "$path: $startup_error" "$rel $mode: bash's startup error names it"
                 assert_not_contains "$OUT" "hook libraries" "$rel $mode: the CLI never got as far as the status line"
                 ;;

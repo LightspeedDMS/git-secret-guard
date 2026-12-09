@@ -155,7 +155,7 @@ assert_summary() {
 }
 
 test_status_plain_output_has_sections_levels_and_a_summary() {
-    fresh_install
+    fresh_install && rm -- "$LC_STATE/llm-scan" || return 1
     gsg status
     assert_rc 0 "status after install"
     assert_contains "$OUT" $'install:\n  info     installed version: ' "install section first, info level"
@@ -175,7 +175,7 @@ test_status_plain_output_has_sections_levels_and_a_summary() {
 }
 
 test_status_summary_counts_problems_and_uses_the_singular() {
-    fresh_install
+    fresh_install && rm -- "$LC_STATE/llm-scan" || return 1
     rm -f -- "$LC_DATA/hooks/secret-scan" || return 1
     gsg status
     assert_rc 1 "a missing hook script"
@@ -202,7 +202,7 @@ test_status_not_installed_still_exits_1_with_a_problem_line_and_a_summary() {
 
 test_status_in_terminal_mode_draws_icons_and_colours_only_the_icon() {
     local esc=$'\e'
-    fresh_install
+    fresh_install && rm -- "$LC_STATE/llm-scan" || return 1
     ui_force_terminal
     gsg status
     assert_rc 0 "status"

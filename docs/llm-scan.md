@@ -1,14 +1,56 @@
 # The LLM scan
 
 The LLM scan (story #132) checks a commit's staged changes with an LLM command-line tool (the Claude Code adapter first) for
-sensitive information that has no fixed pattern: internal hostnames, addresses, names of people and similar. It is being built;
-what is sent and to whom, the switch, the repository opt-out, the timeout and the failure classes are documented here when the
-feature lands. For now this page holds the maintainer notes: facts about each supported CLI, observed on real installs, that its
-adapter and its stand-in are built on. Each fact names where it was observed; anything not listed as observed is not established.
+sensitive information that has no fixed pattern, such as internal hostnames, addresses and names of people. The step runs
+in pre-commit after both local scanners pass. It sends staged added lines and new file names to the provider configured in
+the selected CLI. Unchanged hunk context is checked offline by both scanners first. A match withholds the affected context
+lines. A scanner failure or a finding without a usable range withholds the affected file's context. The block also includes
+existing paths and the description entries from HEAD's `.sensitive-info-allow`. Scanner allowlists and path exclusions apply.
+
+The check is on by default. The first eligible commit claims the current notice revision, prints the notice and sends
+nothing. Use `git-secret-guard llm-scan disable` to switch it off across repositories or set `git config --local gsg.llmScan false`
+in one repository. Unreadable settings or a non-boolean repository setting produce a warning and prevent dispatch.
+
+Findings, invalid allow files, invalid answer objects and internal check failures block the commit. When the CLI cannot
+provide an answer, the hook warns and identifies unchecked work. Names of new files are masked until the name itself passes
+the LLM check. Reports use the shipped rule catalogue and keep scanner and model values private.
 
 ## Maintainer notes
 
-Each CLI adapter has its own section here, after the runner they share.
+### Orchestrator
+
+`lib/scan/llm-scan.sh` and `lib/scan/llm-context.sh` run in the hook worker. The worker reads settings and the repository
+opt-out before it prepares the extra context scope. Each scanner writes that scope to a private directory. The worker
+uses report metadata to associate findings with the staged paths and line ranges. If a diagnostic has no reliable path,
+all context in the private scope is withheld. The primary scanner verdict uses its own reports.
+
+After the primary scan passes, the worker checks HEAD's allow file if there are candidates. It applies `[skip]` before
+the notice, identity, cooldown, CLI discovery and version checks. It checks the shipped prompt, catalogue and schema
+against the expected SHA-256 digests in `llm_scan_assets_ok`. Update the digest when changing any of those assets.
+
+The suite's `GSG_ENV` sets `LC_ALL=C`, so only `test_utf8_commit_locales_preserve_payload_bytes` catches a missing export, and
+each byte-sensitive command on the LLM path must set `LC_ALL=C` on the command itself or inherit it from `local -x`
+since a plain `local` does not export the variable to child processes.
+
+One deadline starts when the LLM step begins after the primary scanners return a clean verdict. It covers LLM work
+from that point, including any remaining wait for the private context scanners. Staged extraction and primary scanning
+happen before the clock starts. The hook and runner use Bash's whole-second `$SECONDS`. The hook stops dispatch when it
+observes a backward reading and classifies unfinished work as a timeout. A forward jump can expire the deadline early.
+At most four jobs run at once. Chunk launch reserves two seconds before the deadline. The launcher records its PID
+before starting the CLI. At the dispatch break, the worker checks whether any
+remaining jobs have completed before it stops their groups. Signal and EXIT cleanup passes the scanner, reminder and
+LLM groups to one shared stop and reap operation. The worker removes temporary files before updating stopped state.
+Exit cleanup releases only a settings lock held by that worker and records a stop by atomic rename without acquiring the lock.
+On Windows, a chunk launcher waits outside the job directory until the worker records its PID and releases it.
+
+Each finished result is checked against its own chunk. The report sorts findings by raw path bytes, numeric line and rule.
+It suppresses repeated path, line, rule and value combinations and keeps a rejected exception annotation if any copy
+carried it. A lost capture after dispatch blocks the commit because the hook cannot establish the answer verdict.
+Outcome records use fixed classes and counts. The cooldown uses engine-provided reset epochs when the adapter has one,
+capped at 24 hours. The default is 30 minutes for quota or an all-timeout run, and five minutes for rate limiting,
+provider outages and network failures.
+
+Each CLI adapter has its own section after the shared runner.
 
 ### The CLI runner
 
@@ -196,12 +238,11 @@ Nothing real was exhausted.
 - Every case: `is_error` true, `subtype` `success`, `terminal_reason` `api_error`, stderr empty, and **no `api_error` key** (it
   appeared only for `no_credential`). The real API adds `api_error_origin` (`first_party`). Before its first request the CLI sent
   one `HEAD /api/hello` to the stand-in in every run.
-- **What the adapter reads (decided, T3b):** `is_error`, `api_error`, `api_error_status`, `api_error_type` and whether
-  `structured_output` is an object; never `result` or the answer, which the model writes. `no_credential`, 401 or
-  `authentication_error` = `unavailable login`; 429 or `rate_limit_error` = `unavailable rate-limit` (no field tells a usage limit
-  from a rate limit, so `quota` is never named); `overloaded_error` or any 5xx = `unavailable provider-down`; every other engine
-  error, the 400 credit case included (only its `result` text tells it apart), = `unavailable broken`. The real 401 shows an
-  invalid token only; an expired one was not tested.
+- **What the adapter reads:** `is_error`, `api_error`, `api_error_status`, `api_error_type`, `terminal_reason` and whether
+  `structured_output` is an object. `no_credential`, 401 or `authentication_error` map to `unavailable login`. A 429 or
+  `rate_limit_error` maps to `unavailable rate-limit`. The engine-written combination on the captured credit-balance 400
+  maps to `unavailable quota`. Other HTTP 400 errors with the same fields share that mapping. `overloaded_error` and 5xx
+  map to `unavailable provider-down`. Other engine errors and answers without an object map to `unavailable broken`.
 - **Retries:** with the default, the 429, 529 and API-key 401 runs made 11 requests, the later ones about 36 s apart (one 429 run:
   requests at 0.4, 1.6, 2.7, 4.9, 9.0, 18.6, 37.6, 73.7, 110.7, 142.9 and 181.0 s); in these runs a 60 s deadline would have met
   the call still retrying. `CLAUDE_CODE_MAX_RETRIES=1` made two requests (429). The variable cuts the number of requests; it does

@@ -91,6 +91,7 @@ test_lifecycle_e2e - 17
 test_llm_allow - 4
 test_llm_catalogue - 0
 test_llm_cli_claude - 5
+test_llm_hook 445 68
 test_llm_locate - 2
 test_llm_notice - 4
 test_llm_payload - 4

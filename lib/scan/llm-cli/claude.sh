@@ -47,14 +47,16 @@ llm_cli_claude_env() {
     LLM_CLI_ENV_SET=(CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_MAX_RETRIES=0)
 }
 
-# ^ invariant prints one fixed token; -R -s plus try => no stdout bytes make jq fail, a jq failure is ours alone
-# ^ external no_credential = never logged in; 401 or authentication_error = refused token; 429 = rate or usage limit, no field tells them apart (T0)
-# ^ security api_error* fields are written by the engine; result, structured_output and errors text are never read
+# ^ invariant jq -R -s with try fromjson classifies arbitrary stdout, even empty input; a jq failure is internal
+# ^ external T0 credit-balance HTTP 400 reports invalid_request_error and terminal_reason api_error; 429 gives no rate vs usage distinction
+# ^ security availability uses engine fields only; no_credential = no login; 401 or authentication_error = refused token
 # shellcheck disable=SC2016 # a jq program, $e is a jq variable
 LLM_CLI_CLAUDE_CLASSIFY_JQ='(try fromjson catch null) as $e
 | if ($e | type) != "object" or $e.type != "result" or ($e.is_error | type) != "boolean" then "shape"
   elif $e.api_error == "no_credential" or $e.api_error_status == 401 or $e.api_error_type == "authentication_error" then "login"
   elif $e.api_error_status == 429 or $e.api_error_type == "rate_limit_error" then "rate-limit"
+  elif $e.is_error and $e.api_error_status == 400 and $e.api_error_type == "invalid_request_error"
+    and $e.terminal_reason == "api_error" then "quota"
   elif $e.api_error_type == "overloaded_error" or (($e.api_error_status | type) == "number" and $e.api_error_status >= 500 and $e.api_error_status < 600)
     then "provider-down"
   elif $e.is_error then "error"
@@ -68,7 +70,7 @@ llm_cli_claude_classify() {
     local token
     token="$("$JQ_BIN" -R -s -r "$LLM_CLI_CLAUDE_CLASSIFY_JQ" "$1" 2>/dev/null)" || return 1
     case "$token" in
-        login | rate-limit | provider-down) printf 'unavailable %s\n' "$token" ;;
+        login | quota | rate-limit | provider-down) printf 'unavailable %s\n' "$token" ;;
         shape | error | noanswer) printf 'unavailable broken\n' ;;
         answer)
             if [ "$3" = 0 ]; then printf 'valid\n'; else printf 'unavailable broken\n'; fi

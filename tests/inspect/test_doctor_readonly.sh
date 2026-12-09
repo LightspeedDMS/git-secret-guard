@@ -61,7 +61,7 @@ mess() {
 
 test_doctor_changes_nothing_on_a_sandbox_full_of_problems() {
     local before after entries
-    mess "$(new_marker)" || return 1
+    mess "$(new_marker)" && rm -- "$LC_STATE/llm-scan" || return 1
     before="$(snapshot)" || return 1
     # ^ hazard a pipe, not <<<; Git for Windows bash hangs on a here-string or here-doc of 64 KiB + 1 to 128 bytes, about this snapshot's size
     entries="$(printf '%s\n' "$before" | wc -l)" || return 1

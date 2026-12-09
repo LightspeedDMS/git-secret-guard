@@ -17,6 +17,8 @@ LLM_RUN_STORE_CAP=16777216
 LLM_RUN_ENV_BIN=/usr/bin/env
 LLM_RUN_TICK_S=0.1
 LLM_RUN_TICKS_PER_S=10
+LLM_RUN_HOLD_START=0
+LLM_RUN_HOLD_TICKS=100
 LLM_RUN_VERSION_SECONDS=10
 LLM_RUN_VERSION_MAX_BYTES=256
 LLM_RUN_CLASS_RE='^(valid|invalid-answer|unavailable (login|quota|rate-limit|provider-down|network|broken)( [0-9]{1,12})?)$'
@@ -100,6 +102,18 @@ llm_run_feed() {
     done
 }
 
+# ^ invariant a held launcher stays outside the job cwd until the worker allows it to start
+llm_run_launch_allowed() {
+    local job="$1" tick
+    [ -f "$job/hold-launch" ] || return 0
+    for ((tick = 0; tick < LLM_RUN_HOLD_TICKS; tick++)); do
+        [ -d "$job" ] || return 1
+        if [ -f "$job/start-launch" ]; then return 0; fi
+        sleep "$LLM_RUN_TICK_S" || return 1
+    done
+    return 1
+}
+
 # ^ invariant llm_run_launcher BASH JOB REG BLOCK NPASS PASS... NSET NAME=value... CMD... runs in its own bash (LLM_RUN_LAUNCH), the group leader
 # ^ order its pid goes into REG before the CLI starts => no CLI runs unregistered; status "local" = the CLI was never started
 # ^ security env -i => the CLI's environment starts empty; argv holds fixed pairs alone, values come through fd 3; head -c caps out and err
@@ -116,7 +130,7 @@ llm_run_launcher() {
     set=("${@:2:n}")
     shift $((n + 1))
     [ "$#" -gt 0 ] || return 1
-    if printf '%s\n' "$$" >>"$reg"; then
+    if printf '%s\n' "$$" >>"$reg" && llm_run_launch_allowed "$job"; then
         local rc=0 sinks
         (
             cd -- "$job/cwd" || exit 1
@@ -217,6 +231,7 @@ llm_run_spawn() {
     [[ $job == /* ]] && [ -n "${BASH_BIN:-}" ] || return 1
     # ^ why umask 077, not mkdir -m 700; Git for Windows mkdir -m fails its chmod => every Windows job would be local (see lib/core/state.sh:gsg_exec_mkdir)
     (umask 077 && mkdir -- "$job" && mkdir -- "$job/cwd" "$job/tmp") || return 1
+    if [ "$LLM_RUN_HOLD_START" = 1 ]; then : >"$job/hold-launch" || return 1; fi
     # ^ security BASH_ENV, ENV, SHELLOPTS, BASHOPTS and BASH_XTRACEFD dropped => the launcher runs no startup file and starts untraced; env execs, pid kept
     proc_start_group LLM_RUN_PID LLM_RUN_PGID "$LLM_RUN_ENV_BIN" -u BASH_ENV -u ENV -u SHELLOPTS -u BASHOPTS -u BASH_XTRACEFD \
         "$BASH_BIN" -c "$LLM_RUN_LAUNCH" _ "$LLM_RUN_COMMON" "$LLM_RUN_SELF" "$BASH_BIN" "$@" \

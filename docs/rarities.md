@@ -231,9 +231,9 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   the processes forked after the walk; they keep running with the job folder as their cwd (seen on the Windows test machine,
   `test_a_failing_poll_sleep_stops_the_job_as_unavailable_local`, whose `sleep` fails on the first tick). Linux and macOS stop
   them through the job's process group.
-- **Why rare.** It takes a stop right after dispatch: the poll's `sleep` failing (a broken system), or a deadline ending within
-  a second of the start. The runner checks the deadline right before dispatch, and a stop after the tree has formed (a normal
-  deadline kill) reaches every process.
+- **Why rare.** The hook holds the launcher until the worker records its PID. The remaining window begins when the worker
+  releases it. A failing poll `sleep` or a stop before the tree settles can still fall in that window. A normal deadline stop
+  occurs after the tree has formed.
 - **If hit.** The job's line is still right (`unavailable local` or `unavailable timeout`). The leftover processes run until the
   CLI exits by itself, and the job folder stays busy until then.
 - **Possible fix.** The caller dispatches no chunk with less than about 2 s left; or a Windows job object around each job.
@@ -264,3 +264,29 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **If hit.** A prefix that is valid by itself is used for that one commit; a cut line or a missing `=` is unclear, so the commit shows the WARNING that names
   `git-secret-guard llm-scan enable` or `disable` and nothing is sent. The next commit reads the finished file.
 - **Possible fix.** None needed; save through the CLI, or an editor that writes a temp file and renames it.
+
+## LLM deadline: a forward clock jump
+
+- **What.** The hook and CLI runner share Bash's `$SECONDS` for the per-commit deadline. A forward wall-clock adjustment
+  during the step can make it expire early.
+- **Why rare.** It takes a clock jump large enough to use up the remaining budget while the LLM step is active.
+- **If hit.** The hook warns that work was unscanned and passes unless a finished chunk already produced a blocking verdict.
+  See [LLM orchestrator](llm-scan.md#orchestrator).
+- **Possible fix.** Use a monotonic time source shared by the hook and runner on every supported platform.
+
+## Claude Code: another invalid request matches the credit-balance error
+
+- **What.** The observed HTTP 400 credit-balance response uses engine fields also available to other invalid-request errors.
+  The adapter maps that field combination to quota and leaves the response text private.
+- **Why rare.** The adapter uses fixed request options and schema. A separate failure must produce the same HTTP status,
+  error type and terminal reason.
+- **If hit.** The hook warns that the usage limit was reached and applies the quota cooldown.
+  See [engine health](llm-scan.md#engine-health-limits-outages-expired-login).
+- **Possible fix.** Match a dedicated engine-written credit-balance code if Claude Code exposes one.
+
+## An installed LLM asset is missing or unreadable
+
+- **What.** The hook checks that shipped LLM assets are readable before it reads the LLM settings or repository opt-out.
+- **Why rare.** Install copies the assets with the rest of the hook. A missing or unreadable asset indicates a damaged share.
+- **If hit.** The hook blocks the commit even if LLM scanning is off or the repository has opted out.
+- **Possible fix.** Run `git-secret-guard doctor` to diagnose the share and reinstall to restore the shipped files.

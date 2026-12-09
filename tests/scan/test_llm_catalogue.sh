@@ -9,7 +9,7 @@ check_llm_rule_table() {
         /\r/ { exit 1 }
         NR == 1 { if ($0 != "rule_id\tcode\tname\tscope") exit 1; next }
         NF != 4 || $1 !~ /^[a-z]+(-[a-z]+)+$/ || seen[$1]++ || $3 == "" { exit 1 }
-        $2 !~ /^(T[0-9]{4}(\.[0-9]{3})?|CWE-[0-9]+|conduct-unprofessional)$/ { exit 1 }
+        $2 !~ /^(T[0-9]{4}|T[0-9]{4}\.[0-9]{3}|CWE-[0-9]+|conduct-unprofessional)$/ { exit 1 }
         $4 != "settings-only" && $4 != "never" { exit 1 }
         END { if (NR != 25) exit 1 }
     ' "$rules" || { fail "expected the C1 TSV header and 24 distinct, well-formed rule rows"; return 1; }

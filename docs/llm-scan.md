@@ -58,6 +58,8 @@ git config --local --unset gsg.llmScan
 ```
 
 Only the repository-local key counts. The pattern scanners keep running with either opt-out in place.
+Install's GitHub Desktop and SmartGit self-checks set it in their scratch repositories, so their probe commits never
+show the first-use notice, warn or start a cooldown.
 If the settings file is unreadable or malformed, or Git cannot read the local key as a boolean, the hook warns and sends
 nothing. Use `llm-scan enable` or `llm-scan disable` to rewrite the settings file. This requires a writable state directory
 and a settings path that can be replaced by a rename. For an invalid repository setting, set the local key to a valid
@@ -92,14 +94,14 @@ own warning.
 | Quota exhausted | `usage limit reached` | 30 minutes |
 | Rate limit | `rate limited` | 5 minutes |
 | Provider failure | `service unavailable` | 5 minutes |
-| Network failure | `network unreachable` | 5 minutes |
+| Network failure (a dead proxy, a refused connection, a host that does not resolve) | `network unreachable` | 5 minutes |
 | Deadline | `no answer within <seconds> s` | 30 minutes if no chunk finished with an answer or other engine result |
 | CLI failed or returned no usable answer object | `did not run correctly`, sometimes with `(exit <n>)` | None |
 | Local preparation or launch failure | `local problem`, with a detail when available (`scratch`, `jq`) | None |
 
 Cooldowns apply per adapter. If an adapter reports a future reset time, the hook uses it, capped at 24 hours. While the
 cooldown holds, the hook skips discovery and dispatch and appends `retrying after <HH:MM>, or now with git-secret-guard llm-scan enable`
-to the warning. A missing CLI is the exception: its warning appears on the first eligible commit and then at most once a day,
+to the warning. A cooldown that ends on another local day shows its date, `<YYYY-MM-DD HH:MM>`, here and in status. A missing CLI is the exception: its warning appears on the first eligible commit and then at most once a day,
 and while its cooldown holds a commit passes without a warning. `git-secret-guard llm-scan disable` silences it for good,
 and `llm-scan enable` clears the cooldown: run it after [installing Claude Code](#status-and-doctor). If
 the hook cannot save that cooldown, it says `could not save the LLM cooldown`, leaves out the once-a-day hint and warns
@@ -109,8 +111,9 @@ The hook prepares the payload and the context scope in its scratch folder before
 that folder or write its files there (a full disk, for example), the check is unavailable with `local problem: scratch`
 and the commit passes once the pattern scan does. A Git or parsing failure while preparing the payload blocks as an
 internal failure, `the LLM check failed inside git-secret-guard (payload preparation)`, because it may be a defect in the
-hook rather than in the machine. The current Claude adapter does not classify network failures
-separately or report a reset time. It treats HTTP 429 as rate limiting. See [engine health](#engine-health-limits-outages-expired-login).
+hook rather than in the machine. The Claude adapter reads an error with no HTTP status and a cause of `connection_failed`
+or none as a network failure (Claude Code 2.1.340 behind a dead proxy reports `connection_failed`). It reports no reset time.
+It treats HTTP 429 as rate limiting. See [engine health](#engine-health-limits-outages-expired-login).
 A plan usage limit also says `rate limited` with the 5-minute cooldown, because Claude Code reports it with the same
 engine fields ([a known limit](rarities.md#claude-code-a-plan-usage-limit-reads-as-a-rate-limit)).
 
@@ -140,7 +143,7 @@ starting the engine. In plain output, look for these `llm-scan:` lines:
 | WARNING | `on, claude not found` or `on, claude refused: <reason>` |
 | WARNING | `on, claude not located; git cannot name this repository's folders` (inside a repository) |
 | info | `off`, `timeout <n> s` |
-| WARNING | `claude skipped until <HH:MM> (<cause>)` during a cooldown |
+| WARNING | `claude skipped until <HH:MM> (<cause>)` during a cooldown, `<YYYY-MM-DD HH:MM>` when it ends on another day |
 | ok, info or WARNING | `last check <HH:MM>: <outcome>`. Clean is ok. Unavailable, invalid-answer, hook-error and allow-invalid are warnings. A finding count or cause can follow the outcome. |
 | WARNING | `last check unreadable; the next commit writes a new record` |
 | info | `off for this repository (gsg.llmScan=false)` |
@@ -403,7 +406,12 @@ Nothing real was exhausted.
   `structured_output` is an object. `no_credential`, 401 or `authentication_error` map to `unavailable login`. A 429 or
   `rate_limit_error` maps to `unavailable rate-limit`. The engine-written combination on the captured credit-balance 400
   maps to `unavailable quota`. Other HTTP 400 errors with the same fields share that mapping. `overloaded_error` and 5xx
-  map to `unavailable provider-down`. Other engine errors and answers without an object map to `unavailable broken`.
+  map to `unavailable provider-down`. An `api_error` terminal reason with no `api_error_status` and no `api_error_type`, whose
+  `api_error` is `connection_failed` or absent, maps to `unavailable network`. Other engine errors (an unknown `api_error`, a type
+  without a status, another terminal reason) and answers without an object map to `unavailable broken`.
+- **Dead proxy (CLI 2.1.340, #132 T15):** with a refused proxy the envelope has `api_error_status` null, `api_error`
+  `connection_failed`, exit 1 and an empty stderr; the result names `ECONNREFUSED` (`ENOTFOUND` for a host that does not
+  resolve). The CLI took about 19 s to give up. The stand-in's `connection-failed` mode replays it.
 - **Retries:** with the default, the 429, 529 and API-key 401 runs made 11 requests, the later ones about 36 s apart (one 429 run:
   requests at 0.4, 1.6, 2.7, 4.9, 9.0, 18.6, 37.6, 73.7, 110.7, 142.9 and 181.0 s); in these runs a 60 s deadline would have met
   the call still retrying. `CLAUDE_CODE_MAX_RETRIES=1` made two requests (429). The variable cuts the number of requests; it does

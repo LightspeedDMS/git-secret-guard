@@ -503,6 +503,7 @@ dg_check_hooks() {
     IFS= read -r -d '' pre <<'EOF' || true
 #!/bin/sh
 . "@KNOB@"
+git config --local --type=bool gsg.llmScan >>"@OPT@" 2>/dev/null || echo unset >>"@OPT@"
 d="$(git diff --cached)" || exit 9
 case "$d" in
 *@KEY@*)
@@ -545,7 +546,7 @@ esac
 exit 0
 EOF
     mkdir -p -- "$SANDBOX/ch" || return 1
-    pre="${pre//@KEY@/$key}" && pre="${pre//@KNOB@/$SANDBOX/ch.knob}" && pre="${pre//@COUNT@/$SANDBOX/ch.n}" || return 1
+    pre="${pre//@KEY@/$key}" && pre="${pre//@KNOB@/$SANDBOX/ch.knob}" && pre="${pre//@COUNT@/$SANDBOX/ch.n}" && pre="${pre//@OPT@/$SANDBOX/ch.optout}" || return 1
     msg="${msg//@KEY@/$key}" && msg="${msg//@KNOB@/$SANDBOX/ch.knob}" || return 1
     printf '%s\n' "$pre" >"$SANDBOX/ch/pre-commit" && printf '%s\n' "$msg" >"$SANDBOX/ch/commit-msg" || return 1
     chmod 755 "$SANDBOX/ch/pre-commit" "$SANDBOX/ch/commit-msg" || return 1
@@ -559,7 +560,7 @@ dg_check_knob() {
 # ^ invariant dg_check_run OVERRIDE runs desktop_git_check_run on $SANDBOX/ch in a fresh $SANDBOX/ch.work after OVERRIDE redefined product functions
 dg_check_run() {
     printf '%s\n' "${1:-:}" >"$SANDBOX/ch.override" || return 1
-    rm -rf -- "$SANDBOX/ch.n" "$SANDBOX/ch.work" && mkdir -- "$SANDBOX/ch.work" || return 1
+    rm -rf -- "$SANDBOX/ch.n" "$SANDBOX/ch.optout" "$SANDBOX/ch.work" && mkdir -- "$SANDBOX/ch.work" || return 1
     dg_run 'lifecycle_require_git && paths_init && desktop_git_paths && . "$2" && desktop_git_check_run "$1" "$3"' "$SANDBOX/ch" "$SANDBOX/ch.override" "$SANDBOX/ch.work"
 }
 
@@ -623,6 +624,7 @@ test_a_hooks_directory_that_holds_every_step_of_the_desktop_check_passes_it() {
     assert_contains "$OUT" "git-secret-guard: checked through GitHub Desktop's own git with the launcher's environment: a fake token in a file and in a message were blocked, a clean commit was scanned" "the success line names what held"
     assert_contains "$OUT" "Desktop's credential parameters coexist in its default (count) branch and in its preview (append) branch" "in both branches"
     assert_eq "$ERR" "" "nothing is said on stderr"
+    assert_eq "$(LC_ALL=C sort -u -- "$SANDBOX/ch.optout")" false "every probe commit ran with gsg.llmScan=false in its repository"
 }
 
 run_file_tests

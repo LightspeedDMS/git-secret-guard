@@ -76,7 +76,7 @@ llm_status_record() {
 llm_status_cooldown() {
     local until name
     llm_cooldown_get "$LLM_S_CLI" || return 0
-    llm_status_clock "$LLM_COOL_UNTIL"
+    llm_clock_text "$LLM_COOL_UNTIL" || return 0
     until="$REPLY"
     llm_status_name
     name="$REPLY"

@@ -207,6 +207,8 @@ smartgit_verify_commits() {
     smartgit_launch_git init -q --template= "$work" || return 2
     # ^ external Git for Windows sets core.autocrlf=true in its system config and warns about LF on every add; the scratch repository says false
     smartgit_launch_git -C "$work" config core.autocrlf false || return 2
+    # ^ invariant gsg.llmScan false in the scratch repository => a verify commit never claims the LLM notice nor starts a cooldown
+    smartgit_launch_git -C "$work" config gsg.llmScan false || return 2
     printf 'aws_access_key_id = %s\n' "$key" >"$work/gsg-check-a.txt" || return 2
     smartgit_launch_git -C "$work" add gsg-check-a.txt || return 2
     if out="$(smartgit_launch_git "${gc[@]}" -C "$work" commit -q -m verify-secret 2>&1)"; then return 3; fi

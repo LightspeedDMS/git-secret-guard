@@ -6,14 +6,18 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/claude_standin.sh"
 # shellcheck source=tests/scan/llm_run_helpers.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/llm_run_helpers.sh"
 
+# ^ why the deadline armed after the start record, not counted from dispatch; Windows parallel load stopped the job in its first second (F-N1)
 test_a_hang_past_the_deadline_is_unavailable_timeout_and_leaves_no_process() {
-    local mode start launcher
+    local mode marker stop launcher
     for mode in hang retry-429; do
+        marker='secret=ANTHROPIC_AUTH_TOKEN'
+        if [ "$mode" = retry-429 ]; then marker='wait=start'; fi
         claude_standin_install && claude_standin_scenario "$mode" && lr_prepare || return 1
-        start=$SECONDS
-        lr_run_bin "$CLAUDE_STANDIN_BIN" "$LR_SHORT_DEADLINE_S"
-        lr_expect "unavailable timeout" "$mode"
-        [ $((SECONDS - start)) -le "$LR_KILL_BOUND_S" ] || fail "$mode: the deadline kill took $((SECONDS - start)) s"
+        lr_run_armed "$marker" "$LR_SHORT_DEADLINE_S"
+        assert_rc 0 "$mode: exit status"
+        assert_eq "${OUT%%$'\n'*}" "unavailable timeout" "$mode"
+        stop="${OUT##*$'\n'stop }"
+        [[ $stop =~ ^[0-9]+$ ]] && [ "$stop" -le "$LR_KILL_BOUND_S" ] || fail "$mode: the deadline kill took [$stop] s"
         lr_standin_pid || { fail "$mode: the stand-in never started"; continue; }
         lr_gone "$LR_SELF" "$mode stand-in"
         launcher="$(head -n 1 -- "$LR_REG")"

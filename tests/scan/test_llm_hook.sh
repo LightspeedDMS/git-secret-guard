@@ -3,14 +3,8 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 # shellcheck source=tests/support/claude_standin.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/claude_standin.sh"
-
-llm_hook_begin() {
-    new_repo "llm-hook-$RANDOM" && claude_standin_install || return 1
-    local state="$SANDBOX/home/.local/state/git-secret-guard"
-    mkdir -p -- "$state" || return 1
-    printf '%s\n' enabled=1 notice_rev=1 >"$state/llm-scan" || return 1
-    set_env "PATH=$CLAUDE_STANDIN_DIR:$TEST_BASE_PATH"
-}
+# shellcheck source=tests/scan/llm_hook_helpers.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/llm_hook_helpers.sh"
 
 llm_hook_installed() {
     # shellcheck source=tests/support/lifecycle.sh
@@ -93,7 +87,7 @@ test_three_commits_share_a_cooldown_and_enable_clears_it() {
     llm_hook_installed && claude_standin_scenario usage-limit && stage_file app.txt first || return 1
     printf -v reset '%(%s)T' -1
     reset=$((reset + 2400))
-    printf -v until '%(%H:%M)T' "$reset"
+    until="$(llm_hook_until "$reset")"
     printf 'notice_rev=1\n' >"$LC_STATE/llm-scan" || return 1
     set_env "LLM_TEST_RESET=$reset"
     set_env "LLM_TEST_LOCATOR_LOG=$log"
@@ -155,17 +149,6 @@ test_a_malformed_or_far_future_cooldown_does_not_prevent_dispatch() {
         assert_not_contains "$ERR" 'WARNING:' "invalid cooldown is ignored silently"
         assert_eq "$(llm_hook_starts)" 1 "invalid cooldown permits dispatch"
     done
-}
-
-llm_hook_assert_cooldown() {
-    local state="$1" cause="$2" seconds="$3" before="$4" after="$5" rows key until why extra
-    rows="$(grep '^cooldown\.' "$state/llm-scan")" || { fail "$cause cooldown was not saved"; return 1; }
-    if [[ $rows == *$'\n'* ]]; then fail "expected one cooldown entry"; return 1; fi
-    IFS='= ' read -r key until why extra <<<"$rows"
-    assert_eq "$key $why $extra" "cooldown.claude $cause " "only Claude receives the cooldown"
-    if ! [[ $until =~ ^[0-9]+$ ]] || [ "$until" -lt "$((before + seconds))" ] || [ "$until" -gt "$((after + seconds))" ]; then
-        fail "$cause cooldown should be $seconds seconds"
-    fi
 }
 
 test_a_clean_commit_runs_the_cli_after_the_scanners() {
@@ -289,15 +272,6 @@ test_answerless_model_text_cannot_start_a_quota_cooldown() {
 
 llm_hook_base() {
     stage_file "$@" && gitx commit --no-verify -qm base
-}
-
-llm_hook_starts() {
-    local -a logs=()
-    local file
-    for file in "$CLAUDE_STANDIN_LOG"/*.stdin; do
-        if [ -f "$file" ]; then logs+=("$file"); fi
-    done
-    printf '%s' "${#logs[@]}"
 }
 
 test_scanner_failure_prevents_even_a_version_probe() {
@@ -506,8 +480,12 @@ test_finished_chunks_report_sorted_findings_in_one_report() {
     assert_eq "$(printf '%s\n' "$ERR" | grep -c 'exceptions accepted, .* findings dropped')" 1 "one merged count line"
 }
 
-# ^ why platform-specific fixture deadlines, not one 10-second window; leave Darwin headroom for dispatch and cleanup under load
+# ^ why platform-specific fixture deadlines, not one 10-second window; leave Darwin and Windows headroom for dispatch and cleanup under load
 llm_hook_deadline_seconds() {
+    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then
+        printf '%s\n' 30
+        return 0
+    fi
     case "$TEST_OS" in
         Darwin) printf '%s\n' 30 ;;
         *) printf '%s\n' 10 ;;
@@ -515,11 +493,10 @@ llm_hook_deadline_seconds() {
 }
 
 test_deadline_stops_four_jobs_and_names_work_that_never_started() {
-    local state="$SANDBOX/home/.local/state/git-secret-guard" start deadline before after
+    local state="$SANDBOX/home/.local/state/git-secret-guard" first deadline before after
     deadline="$(llm_hook_deadline_seconds)" || return 1
     llm_hook_begin && claude_standin_scenario clean delay=90 && llm_hook_large 5 || return 1
     printf '%s\n' enabled=1 notice_rev=1 "timeout=$deadline" >"$state/llm-scan" || return 1
-    start="$SECONDS"
     printf -v before '%(%s)T' -1
     commit_cap deadline
     printf -v after '%(%s)T' -1
@@ -527,7 +504,9 @@ test_deadline_stops_four_jobs_and_names_work_that_never_started() {
     assert_eq "$(llm_hook_starts)" 4 "only four chunks started before the deadline"
     assert_contains "$ERR" "WARNING: LLM check skipped (claude: no answer within $deadline s)" "timeout diagnostic"
     assert_contains "$ERR" 'new file 5' "the unfinished queue member was named even though its CLI never started"
-    [ "$((SECONDS - start))" -le "$((deadline + 7))" ] || fail "deadline and cleanup exceeded their bound"
+    # ^ why from the first chunk's start record, not from before the commit; git and both scanners take 35 s and more on a loaded Windows machine
+    first="$(llm_hook_first_start)" || { fail "no chunk start record"; return 1; }
+    [ "$((after - first))" -le "$((deadline + 7))" ] || fail "deadline and cleanup exceeded their bound"
     llm_hook_assert_cooldown "$state" timeout 1800 "$before" "$after"
     llm_hook_no_children
 }

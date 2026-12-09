@@ -24,11 +24,16 @@ desktop_git_check_env() {
     fi
 }
 
+# ^ invariant desktop_git_check_init MODE REPO inits REPO with gsg.llmScan false => a check commit never claims the LLM notice nor starts a cooldown
+desktop_git_check_init() {
+    desktop_git_check_git "$1" init -q "$2" && desktop_git_check_git "$1" -C "$2" config gsg.llmScan false
+}
+
 # ^ invariant desktop_git_check_branch MODE REPO CODE inits REPO in Desktop's environment of MODE; rc 0 = hooksPath and helper coexist, a fake token is blocked
 # ^ invariant rc CODE = they did not coexist, CODE+1 = the commit was not blocked, 2 = the setup failed; the fake token is in $DG_CHECK_KEY
 desktop_git_check_branch() {
     local mode="$1" repo="$2" code="$3" out helpers
-    desktop_git_check_git "$mode" init -q "$repo" || return 2
+    desktop_git_check_init "$mode" "$repo" || return 2
     out="$(desktop_git_check_git "$mode" -C "$repo" config --get-all core.hooksPath)" || return "$code"
     helpers="$(desktop_git_check_git "$mode" -C "$repo" config --get-all credential.helper)" || return "$code"
     if [ "$out" != "$DG_CHECK_DIR" ] || [[ $helpers != *desktop* ]]; then return "$code"; fi
@@ -51,7 +56,7 @@ desktop_git_check_repo_hook() {
 desktop_git_check_steps() {
     local key out a="$1/a" c="$1/c" d="$1/d" e="$1/e" rc
     key="$(printf '%s%s%s' 'AKI' 'A' 'Q7XK2MWB4HZ5NR3T')"
-    desktop_git_check_git 0 init -q "$a" || return 2
+    desktop_git_check_init 0 "$a" || return 2
     printf 'aws_access_key_id = %s\n' "$key" >"$a/f.txt" || return 2
     desktop_git_check_git 0 -C "$a" add f.txt || return 2
     if out="$(desktop_git_check_git 0 -C "$a" commit -q -m check-file 2>&1)"; then return 3; fi
@@ -64,11 +69,11 @@ desktop_git_check_steps() {
     if [[ $out != *"potential secret(s) in the commit message"* ]]; then return 6; fi
     out="$(desktop_git_check_git 0 -C "$a" commit -q -m clean 2>&1)" || return 7
     if [[ $out != *"$GSG_NAME: scanned"* ]]; then return 8; fi
-    desktop_git_check_git 0 init -q "$c" && desktop_git_check_git 0 -C "$c" config core.hooksPath .husky || return 2
+    desktop_git_check_init 0 "$c" && desktop_git_check_git 0 -C "$c" config core.hooksPath .husky || return 2
     desktop_git_check_repo_hook "$c" "$c/.husky/pre-commit"
     rc=$?
     if [ "$rc" -eq 1 ]; then return 9; elif [ "$rc" -ne 0 ]; then return 2; fi
-    desktop_git_check_git 0 init -q "$d" || return 2
+    desktop_git_check_init 0 "$d" || return 2
     desktop_git_check_repo_hook "$d" "$d/.git/hooks/pre-commit"
     rc=$?
     if [ "$rc" -eq 1 ]; then return 10; elif [ "$rc" -ne 0 ]; then return 2; fi

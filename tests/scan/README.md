@@ -31,7 +31,11 @@ C2 filters over a sandboxed Git payload, and report masking.
 the LLM check in both the hook sandbox and the installed lifecycle state fixture. This file enables it and exercises findings, answer failures, context withholding,
 the HEAD allow-file order, the deadline after the primary verdict, and signal cleanup. Installed-hook cases cover the
 first-use notice and the cooldown across commits. Direct context tests check the withholding list at the deadline and the
-failed private scope after a scanner hit without a readable row.
+failed private scope after a scanner hit without a readable row. [test_llm_cooldown.sh](test_llm_cooldown.sh) commits through the hook
+too: a refused connection (stand-in mode `connection-failed`) starts the 5-minute network cooldown and the next commit starts no CLI,
+a cooldown ending on another day shows its date, and a repository with `gsg.llmScan false` (as install's self-checks set it) claims no
+notice and starts no cooldown. Both files load `llm_hook_helpers.sh` (owned here: the hook sandbox with the stand-in, CLI start counts,
+the cooldown assertion and the expected `retrying after` time).
 
 ## The `claude` stand-in
 
@@ -67,6 +71,7 @@ stdout, stderr, timing) and nothing about what the hook should make of it.
 | `usage-limit` / `usage-limit-exit0` | 1 / 0 | `is_error` true, status 429 `rate_limit_error`, no `api_error` key |
 | `expired-login` | 1 | `is_error` true, status 401 `authentication_error` (captured with an invalid token) |
 | `provider-down` | 1 | `is_error` true, status 529 `overloaded_error`, after `delay` (default 1 s) |
+| `connection-failed` | 1 | `is_error` true, status null, `api_error` `connection_failed` (captured from CLI 2.1.340 with a refused proxy) |
 | `retry-429` | 1 | nothing for `delay` (default 181 s, the CLI's own retries), then a 429 envelope |
 | `error-exit` | 1 | empty stdout, one `Error:` line on stderr |
 | `broken-install` | 1 | empty stdout, npm's placeholder line on stderr, also for `--version` |

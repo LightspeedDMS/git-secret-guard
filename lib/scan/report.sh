@@ -351,7 +351,8 @@ llm_report_warning() {
     fi
     LLM_SCAN_WARNING="LLM check skipped ($LLM_SCAN_DISPLAY: $text); not checked: ${missing:-this commit}"
     if [ "$outcome" = cooldown ]; then
-        printf -v until '%(%H:%M)T' "$LLM_SCAN_COOLDOWN" || return 1
+        llm_clock_text "$LLM_SCAN_COOLDOWN" || return 1
+        until="$REPLY"
         LLM_SCAN_WARNING+="; retrying after $until, or now with git-secret-guard llm-scan enable"
     fi
 }

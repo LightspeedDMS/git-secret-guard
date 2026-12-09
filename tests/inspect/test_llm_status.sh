@@ -146,7 +146,7 @@ test_an_unclear_settings_file_is_a_warning_naming_the_fix() {
 }
 
 test_the_last_outcome_and_a_cooldown_are_shown() {
-    local now
+    local now day today until
     printf -v now '%(%s)T' -1
     LT_SETTINGS=""
     lt_run "$SANDBOX/nowhere" 'llm_record_write 1700000000 claude clean none 0 3 3 0 none; llm_status_lines'
@@ -164,7 +164,14 @@ test_the_last_outcome_and_a_cooldown_are_shown() {
     LT_SETTINGS="cooldown.claude=$((now + 86000)) not-installed"
     lt_run "$SANDBOX/nowhere" 'llm_record_write 1700000000 claude unavailable not-installed 0 0 0 0 none; llm_status_lines; llm_doctor_lines'
     assert_eq "$(grep -c 'llm-scan: on, claude not found' <<<"$OUT")" 2 "status and doctor name the missing engine"
-    assert_eq "$(grep -c 'llm-scan: claude skipped until [0-9:]* (not found)' <<<"$OUT")" 2 "status and doctor show the not-installed cooldown"
+    TZ=UTC printf -v day '%(%Y-%m-%d)T' "$((now + 86000))"
+    TZ=UTC printf -v today '%(%Y-%m-%d)T' "$now"
+    if [ "$day" = "$today" ]; then
+        TZ=UTC printf -v until '%(%H:%M)T' "$((now + 86000))"
+    else
+        TZ=UTC printf -v until '%(%Y-%m-%d %H:%M)T' "$((now + 86000))"
+    fi
+    assert_eq "$(grep -c -F "llm-scan: claude skipped until $until (not found)" <<<"$OUT")" 2 "status and doctor show the not-installed cooldown, dated on another day"
 }
 
 test_the_repository_opt_out_is_shown() {

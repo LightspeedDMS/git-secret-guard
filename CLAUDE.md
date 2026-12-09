@@ -114,8 +114,11 @@ This file is an index: each topic states what must not break and links the doc h
   same value can leave out a generic built-in finding), offline, tested in `tests/scan/test_bypass_formats_real.sh` with seeded `det_chars` samples (a random one
   can fall under an entropy filter): [scan.md#credential-rules](docs/scan.md#credential-rules).
 - **LLM step** (`lib/scan/llm-scan.sh`): an **unavailable check warns once and the commit passes** (no CLI, login, quota, limit, outage, timeout, a local
-  preparation or launch failure); it **blocks** for a finding, a bad HEAD `.sensitive-info-allow` (only when the commit has eligible material), an
-  `invalid-answer` (an answer that breaks its contract) and a `hook-error` (no trustworthy verdict, a lost capture too):
+  preparation or launch failure, a scratch folder that cannot be made); **no CLI starts a 24-hour cooldown and warns at most once a day** (the warning names
+  `git-secret-guard llm-scan disable`; `llm-scan enable` clears it after Claude Code is installed; a commit inside that cooldown is silent); **a dead proxy or
+  an unreachable endpoint is `network`** (an error envelope with no HTTP status and a cause of `connection_failed` or none), a 5-minute cooldown; it
+  **blocks** for a finding, a bad HEAD `.sensitive-info-allow` (only when the commit has eligible material), an `invalid-answer` (an answer that breaks
+  its contract) and a `hook-error` (no trustworthy verdict, a lost capture too):
   [llm-scan.md#limits-and-commit-outcomes](docs/llm-scan.md#limits-and-commit-outcomes). **No model text is ever printed** (a value only deduplicates;
   reports use the rule catalogue). **`llm_scan_assets_ok`** pins the SHA-256 of `llm-prompt.md`, `llm-rules.tsv` and `llm-schema.json`: change one, update
   the digests (and `GSG_LLM_NOTICE_REV` only when what is sent changes): [llm-scan.md#orchestrator](docs/llm-scan.md#orchestrator).

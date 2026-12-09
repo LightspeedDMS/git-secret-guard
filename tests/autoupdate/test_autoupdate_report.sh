@@ -496,6 +496,7 @@ test_a_long_checkout_path_is_cut_in_status_and_doctor() {
 test_status_last_check_shows_the_recorded_reason_and_detail_and_a_failed_check_is_a_warning() {
     local from
     ar_begin --auto-update || return 1
+    printf '%s\n' enabled=0 >"$LC_STATE/llm-scan" || return 1
     from="$(<"$AU_CO/VERSION")" || return 1
     printf 'checked_at=%s\nrole=owner\nresult=skipped\nreason=locked\ndetail=process 4242 holds %s/update.lock\nfrom=%s\nto=\n' "$AR_NOW" "$LC_STATE" "$from" >"$LC_STATE/update" || return 1
     gsg status

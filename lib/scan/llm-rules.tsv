@@ -1,0 +1,25 @@
+rule_id	code	name	scope
+net-internal-domain	T1590.002	DNS	settings-only
+net-ip-address	T1590.005	IP Addresses	settings-only
+net-topology	T1590.004	Network Topology	settings-only
+net-trust-dependency	T1590.003	Network Trust Dependencies	settings-only
+net-security-control	T1590.006	Network Security Appliances	settings-only
+cloud-identifier	T1590	Gather Victim Network Information	settings-only
+internal-url	CWE-540	Sensitive Information in Source Code	settings-only
+host-name	T1592	Gather Victim Host Information	settings-only
+host-config	T1592.002	Software	settings-only
+id-email-role	T1589.002	Email Addresses	settings-only
+org-codename	T1591	Gather Victim Org Information	settings-only
+org-tempo	T1591.003	Identify Business Tempo	settings-only
+host-path	CWE-540	Sensitive Information in Source Code	never
+id-person-name	T1589.003	Employee Names	never
+id-email-personal	T1589.002	Email Addresses	never
+id-account-name	T1589	Gather Victim Identity Information	never
+org-roles	T1591.004	Identify Roles	never
+org-relationships	T1591.002	Business Relationships	never
+org-location	T1591.001	Determine Physical Locations	never
+cloud-secret-reference	CWE-540	Sensitive Information in Source Code	never
+artifact-pasted-output	CWE-540	Sensitive Information in Source Code	never
+artifact-weakness-note	CWE-615	Sensitive Information in Source Code Comments	never
+pii-linkable	CWE-359	Exposure of Private Personal Information	never
+conduct-unprofessional	conduct-unprofessional	Unprofessional content	never

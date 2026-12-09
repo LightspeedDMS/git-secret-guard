@@ -93,6 +93,9 @@ outer bound.
 
 **On Windows** the update wrapper `update-task.cmd` takes the place of the two units: `auto-update: timer inactive: <path> is missing` (or `was not written by git-secret-guard`) is the unit finding, the interval is always `1h`, the age rule reads the wrapper's mtime when no run is recorded and its hint names `update.log`, there is no linger line, and `schtasks` is never run.
 
+**LLM check.** After auto-update the machine section prints the [LLM check status](llm-scan.md#status-and-doctor).
+Machine discovery does not exclude repository directories. LLM warnings count in the report's warning total.
+
 These are machine lines like the others: a PROBLEM is recorded in the findings record and comes back in `--recheck`.
 
 ## Repository discovery
@@ -128,6 +131,7 @@ repository is, and it is reported under the bare repository's path (its common d
 | HEAD `.gitleaks.toml` | a symlink or directory at HEAD, or a file git cannot read, is a PROBLEM (the hook blocks every commit); otherwise the hook's own pre-flight (`betterleaks_config_preflight`, under the smaller of `DOCTOR_TIMEOUT_SECONDS` and `SCAN_TIMEOUT_SECONDS`): a config betterleaks refuses to load (a relative `[extend] path`, a rule it does not have, a syntax error) is the hook's WARNING sentence that the config is skipped (the hook scans every commit without it, [exemptions](exemptions.md#the-repositorys-own-betterleaks-configuration)); a timeout or another load failure is a PROBLEM; one that loads but leaves betterleaks' built-in rules off is the hook's WARNING sentence. If betterleaks or timeout is unusable the check is reported as not done (WARNING), never skipped silently |
 | `.pre-commit-config.yaml` | info when `<common-dir>/hooks/pre-commit` is not the pre-commit framework's hook (`pre-commit install not run`) |
 | Repo-local `core.hooksPath` | info (husky and similar): config hooks run whatever it says, so it is harmless, and it is listed so you can see it |
+| LLM check | Reports the [repository-local setting and engine lookup](llm-scan.md#status-and-doctor). |
 | A check that cannot run | PROBLEM, never silence: `cannot read the hook config (git config exit N: ...)`, `cannot read core.hooksPath (...)`, `cannot read the hooks git runs (...)`, a checkout or worktree that `cannot be entered` |
 
 ## Output and exit status
@@ -161,7 +165,7 @@ warnings: 1 (listed above, they do not change the exit status)
 ```
 
 `<x.y.z>` stands for the installed version (the `VERSION` the state records). The machine section is always printed in full, in this order: install and state records, hook config, tools, timer,
-`core.hooksPath`, system git takeover, SmartGit, GitHub Desktop, auto-update, an unfinished git build, then every reachable git. Unreadable
+`core.hooksPath`, system git takeover, SmartGit, GitHub Desktop, auto-update, llm-scan, an unfinished git build, then every reachable git. Unreadable
 directories follow under `not searched:` (see discovery). Only repositories with a finding follow it. A repository counts as
 **covered** when it has no PROBLEM (warnings and info do not change that). `warnings:` appears only when there are some.
 

@@ -101,6 +101,7 @@ TEST_GL_VERSION=4.5.6
 SANDBOX=""
 SHARE=""
 GSG_ENV=()
+TEST_GIT_ENV=()
 EXTRA_ENV=()
 RC=0
 OUT=""
@@ -128,6 +129,11 @@ EOF
 sandbox_winpath_seam() {
     winpath_standin_create || return 1
     GSG_ENV+=(GSG_WINPATH_ROOT="$SANDBOX/root")
+}
+
+# ^ invariant the default hook fixtures exercise only the local scanners; LLM tests opt in explicitly
+sandbox_llm_off() {
+    mkdir -p -- "$1/git-secret-guard" && printf '%s\n' enabled=0 >"$1/git-secret-guard/llm-scan"
 }
 
 sandbox_create() {
@@ -180,6 +186,7 @@ sandbox_create() {
     if [ -n "${GSG_TRACE_FILE:-}" ]; then
         GSG_ENV+=(BASH_ENV="$GSG_PROJECT/tests/coverage-env.sh" GSG_TRACE_FILE="$GSG_TRACE_FILE")
     fi
+    sandbox_llm_off "$SANDBOX/home/.local/state" || exit 2
     : >"$SANDBOX/gitconfig"
     configure_hook
     env -i "${GSG_ENV[@]}" "$GIT" config --global user.name "Test User" || exit 2
@@ -287,7 +294,7 @@ ui_force_terminal() {
     set_env CLICOLOR_FORCE=1 TERM=xterm LC_ALL="$TEST_UTF8_LOCALE"
 }
 
-gitx() { env -i "${GSG_ENV[@]}" "${EXTRA_ENV[@]}" "$GIT" "$@"; }
+gitx() { env -i "${GSG_ENV[@]}" "${TEST_GIT_ENV[@]}" "${EXTRA_ENV[@]}" "$GIT" "$@"; }
 
 # ^ why normalise here, not in each assertion; native git answers C:/ paths and the tools keep .exe, the suites expect the POSIX spelling on every platform
 # ^ invariant only the sandbox prefix and the three tool names change => a wrong path elsewhere still fails its assertion

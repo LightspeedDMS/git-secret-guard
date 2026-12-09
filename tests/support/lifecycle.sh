@@ -497,6 +497,9 @@ lc_begin() {
     if [ "$TEST_OS" = Darwin ]; then lc_fake_uname Linux "$(uname -m)" || return 1; fi
     : >"$SANDBOX/gitconfig" || return 1
     EXTRA_ENV=()
+    # ^ invariant gitx commits keep the scanner-only fixture; LC_ENV selects the separate install state for CLI and gitreal calls
+    sandbox_llm_off "$SANDBOX/xdg/hook-state" || return 1
+    TEST_GIT_ENV=(XDG_STATE_HOME="$SANDBOX/xdg/hook-state")
     LC_ENV=("${GSG_ENV[@]}" PATH="$SANDBOX/pathbin:$TEST_BASE_PATH"
         XDG_DATA_HOME="$SANDBOX/xdg/data" XDG_STATE_HOME="$SANDBOX/xdg/state")
     # ^ why the two Linux overrides off Windows only, not everywhere; the windows module announces any override it finds and neither changes anything there
@@ -514,7 +517,14 @@ lc_expected_jq() {
     if [ "$TEST_IS_WINDOWS" -eq 1 ]; then printf '%s' "$LC_DATA/jq"; else env -i HOME="$SANDBOX/home" PATH="$SANDBOX/pathbin:$TEST_BASE_PATH" bash -c 'type -P jq' </dev/null; fi
 }
 
-gsg() { run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$GSG_PROJECT/bin/git-secret-guard" "$@"; }
+# ^ order seed the installed hook state after a successful install; failure and pre-install cases observe an untouched state directory
+gsg() {
+    run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$GSG_PROJECT/bin/git-secret-guard" "$@"
+    if [ "${1:-}" = install ] && [ "$RC" -eq 0 ] && [ "${LC_KEEP_LLM_DEFAULT:-0}" -eq 0 ] &&
+        [ -f "$LC_STATE/state" ] && [ ! -e "$LC_STATE/llm-scan" ] && [ ! -L "$LC_STATE/llm-scan" ]; then
+        sandbox_llm_off "${LC_STATE%/*}" || fail "could not seed the installed LLM settings fixture"
+    fi
+}
 
 # ^ external the first git on the lifecycle PATH is the one install records in the timer unit; RHEL keeps it in /usr/local/bin, an Ubuntu PPA git is in /usr/bin
 lc_first_git_dir() {

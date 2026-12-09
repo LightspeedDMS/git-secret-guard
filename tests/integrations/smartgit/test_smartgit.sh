@@ -512,7 +512,8 @@ test_an_interrupted_git_lfs_record_leaves_a_temp_file_and_no_filter_and_restore_
 # ^ why a config hook script, not the scanners; the fixture scanners fail every commit and the real ones cost seconds, git still runs the hook
 sg_verify_case_git() {
     mv -- "$SANDBOX/pathbin/git" "$SANDBOX/pathbin/git.real" || return 1
-    gm_stub "$SANDBOX/fakehook.sh" 'case "$GSG_FAKE_HOOK" in
+    gm_stub "$SANDBOX/fakehook.sh" 'git config --local --type=bool gsg.llmScan >>"'"$SANDBOX"'/verify.optout" 2>/dev/null || echo unset >>"'"$SANDBOX"'/verify.optout"
+case "$GSG_FAKE_HOOK" in
     block) echo "git-secret-guard: 1 potential secret(s) found in the lines this commit adds" >&2; exit 1 ;;
     fail) exit 1 ;;
     *) exit 0 ;;
@@ -559,6 +560,7 @@ test_every_outcome_of_the_verify_restores_the_original_preferences_and_names_wha
     sg_verify_outcome plainfail "the commit of a fake token through $target failed, but not with the findings text of the hook"
     sg_verify_outcome cleanfail "a clean commit through $target failed"
     sg_verify_outcome nosummary "a clean commit through $target printed no git-secret-guard summary line"
+    assert_eq "$(LC_ALL=C sort -u -- "$SANDBOX/verify.optout")" false "every verify commit ran with gsg.llmScan=false in its repository"
 }
 
 # ^ invariant sg_log_verify_git = the target git logs PATH and VERIFY_LEAK of each call with the user name gsg-verify to $SANDBOX/verify.paths

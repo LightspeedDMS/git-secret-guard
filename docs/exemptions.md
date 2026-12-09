@@ -1,7 +1,7 @@
 # Exemptions
 
 False positives are recorded **in the repository**, so everyone who clones it gets the same result and every exemption
-is versioned and reviewable. Three in-repo mechanisms exist, plus three local switches. All the in-repo files are read
+is versioned and reviewable. All the in-repo exemption files are read
 **from HEAD**, never from the index or the work tree: a commit cannot exempt itself, and the first commit that an
 exemption covers is the one after it was committed. The one exception: `git commit --amend` of the commit that added an
 exemption is covered by it, because HEAD already holds it (the `git commit --amend` row below).
@@ -29,7 +29,7 @@ vendor               # third-party code
 | `git commit --amend` | Documented limit: when HEAD is the commit that added the ignore file, `--amend` can add the exempted files to that same commit, because HEAD already holds the exemption. Git gives the hook no signal that tells an amend from an ordinary next commit (same environment, same repository state; probed), so there is no reliable fix inside the hook. Review is the control: the commit shows the new pattern and the exempted path together (`test_amend_can_fold_an_exemption_and_the_exempted_file_into_one_commit_a_documented_limit`). |
 | Replace refs | The hook exports `GIT_NO_REPLACE_OBJECTS=1`. Without it, `git replace <HEAD commit> <another commit>` makes `git ls-tree HEAD` return that other commit's files, so a `.secret-scan-ignore` or `.gitleaks.toml` that is not in the branch history would be read as the exemption of the real HEAD (verified with the real tools: a substituted catch-all and a substituted allowlist both let a finding through before the pin). The pin covers every HEAD read and the staged diff. |
 | Inherited git settings | The hook unsets `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS` and `GIT_ICASE_PATHSPECS` (also set by `git --literal-pathspecs`) before any diff; in literal mode every exclude matches nothing and the commit would pass unscanned. Diff settings such as `diff.context`, `diff.noprefix`, `diff.mnemonicPrefix`, `diff.renames`, `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` cannot change what is extracted either (pinned by a test). |
-| The ignore file is always scanned | Even a pattern that matches `.secret-scan-ignore` itself (or a catch-all) cannot hide it: git cannot re-include a path once excluded, so the hook extracts the ignore file in a separate pass. |
+| The ignore file is always scanned | Even a pattern that matches `.secret-scan-ignore` itself (or a catch-all) cannot hide it: git cannot re-include a path once excluded, so the hook extracts the ignore file in a separate pass. The [LLM check](llm-scan.md#what-leaves-your-machine) does not send it then. |
 | An invalid file at HEAD blocks every commit | That includes the commit that repairs it, because HEAD is what is read. Repair it with `git commit --no-verify`. |
 
 **Catch-all patterns are allowed but loud.** Three checks, all using git's own pathspec matching instead of string
@@ -78,6 +78,11 @@ Verified with the real trufflehog 3.99.2 and betterleaks 1.9.0
 
 betterleaks honours both of its markers natively, `gitleaks:allow` and `betterleaks:allow`. The marker must be on the **same line** as the value; a marker on the line above
 mutes nothing. A secret that only one of the tools detects needs only that tool's marker.
+
+## LLM exemptions
+
+Use the [`.sensitive-info-allow` walkthrough](llm-allow.md) for LLM findings, LLM-only path skips and settings locations.
+It also covers [`gsg:sensitive-ok`](llm-allow.md#inline-markers) claims on individual lines.
 
 ## Accepting a PII false positive
 

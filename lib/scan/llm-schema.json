@@ -1,0 +1,206 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "findings",
+    "exceptions"
+  ],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "line",
+          "rule",
+          "value"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "rule": {
+            "type": "string",
+            "enum": [
+              "net-internal-domain",
+              "net-ip-address",
+              "net-topology",
+              "net-trust-dependency",
+              "net-security-control",
+              "cloud-identifier",
+              "internal-url",
+              "host-name",
+              "host-config",
+              "id-email-role",
+              "org-codename",
+              "org-tempo",
+              "host-path",
+              "id-person-name",
+              "id-email-personal",
+              "id-account-name",
+              "org-roles",
+              "org-relationships",
+              "org-location",
+              "cloud-secret-reference",
+              "artifact-pasted-output",
+              "artifact-weakness-note",
+              "pii-linkable",
+              "conduct-unprofessional"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "line",
+              "rule",
+              "value",
+              "kind",
+              "allow_line",
+              "accepted"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "rule": {
+                "type": "string",
+                "enum": [
+                  "net-internal-domain",
+                  "net-ip-address",
+                  "net-topology",
+                  "net-trust-dependency",
+                  "net-security-control",
+                  "cloud-identifier",
+                  "internal-url",
+                  "host-name",
+                  "host-config",
+                  "id-email-role",
+                  "org-codename",
+                  "org-tempo",
+                  "host-path",
+                  "id-person-name",
+                  "id-email-personal",
+                  "id-account-name",
+                  "org-roles",
+                  "org-relationships",
+                  "org-location",
+                  "cloud-secret-reference",
+                  "artifact-pasted-output",
+                  "artifact-weakness-note",
+                  "pii-linkable",
+                  "conduct-unprofessional"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "marker"
+                ]
+              },
+              "allow_line": {
+                "type": "null"
+              },
+              "accepted": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "line",
+              "rule",
+              "value",
+              "kind",
+              "allow_line",
+              "accepted"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "rule": {
+                "type": "string",
+                "enum": [
+                  "net-internal-domain",
+                  "net-ip-address",
+                  "net-topology",
+                  "net-trust-dependency",
+                  "net-security-control",
+                  "cloud-identifier",
+                  "internal-url",
+                  "host-name",
+                  "host-config",
+                  "id-email-role",
+                  "org-codename",
+                  "org-tempo",
+                  "host-path",
+                  "id-person-name",
+                  "id-email-personal",
+                  "id-account-name",
+                  "org-roles",
+                  "org-relationships",
+                  "org-location",
+                  "cloud-secret-reference",
+                  "artifact-pasted-output",
+                  "artifact-weakness-note",
+                  "pii-linkable",
+                  "conduct-unprofessional"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "allow"
+                ]
+              },
+              "allow_line": {
+                "type": "integer"
+              },
+              "accepted": {
+                "type": "boolean"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

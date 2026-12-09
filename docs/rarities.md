@@ -89,6 +89,14 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   bound, for the update lock's holder to exit, as #104 does for the systemd service with `systemctl --user stop`; add a race test
   like `test_uninstall_stops_a_service_run_the_timer_just_started`.
 
+## macOS: a staged name contains invalid UTF-8 bytes
+
+- **What.** Git can store a path with invalid UTF-8 in a tree. The LLM payload's offline context uses the staged name for the
+  scanner input file, and APFS can refuse to create that file. See [LLM payload preparation](scan.md#maintainer-notes).
+- **Why rare.** The bytes cannot be staged from a regular file on the affected volume. The tree has to come from another
+  filesystem or be made directly with Git plumbing.
+- **If hit.** On macOS the payload withholds context for the path before opening a scope file. Its added rows are still sent.
+
 ## Doctor: a failed config comparison silences the hook's reminder
 
 - **What.** Before a `--recheck`, doctor compares the current global git config selection (`GIT_CONFIG_GLOBAL`) with the one
@@ -173,3 +181,157 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   over smart HTTP, which does not take that path.
 - **If hit.** A warning only. The clone and the install succeed.
 - **Possible fix.** None in this project; it is Git for Windows' own temp file handling. Test over smart HTTP.
+
+## LLM answer checker: a literal in a quoted new name
+
+- **What.** A `:paths` allow literal containing a backslash, double quote or invalid UTF-8 never drops a finding. The
+  checker compares the literal with the Git-quoted name sent on the wire, where those bytes are escaped.
+- **Why rare.** It takes both a new name with those bytes and an allow literal containing them.
+- **If hit.** The checker errs toward reporting. The literal filter leaves the finding in place.
+- **Possible fix.** Compare against the decoded name for this filter after verifying the citation against the wire row.
+
+## LLM answer checker: a control character in a model value
+
+- **What.** The wire text keeps tabs and U+0080–U+009F. A model value containing any of them makes the answer invalid.
+- **Why rare.** The model has to include the character in the reported value itself.
+- **If hit.** The checker errs toward blocking. The commit is blocked as an invalid answer even when the value occurs in
+  the cited row.
+- **Possible fix.** Align the wire encoding and the answer check for these characters.
+
+## Windows: a child left by an LLM CLI wrapper that exits early
+
+- **What.** The LLM scan's runner stops each job's whole process tree after the job ends. On Windows there are no process
+  groups: a CLI wrapper that starts a background child and exits leaves that child outside the tree the stop walks, so it keeps
+  running (seen on the Windows test machine, `test_a_wrapper_that_exits_early_leaves_no_child_behind`). Linux and macOS stop it
+  through the job's process group.
+- **Why rare.** The supported installs do not do this: the native `claude.exe` starts only `ps`, and a `.cmd` shim waits for
+  the program it starts. It needs a hand-written wrapper that backgrounds a child.
+- **If hit.** The scan result is unaffected (the job's output is complete when it ends). The leftover child runs until it exits
+  by itself.
+- **Possible fix.** A Windows job object around each job, which bash cannot create without a helper program.
+
+## LLM CLI: a wrapper that exits early with a child holding its output
+
+- **What.** The runner captures the CLI's stdout and stderr through pipes, and a job ends only when every writer of those pipes
+  has closed them. A CLI wrapper that prints a complete answer and exits while a background child still holds stdout or stderr
+  keeps the job open until its deadline: the chunk ends as `unavailable timeout`, and the child is stopped with the job's group
+  on Linux and macOS (seen in review on Linux); on Windows it can escape the stop
+  ([Windows: a child left by an LLM CLI wrapper that exits early](#windows-a-child-left-by-an-llm-cli-wrapper-that-exits-early)). The same wrapper with the child's streams redirected ends at once as `valid`.
+- **Why rare.** The supported installs do not do this: the native `claude` and `claude.exe` and the `.cmd` shim leave no child
+  on those streams. It needs a hand-written wrapper that backgrounds a helper without redirecting its output.
+- **If hit.** The chunk is unavailable, never a pass, and the scan reports it like any other timeout. Redirect the helper's
+  streams in the wrapper (`helper >/dev/null 2>&1 &`).
+- **Possible fix.** Observe the CLI's own exit apart from the end of its output, and keep what was captured during a bounded
+  cleanup of the leftover writers.
+
+## Windows: an LLM job stopped within its first second
+
+- **What.** On Windows the runner stops a job by walking its process tree once (no process groups). A job's tree takes about a
+  second to form (each fork of the launcher, its pipeline and the CLI's bash is slow under Cygwin). A stop in that window misses
+  the processes forked after the walk; they keep running with the job folder as their cwd (seen on the Windows test machine,
+  `test_a_failing_poll_sleep_stops_the_job_as_unavailable_local`, whose `sleep` fails on the first tick). Linux and macOS stop
+  them through the job's process group.
+- **Why rare.** The hook holds the launcher until the worker records its PID. The remaining window begins when the worker
+  releases it. A failing poll `sleep` or a stop before the tree settles can still fall in that window. A normal deadline stop
+  occurs after the tree has formed.
+- **If hit.** The job's line is still right (`unavailable local` or `unavailable timeout`). The leftover processes run until the
+  CLI exits by itself, and the job folder stays busy until then.
+- **Possible fix.** The caller dispatches no chunk with less than about 2 s left; or a Windows job object around each job.
+
+## A kill during an LLM check settings save leaves a lock folder or a temp file
+
+- **What.** `git-secret-guard llm-scan ...` and the hook's notice claim save the settings under a `mkdir` lock (`llm-scan.lock` in the state dir) and a temp file
+  (`llm-scan.tmp.*`, `llm-scan.last.tmp.*`). A signal that lands between the `mkdir` and the moment the process notes it holds the lock, or a KILL at any point,
+  leaves the folder or the temp file behind. Uninstall removes only `llm-scan` and `llm-scan.last`: a name alone does not prove a folder or file ours or idle.
+- **Why rare.** The save takes milliseconds, and the window between `mkdir` and the held flag is a few instructions.
+- **If hit.** Later saves exit 1 with the lock held until the folder is removed; the check itself keeps running with the settings as they were. A leftover temp file does no harm.
+- **Possible fix.** Remove `llm-scan.lock` (a folder) and any `llm-scan*.tmp.*` from the state dir by hand when no `git-secret-guard` process is running.
+
+## An unwritable state folder is reported as a held LLM check lock
+
+- **What.** The lock is a `mkdir` of `llm-scan.lock`, and any failed `mkdir` counts as a held lock. In a state folder the user cannot write, `git-secret-guard llm-scan ...`
+  waits the whole lock bound (about 5 s), exits 1 with "not saved" and names `llm-scan.lock` as held, though no such folder exists.
+- **Why rare.** The state folder is the user's own and install creates it writable; it takes a manual `chmod` or a read-only mount.
+- **If hit.** Nothing is saved and the exit status is right; only the cause named is wrong. A hook write under the same lock waits the same bound.
+- **Possible fix.** Make the state folder writable again. In code: when `mkdir` fails and no lock folder exists, report "cannot write in" at once instead of waiting.
+
+## A hand-edited LLM check settings file read while it is being written
+
+- **What.** The reader takes one bounded snapshot of `llm-scan` (at most 13,064 bytes, counted as bytes, one open) and validates and parses that snapshot. A NUL byte,
+  a size at the bound or an unreadable file is reported as unclear. Our own saves rename a finished temp file over it, so only an editor writing the file in place can
+  be caught half-written: the snapshot then holds a prefix of the new text.
+- **Why rare.** It needs an in-place hand edit that overlaps a commit by milliseconds.
+- **If hit.** A prefix that is valid by itself is used for that one commit; a cut line or a missing `=` is unclear, so the commit shows the WARNING that names
+  `git-secret-guard llm-scan enable` or `disable` and nothing is sent. The next commit reads the finished file.
+- **Possible fix.** None needed; save through the CLI, or an editor that writes a temp file and renames it.
+
+## LLM deadline: a forward clock jump
+
+- **What.** The hook and CLI runner share Bash's `$SECONDS` for the per-commit deadline. A forward wall-clock adjustment
+  during the step can make it expire early.
+- **Why rare.** It takes a clock jump large enough to use up the remaining budget while the LLM step is active.
+- **If hit.** The hook warns that work was unscanned and passes unless a finished chunk already produced a blocking verdict.
+  See [LLM orchestrator](llm-scan.md#orchestrator).
+- **Possible fix.** Use a monotonic time source shared by the hook and runner on every supported platform.
+
+## Claude Code: another invalid request matches the credit-balance error
+
+- **What.** The observed HTTP 400 credit-balance response uses engine fields also available to other invalid-request errors.
+  The adapter maps that field combination to quota and leaves the response text private.
+- **Why rare.** The adapter uses fixed request options and schema. A separate failure must produce the same HTTP status,
+  error type and terminal reason.
+- **If hit.** The hook warns that the usage limit was reached and applies the quota cooldown.
+  See [engine health](llm-scan.md#engine-health-limits-outages-expired-login).
+- **Possible fix.** Match a dedicated engine-written credit-balance code if Claude Code exposes one.
+
+## Claude Code: a plan usage limit reads as a rate limit
+
+- **What.** Claude Code reports a usage limit of the plan and a short-term rate limit with the same engine-written fields
+  (HTTP 429, `rate_limit_error`, terminal reason `api_error`, empty stderr); only the model-facing `result` text differs, and
+  the adapter never reads it. Both map to `rate-limit`. This was observed with a local stand-in API; a real plan-limit
+  envelope was not seen.
+- **Why rare.** It takes a plan whose usage limit runs out during commits; most commits never reach it.
+- **If hit.** The WARNING says `rate limited` and the 5-minute cooldown applies instead of the 30-minute quota cooldown, so the
+  hook tries again every 5 minutes until the limit resets. The commit itself is unaffected.
+  See [engine health](llm-scan.md#engine-health-limits-outages-expired-login).
+- **Possible fix.** Map a dedicated engine-written field to `quota` if Claude Code adds one.
+
+## An installed LLM asset is missing or unreadable
+
+- **What.** The hook checks that shipped LLM assets are readable before it reads the LLM settings or repository opt-out.
+- **Why rare.** Install copies the assets with the rest of the hook. A missing or unreadable asset indicates a damaged share.
+- **If hit.** The hook blocks the commit even if LLM scanning is off or the repository has opted out.
+- **Possible fix.** Run `git-secret-guard doctor` to diagnose the share and reinstall to restore the shipped files.
+
+## LLM locator: an inaccessible PATH directory
+
+- **What.** An absolute PATH entry that exists but cannot be entered stops the locator before later candidates are tried.
+- **Why rare.** Interactive sessions normally contain directories the current user can enter, even when the directory is empty.
+- **If hit.** The LLM check reports the locator's refusal. Remove the inaccessible directory from PATH or correct its permissions.
+- **Possible fix.** Skip an inaccessible directory and keep walking PATH, at the cost of a candidate the locator never judged.
+
+## LLM locator: a host without the fixed system utilities
+
+- **What.** The locator reads ownership and mode bits with `/bin/ls` on Linux and macOS, and follows a link with
+  `/usr/bin/readlink` on every platform. It never takes them from PATH, which a candidate's folder could plant. A host
+  without these paths, such as some NixOS setups, refuses a CLI even when equivalent utilities are on PATH.
+- **Why rare.** Every mainstream Linux distribution, macOS and Git for Windows ship both paths.
+- **If hit.** The LLM check warns with the locator's refusal and skips dispatch; the pattern scan is unaffected.
+- **Possible fix.** A fixed list of further trusted system paths per platform, such as `/run/current-system/sw/bin`.
+
+## LLM locator: Linux ACLs are not inspected
+
+- **What.** The locator checks ownership and Unix mode bits. It does not inspect ACL entries separately, so an ACL that
+  lets another user write the CLI or its folder is not refused.
+- **Why rare.** The supported install forms put the CLI in a folder owned by the user or by root without extra ACL entries.
+- **If hit.** A CLI another user can replace is run. Keep the CLI and its folders under permissions you or the system
+  administrator control.
+- **Possible fix.** Read the ACL with `getfacl` from a fixed path and refuse any entry granting write to another user.
+
+## LLM locator: Apple Silicon Homebrew layout not exercised
+
+- **What.** The descriptor includes `/opt/homebrew/bin`. The locator's ownership and mode checks for that installation
+  layout were not exercised on an Apple Silicon machine in the original locator tests.
+- **Why rare.** The checks are the same as for `/usr/local/bin`, exercised on an Intel Mac; only the folder differs.
+- **If hit.** A Homebrew folder with unusual ownership or group-write bits is refused with the locator's reason, never run.
+- **Possible fix.** Run the locator tests on an Apple Silicon machine.

@@ -111,8 +111,8 @@ they are not part of `tests/run.sh`.
 ## Rules for changes
 
 - **Tests first.** A bug fix starts with a test that fails without it; a feature comes with tests for its behaviour,
-  including the failure paths. Prefer real git and real files; the scanner stand-ins in `tests/stubs/` exist to
-  drive cases the real tools cannot produce on demand.
+  including the failure paths. Prefer real git and real files; the stand-ins in `tests/stubs/` (the scanners and the
+  `claude` CLI, [tests/scan/README.md](tests/scan/README.md#the-claude-stand-in)) exist to drive cases the real tools cannot produce on demand.
 - **No secret-looking literals, anywhere.** Fake credentials are built at runtime from fragments (`fake_aws_key`,
   `fake_github_token` in `tests/support/lib.sh`) and never printed. `tests/project/test_quality.sh` scans the tree with the real
   scanners, and this repository is guarded by its own hook.
@@ -220,6 +220,10 @@ the other entry points stay directly in `tests/`; nothing else does. `tests/proj
    has three relative symlinks among its six files, and fixtures of six regular files hid a data-loss bug.
 5. **The docs** to update: `docs/platforms.md` (the platform section), `docs/install.md` (with its [git upgrade maintainer notes](docs/install.md#maintainer-notes-git-upgrade)), `lib/cli/usage.md`, and the install hint in
    `install_git_hint` for the class.
+
+## Adding a CLI adapter
+
+See [Adding a CLI adapter](docs/llm-cli-adapters.md) for the discovery and execution contracts, stand-in, fact check and benchmark.
 
 ## Sign your commits (DCO)
 

@@ -111,8 +111,9 @@ To bypass this check for one commit: git commit --no-verify
 6. A passing commit prints one summary line on stderr, so a clean scan can be told from a hook that never ran (a
    repository-local `hook.git-secret-guard.enabled=false`, a git older than 2.54 that ignores config hooks; a
    `core.hooksPath` does not stop config hooks). Exemption notices and warnings (`using .gitleaks.toml from HEAD ...`,
-   `.gitleaks.toml at HEAD does not load on its own and was skipped ...`, `N staged file(s) excluded ...`) come before it and [the coverage reminder](#the-coverage-reminder) after it, when
-   they apply:
+   `.gitleaks.toml at HEAD does not load on its own and was skipped ...`, `N staged file(s) excluded ...`) come before it. Any
+   warning from the [LLM check](llm-scan.md) follows the pass line, before [the coverage reminder](#the-coverage-reminder), when
+   it applies. The LLM check runs at pre-commit after both pattern scanners pass:
    - **Scanned:** `git-secret-guard: scanned 3 files, 214 added lines (trufflehog 3.99.2, betterleaks 1.9.0): no findings, 1s`.
    - **Paths only** (for example, a pure rename or an added binary file): `git-secret-guard: scanned 1 file, 0 added lines (...): no findings, 1s`.
      A path finding appears as `paths of this commit:<line>`. Each listed path occupies one line, starting at 1.
@@ -123,7 +124,7 @@ To bypass this check for one commit: git commit --no-verify
 
    The file and line counts describe the extracted content. When only paths are scanned, the single path input is counted as one file.
    The versions are the pinned
-   ones `install` verified and recorded in the settings file; the hook never runs `--version`, and a settings file from an older
+   ones `install` verified and recorded in the settings file. The hook never runs the pattern scanners with `--version`. A settings file from an older
    install (or a value that is not digits and dots) prints the tool names without versions. The time is whole seconds
    (`$SECONDS`, because bash 4.4 and BSD `date` have no sub-second clock), so it can be off by one. The line holds no path, no
    candidate value and no scanner text. The counts are what was handed to both scanners; betterleaks' default config still skips some
@@ -154,8 +155,8 @@ A commit message is pushed and published like code, so a token in it is a leak t
   a message**. A fingerprint in `.gitleaksignore` at HEAD can name it (`COMMIT_EDITMSG:<rule>:<line>`) like any file, and then
   **mutes that rule on that line of every future message** in the repository (line 1, the subject, is the likely one): write such a
   fingerprint only on purpose.
-- **Output.** A clean message prints nothing of its own: the pass line of the commit is the only line, and the coverage reminder
-  runs only from `pre-commit`. HEAD's betterleaks files are announced as in the lines run (`using .gitleaks.toml from HEAD`,
+- **Output.** A clean message prints nothing of its own. The staged pass line, any LLM output and the coverage reminder
+  come only from `pre-commit`. HEAD's betterleaks files are announced as in the lines run (`using .gitleaks.toml from HEAD`,
   `using .gitleaksignore from HEAD`, the built-in-rules WARNING, the WARNING that a config betterleaks refuses was skipped),
   also by the message run, because a merge and a reword never
   run `pre-commit` and no other run would say what mutes; in a repository that has those files a commit therefore prints
@@ -596,6 +597,12 @@ to load is skipped and replaces nothing, so the PII rules run ([Exemptions](exem
 
 Why the scan code is shaped this way; each point was probed on the pinned versions.
 
+- **LLM pre-commit scan.** Settings and the repository opt-out govern whether the worker prepares a private context scope
+  from the same staged snapshot. Both scanners report that scope separately. Its hits and errors only affect which context
+  lines the worker can send. The worker runs the LLM after the primary scanner verdict and prints any availability warning
+  after the pass line and before the coverage reminder. The commit-message path skips the LLM phase. The worker stops its
+  private scanner scopes and CLI jobs before the reminder clears the scan directory. See the [LLM orchestrator](llm-scan.md#orchestrator).
+
 - **Tools lost on `PATH` (#31, #28).** A tool the hook takes from `PATH` can be shadowed by a no-op that exits 0. Closed: (1) the
   cross-check above (`_report_cross_check`, `<scanner>.found` written by `scan_trufflehog` and `betterleaks_collect`, no `cat`, `sort`,
   `wc`, `grep` or `awk` in it) covers `cat` and `sort` of `report_results`, a no-op `awk` of `betterleaks_drop_pair_key_rows` and any later
@@ -705,6 +712,20 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   The awk unquotes C-quoted names, refuses `..`, `.`, empty components and absolute paths (exit 2), and dies on a hunk
   line that is not `+ - space \` or a diff that ends early. Its stderr goes through `_extract_clean_stderr` and its status
   comes from `PIPESTATUS` (`test_an_extraction_write_failure_blocks_with_a_message_about_extraction_and_keeps_the_awk_line`).
+- **LLM payload preparation** reuses the extraction parser and the staged LFS pointer check. Payload mode writes its records to
+  the private file named by `GSG_EXTRACT_PAYLOAD_ROWS` and leaves stdout empty. The offline context scope keeps the staged line numbers
+  of whole hunks that supply additions. macOS awk stops reading a row at its first NUL. The payload patch reader escapes percent and NUL
+  before awk reads it. Git for Windows uses binary mode for this step to preserve CRLF. The context writer restores both escaped bytes,
+  and the wire renderer restores percent and emits one `?` per NUL.
+  This preserves the original scanner input and keeps chunk limits based on wire bytes. On macOS and Windows the context phase
+  lists paths changed by the wire transform in `local-failed` before opening a scope file. This covers invalid UTF-8 names, which
+  APFS refuses, and ASCII controls other than tab. Windows also withholds context for paths with Windows-specific unsafe
+  components. The renderer still sends eligible added rows for those paths. The scope writer checks for an existing destination
+  to catch filesystem aliases, including names that normalize to the same path. The caller lists every line in each finding
+  range in HITS and lists the path in FAILED when the end line is unknown. Malformed HITS, nonpositive or noninteger coordinates,
+  and hit paths absent from the context scope abort rendering
+  before it writes any block. A hit on an added row of a known file leaves the addition unchanged. A positive line outside the indexed
+  rows of a known file withholds that file's context. See [the scan libraries](../lib/scan/README.md).
 - **Private-key frames (#106).** `staged_diff` requests full object IDs. `extract.awk:flush_files` uses `git grep`
   on batches of up to 64 staged blob IDs for edited text files. The extractor streams added text to disk and records
   added line ranges for edited files in private scratch files. `restore_key_frames` reads matching staged blobs
@@ -907,8 +928,9 @@ do not count a second scan. Facts measured on git 2.56.0 in a scratch `HOME` and
   collisions with synthetic inputs. The final scan reads the full staged diff against HEAD for ordinary commits and the
   merge-only additions when `MERGE_HEAD` is present. A verdict cached between events would have to cover the input index, HEAD, extraction policy, LFS objects
   and scanner policy amid concurrent or interrupted commits. The full rescan adds no TruffleHog startup to an ordinary commit.
-- **Identity (#109).** `prepare_identity_scan` reads `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT`, strips the
-  trailing timestamp and timezone, and writes the author and committer on lines 1 and 2 of a private file. `commit-msg` scans
+- **Identity (#109).** `prepare_identity_scan` uses `git_identity_read` in `lib/core/common.sh` for `git var GIT_AUTHOR_IDENT` and
+  `git var GIT_COMMITTER_IDENT`. The reader strips the timestamp and timezone. The hook writes the author and committer on
+  lines 1 and 2 of a private file. `commit-msg` scans
   identities once and covers commands such as automatic `git merge` that skip `pre-commit`. Git stderr from identity reads is
   discarded. The Betterleaks adapter scopes a PII rule allowlist to the synthetic identity file in a combined scan and disables
   those same rules for a separate identity scan. Keep `GSG_BETTERLEAKS_PII_RULES` in sync with `betterleaks-rule.toml` when

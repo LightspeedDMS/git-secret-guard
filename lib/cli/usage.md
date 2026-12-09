@@ -134,6 +134,13 @@ commands:
         is off" (exit 0, nothing written) unless install --auto-update turned it on. Every other run writes its result to
         ${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/update. Exit 0 = current, updated or skipped
         (a doubtful case changes nothing and records its reason), 1 = failed.
+  llm-scan enable | disable | timeout <seconds> | cli <name>
+        Settings of the LLM check that follows the two scanners, kept in ${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/llm-scan.
+        enable / disable switch it on or off for every repository (enable also forgets any engine cooldown);
+        timeout sets the one deadline, in seconds, for the whole per-commit LLM step (lookup, building, every engine call), 10 to 600; cli names the engine adapter (only claude is registered).
+        Each command rewrites that file under a lock and leaves the main state file alone. Exit 0 = saved, 1 = not saved
+        (lock held, state directory not writable, file unclear: enable or disable repairs it) or an unregistered adapter,
+        2 = usage error. One repository opts out with: git config --local gsg.llmScan false
   version (also --version)
         Print the package version.
   help (also --help, -h)

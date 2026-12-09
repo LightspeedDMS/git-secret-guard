@@ -290,9 +290,10 @@ _lfs_fetch_object() {
 
 # ^ why the staged blob, not the scan file; a changed pointer shows only its changed lines in the scan tree, the blob is whole
 # ^ why one diff --raw -z, not a git call per path; test:test_small_plain_files_cost_no_git_process_per_file
-# ^ invariant args = scan dir; fills LFS_B_PATHS and LFS_B_SHAS with the regular staged files holding a scan file => exclusions are honoured
+# ^ invariant args = scan dir [path map]; fills LFS_B_PATHS and LFS_B_SHAS for regular files selected by the scan dir or path map
 _lfs_staged_blobs() {
     local dir="$1" raw="$1.lfs-raw" meta path mode sha status
+    if [ "$#" -gt 1 ]; then local -n paths_ref="$2"; fi
     LFS_B_PATHS=() LFS_B_SHAS=()
     _staged_git_diff ACMRT --raw -z --no-abbrev >"$raw" || return 1
     while IFS= read -r -d '' meta; do
@@ -300,7 +301,8 @@ _lfs_staged_blobs() {
         IFS= read -r -d '' path || return 1
         case "$status" in R* | C*) IFS= read -r -d '' path || return 1 ;; esac
         case "$mode" in 100644 | 100755) ;; *) continue ;; esac
-        if [ -f "$dir/$path" ]; then
+        if { [ "$#" -eq 1 ] && [ -f "$dir/$path" ]; } ||
+            { [ "$#" -gt 1 ] && [ -n "${paths_ref[$path]:-}" ]; }; then
             LFS_B_PATHS+=("$path")
             LFS_B_SHAS+=("$sha")
         fi
@@ -323,7 +325,7 @@ _lfs_find_pointers() {
     if [ "$i" -ne "${#LFS_B_SHAS[@]}" ]; then return 1; fi
     if [ "${#small[@]}" -eq 0 ]; then return 0; fi
     for i in "${small[@]}"; do printf '%s\n' "${LFS_B_SHAS[i]}"; done >"$in" || return 1
-    git cat-file --batch <"$in" | tr '\000' '\001' >"$batch"
+    git cat-file --batch <"$in" | LC_ALL=C tr '\000' '\001' >"$batch"
     status=("${PIPESTATUS[@]}")
     if [ "${status[0]}" -ne 0 ] || [ "${status[1]}" -ne 0 ]; then return 1; fi
     while IFS= read -r header; do

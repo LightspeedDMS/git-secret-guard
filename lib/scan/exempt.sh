@@ -364,7 +364,7 @@ exempt_report_exclusions() {
 
 # ^ invariant every pathspec passed here is an exclude => the count is the files remaining after exclusion (0 = all exempt)
 _index_count() {
-    git ls-files -z --cached -- "$@" | tr -cd '\0' | wc -c
+    git ls-files -z --cached -- "$@" | LC_ALL=C tr -cd '\0' | wc -c
 }
 
 # ^ why compare the real index, not more probes; no probe set can cover shapes like "src/** lib/**" or "**/[!a]*", the tracked tree is the ground truth

@@ -59,9 +59,10 @@ What one `git commit` runs; the step-by-step page is [scan.md#how-it-works](scan
    verification disabled and a dead proxy. At `commit-msg`, TruffleHog receives the input roots in one invocation. Betterleaks
    combines compatible inputs and keeps distinct scan roots when repository policy or a path collision requires them.
    [Scan limits](scan.md#limits).
-8. **The verdict.** `report_results` (`lib/scan/report.sh`) cross-checks each scanner's exit status against the rows that reached
-   it and prints the findings (scanner, rule, file, line, never a value); the hook then exits 1, or for `pre-commit` prints the one
-   pass line (`report_pass_line`). A clean `commit-msg` run prints nothing.
+8. **The verdict.** `report_results` (`lib/scan/report.sh`) cross-checks each scanner's exit status and prints its
+   findings without values. A scanner failure blocks before LLM dispatch. A clean `pre-commit` verdict proceeds to
+   the [LLM orchestrator](llm-scan.md#orchestrator) in `lib/scan/llm-scan.sh`, then to `report_pass_line` if allowed.
+   A clean `commit-msg` run prints nothing.
 9. **The coverage reminder** (`pre-commit` only, once the work dir exists). When doctor's record holds problems (or is damaged),
    the hook empties its work dir and starts `doctor --recheck` as a separate process; the commit's exit status never depends on
    it ([scan.md#the-coverage-reminder](scan.md#the-coverage-reminder)).
@@ -75,7 +76,9 @@ flowchart TD
     X --> R["trufflehog + betterleaks"]
     M --> R
     R --> V["report_results"]
-    V -->|clean, pre-commit| P["pass line"]
+    V -->|clean, pre-commit| L["LLM check"]
+    L -->|allows| P["pass line"]
+    L -->|blocks| B
     V -->|finding or error| B["block, exit 1"]
     P -->|pre-commit| D["coverage reminder"]
     B -->|pre-commit, after the checks| D
@@ -93,6 +96,7 @@ loads the CLI libraries listed in the script and dispatches. The commands:
 | `status` | state, settings, share, global config, git's own hook listing, job files | nothing; exit 1 when not installed or on any `MISMATCH` or `MISSING` ([install.md#status-and-version](install.md#status-and-version)) |
 | `doctor` | the machine and every repository under the roots (default: home) | only its findings record ([doctor.md](doctor.md)) |
 | `update` | state, the recorded checkout | the owner's fetch and fast-forward, a tag export, a child `install`, the update record ([install.md](auto-update.md#what-one-run-does)) |
+| `llm-scan` | the settings file `llm-scan` in the state dir (`status` and `doctor` read it and the outcome record `llm-scan.last`) | `enable`, `disable`, `timeout` and `cli` rewrite the settings file under a lock; `uninstall` removes `llm-scan` and `llm-scan.last` when each is a regular file, never a link (`lib/cli/llm_scan.sh`, [LLM controls](llm-scan.md#notice-and-controls)) |
 | `uninstall` | state | after the update and findings locks: restores SmartGit and removes the Desktop link, restores `core.hooksPath` before it removes the hook config, then the timers, CLI link, `PATH` entry and share, puts back the originals install moved aside, removes the downloaded tools only with `--remove-tools`, and last the findings, update record and state ([install.md#uninstall](install.md#uninstall)) |
 
 `status` and `doctor` judge the hook with the same probe: one `git hook list` per event in a bare repository written by hand, so
@@ -113,7 +117,7 @@ One folder per context, no file directly in `lib/`. Each README says what belong
 | [gitup](../lib/gitup/README.md) | the git upgrade: shared plan plus one module per OS | CLI |
 | [integrations](../lib/integrations/README.md) | `smartgit/`, `desktop/` | CLI |
 | [platform](../lib/platform/README.md) | Homebrew, launchd, Task Scheduler, `PATH` on macOS and Windows, WSL | CLI |
-| [cli](../lib/cli/README.md) | `usage.md`, the help text | CLI (read, not sourced) |
+| [cli](../lib/cli/README.md) | `usage.md`, the help text, and `llm_scan.sh`, the `llm-scan` command | CLI (`usage.md` is read, not sourced) |
 
 The hook loads only `lib/core/` and `lib/scan/`, through `GSG_HOOK_LIBS` and `GSG_HOOK_FILES` in `lib/core/common.sh`; a new hook
 library goes there and nowhere else. `tests/project/test_quality.sh` enforces these rules; where a new file goes:
@@ -123,14 +127,14 @@ library goes there and nowhere else. `tests/project/test_quality.sh` enforces th
 
 - **Tool paths come from the settings file only**: `jq`, both scanners, `setsid` (`taskkill` on Windows), `timeout` and the bash.
   An inherited variable of the same name is dropped first, and an unusable path blocks the commit
-  ([scan.md#the-settings-file](scan.md#the-settings-file)). Everything else the hook runs comes from `PATH`; the gaps that leaves
-  and the cross-check that closes two of them: [scan.md#how-it-works](scan.md#how-it-works), steps 2 and 5.
+  ([scan.md#the-settings-file](scan.md#the-settings-file)). See [how the pattern scan works](scan.md#how-it-works) for its PATH
+  lookups and verdict cross-checks. The LLM adapter has a [separate executable locator](../lib/core/llm-locate.sh).
 - **A commit cannot mute itself.** `.secret-scan-ignore`, `.gitleaks.toml` and `.gitleaksignore` are read from HEAD, never from the
   index or the work tree ([exemptions.md](exemptions.md), [exemptions.md#maintainer-notes](exemptions.md#maintainer-notes)).
 - **Nothing a repository configures is run by doctor**, and it contacts no remote: it reads other people's checkouts
   ([doctor.md](doctor.md)). The hook runs in the committer's own repository, where git already runs that configuration.
-- **Fail closed.** A missing tool, a bad setting, a failed extraction, an unverifiable LFS object or a scanner error blocks the
-  commit; an error never becomes a pass ([CONTRIBUTING.md#rules-for-changes](../CONTRIBUTING.md#rules-for-changes)).
+- **Primary scan failures block.** A missing tool, a bad scanner setting, a failed extraction, an unverifiable LFS object
+  or a scanner error blocks the commit. See [LLM commit outcomes](llm-scan.md#limits-and-commit-outcomes) for the secondary check.
 - **Scanners are offline.** No credential is tested against a vendor, so a match that is not exempted blocks whether or not it is
   live ([scan.md#limits](scan.md#limits)).
 - **Pinned files.** A downloaded scanner is checked by SHA-256 against `tools.lock`, our rule file against `BETTERLEAKS_RULE_SHA256`

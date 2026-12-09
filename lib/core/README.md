@@ -3,7 +3,15 @@
 Used by the hook and the CLI. Holds `common.sh` (constants, `load_settings`, the hook file lists `GSG_HOOK_LIBS` and
 `GSG_HOOK_FILES`, the `ui_*` helpers), `proc.sh` (process groups, supervisor), `state.sh` (the state record and the per-run folders that install and doctor run programs from:
 `gsg_exec_dir`, `gsg_exec_drop`, `gsg_exec_cleanup`, `gsg_exec_prune`, #101), `message.sh`
-(the commit message check).
+(the commit message check), `llm-settings.sh` and `llm-notice.md` (the LLM check's settings).
+
+- **LLM check settings.** `llm-settings.sh` needs `common.sh` and `llm-cli/registry.sh` sourced first (it refuses to load otherwise); `llm-cli/claude.sh`
+  is needed for `llm_adapter_display`. It holds the settings file `llm-scan` in the state dir (`llm_settings_read` validates it: rc 0 read or absent, 1 unreadable, 2 malformed; the file is opened once and read as one snapshot, counted in bytes, and a NUL byte or a size of 13,065 bytes or more is malformed; the folder is always `state_dir_path`, never an inherited `GSG_STATE_DIR`;
+  `llm_settings_apply OP` rewrites it under the `llm-scan.lock` folder, bounded by `GSG_LLM_LOCK_TRIES` and `GSG_LLM_LOCK_POLL`, from a temp file and a rename),
+  the cooldown reader `llm_cooldown_get`, the cause texts `llm_cause_text`, the outcome record `llm-scan.last` (`llm_record_write` and `llm_record_read`, nine fixed lines
+  holding only epochs, counts and the words of the failure model), the repository opt-out `llm_optout_read` (`git config --local --type=bool gsg.llmScan`), and the
+  first-use notice `llm_notice_text` (text in `llm-notice.md`, revision `GSG_LLM_NOTICE_REV`). The CLI (`lib/cli/llm_scan.sh`), status and doctor
+  (`lib/inspect/llm_status.sh`) and install (`lib/install/install_llm_notice.sh`) call it.
 
 - **LLM CLI lookup.** Source `common.sh`, `llm-cli/registry.sh`, `llm-cli/claude.sh`, and `llm-locate.sh` in that order.
   The first name in `GSG_LLM_CLIS` is the default adapter. In `llm-cli/claude.sh`, `llm_cli_claude_describe` reads the filled platform
@@ -24,7 +32,7 @@ Used by the hook and the CLI. Holds `common.sh` (constants, `load_settings`, the
 
 - **May depend on:** nothing outside `lib/core/`. A core file never `source`s a file of another context. The one reference
   outward is a run target, not a source: `proc.sh` starts `lib/scan/run-scanner.sh` by path.
-- **Hook loading:** `hooks/secret-scan` sources `core/common.sh` first, then each entry of `GSG_HOOK_LIBS` (`core/proc.sh` and
-  `core/message.sh` among them). Everything the hook loads sits under `lib/core/` or `lib/scan/`.
+- **Hook loading:** `hooks/secret-scan` sources `core/common.sh` first, then each entry of `GSG_HOOK_LIBS` (`core/proc.sh`,
+  `core/message.sh`, `core/llm-cli/registry.sh` and `core/llm-settings.sh` among them; `core/llm-notice.md` is in `GSG_HOOK_FILES`). Everything the hook loads sits under `lib/core/` or `lib/scan/`.
 - **Enforced by:** `tests/project/test_quality.sh` (`test_lib_core_sources_nothing_outside_lib_core`,
   `test_the_hook_lists_name_only_files_under_lib_core_and_lib_scan`).

@@ -91,7 +91,11 @@ test_lifecycle_e2e - 17
 test_llm_allow - 4
 test_llm_catalogue - 0
 test_llm_locate - 2
+test_llm_notice - 4
 test_llm_payload - 4
+test_llm_scan_cmd - 8
+test_llm_settings - 3
+test_llm_status - 6
 test_mac_runner - 0
 test_macos 315 21
 test_macos_ci - 0

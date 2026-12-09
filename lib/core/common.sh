@@ -38,14 +38,14 @@ GSG_JQ_CLEAN='def clean: tostring | gsub("[\u0000-\u001f\u007f]"; "?"); '
 # ^ coupled hooks/secret-scan sources common.sh first and GSG_HOOK_LIBS after it; status_hook_files reads both lists => one list, no copy
 # ^ see test:test_the_hook_loads_exactly_the_libraries_in_the_shared_list; a library the hook newly sources must be added here
 # shellcheck disable=SC2034
-GSG_HOOK_LIBS=(scan/extract.sh scan/exempt.sh scan/report.sh core/proc.sh core/message.sh)
+GSG_HOOK_LIBS=(scan/extract.sh scan/exempt.sh scan/report.sh core/proc.sh core/message.sh core/llm-cli/registry.sh core/llm-settings.sh)
 # ^ invariant rc 0 = the list holds a name, [*] also sees a list of empty names; the hook calls it as "|| block" => a missing function blocks too
 hook_libs_listed() {
     [ -n "${GSG_HOOK_LIBS[*]:-}" ]
 }
 # ^ coupled lib/ files the hook reads or runs without sourcing; extract.sh needs extract.awk, proc.sh starts run-scanner.sh, the adapters read the rule file
 # shellcheck disable=SC2034
-GSG_HOOK_FILES=(scan/extract.awk scan/run-scanner.sh scan/scanners/trufflehog.sh scan/scanners/betterleaks.sh scan/betterleaks-rule.toml)
+GSG_HOOK_FILES=(scan/extract.awk scan/run-scanner.sh scan/scanners/trufflehog.sh scan/scanners/betterleaks.sh scan/betterleaks-rule.toml core/llm-notice.md)
 
 # ^ security a scan never reaches a vendor => both scanners get a dead proxy and no NO_PROXY exemption, whatever the user's environment holds
 # ^ invariant exports into the CURRENT shell => callers run it inside the scanner's own subshell, never in the hook itself

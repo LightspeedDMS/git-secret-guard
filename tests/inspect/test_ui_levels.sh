@@ -169,7 +169,8 @@ test_status_plain_output_has_sections_levels_and_a_summary() {
     assert_contains "$OUT" "  info     share dir: $LC_DATA" "share dir is info"
     assert_contains "$OUT" "  ok       trufflehog: $LC_BIN/trufflehog$LC_EXE 3.99.2 (pinned 3.99.2)" "a tool is ok"
     assert_not_contains "$OUT" "(pinned 3.99.2) ok" "no trailing ok, the level says it"
-    assert_summary "0 problems, 0 warnings"
+    assert_contains "$OUT" $'\nllm-scan:\n  WARNING  llm-scan: on, claude not found' "llm-scan section, no engine in the sandbox"
+    assert_summary "0 problems, 1 warning"
     assert_not_contains "$OUT" $'\e' "no escape sequence in plain mode"
 }
 
@@ -179,13 +180,13 @@ test_status_summary_counts_problems_and_uses_the_singular() {
     gsg status
     assert_rc 1 "a missing hook script"
     assert_contains "$OUT" "  PROBLEM  hook command: $LC_DATA/hooks/secret-scan (MISSING or not executable)" "problem level, wording kept"
-    assert_summary "1 problem, 0 warnings"
+    assert_summary "1 problem, 1 warning"
     printf '#!/bin/sh\necho "trufflehog 3.0.0"\n' >"$LC_BIN/trufflehog$LC_EXE" || return 1
     gsg status
     assert_rc 1 "and a drifted scanner"
     assert_contains "$OUT" "  PROBLEM  trufflehog: " "tool problem"
     assert_contains "$OUT" "MISMATCH" "the word stays in the text"
-    assert_summary "2 problems, 0 warnings"
+    assert_summary "2 problems, 1 warning"
 }
 
 test_status_not_installed_still_exits_1_with_a_problem_line_and_a_summary() {
@@ -208,12 +209,13 @@ test_status_in_terminal_mode_draws_icons_and_colours_only_the_icon() {
     assert_contains "$OUT" "  ${esc}[32m✓${esc}[0m hook command: $LC_DATA/hooks/secret-scan" "ok icon, text plain"
     assert_contains "$OUT" "  ${esc}[2m•${esc}[0m share dir: $LC_DATA" "info icon"
     assert_not_contains "$OUT" "PROBLEM" "no tag word"
-    assert_summary "0 problems, 0 warnings" "${esc}[32m✓${esc}[0m"
+    assert_contains "$OUT" "  ${esc}[33m▲${esc}[0m llm-scan: on, claude not found" "the llm-scan WARNING icon"
+    assert_summary "0 problems, 1 warning" "${esc}[33m▲${esc}[0m"
     rm -f -- "$LC_DATA/hooks/secret-scan" || return 1
     gsg status
     assert_rc 1 "a problem"
     assert_contains "$OUT" "  ${esc}[31m✗${esc}[0m hook command: " "problem icon"
-    assert_summary "1 problem, 0 warnings" "${esc}[31m✗${esc}[0m"
+    assert_summary "1 problem, 1 warning" "${esc}[31m✗${esc}[0m"
 }
 
 test_status_stays_plain_with_no_color_even_when_a_terminal_is_forced() {

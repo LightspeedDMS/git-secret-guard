@@ -515,6 +515,7 @@ doctor_machine_checks() {
     smartgit_doctor_lines
     desktop_git_doctor_lines || return 1
     autoupdate_doctor_lines || return 1
+    llm_doctor_lines
     doctor_check_unfinished_copy
     if [ "$DR_RECHECK" -ne 1 ]; then doctor_check_git; fi
 }

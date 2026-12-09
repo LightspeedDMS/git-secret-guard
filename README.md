@@ -65,8 +65,9 @@ anything: run plain `install`, and run it again from a newer checkout to upgrade
 git commit ...                      # scanned automatically
 git-secret-guard status             # what is installed and what git resolves; exit 1 on any MISMATCH or MISSING
 git-secret-guard doctor             # which repositories and gits on this machine are not protected, and why
+git-secret-guard llm-scan disable   # the LLM check: enable, disable, timeout (docs/install.md#sections-levels-and-the-summary)
 git-secret-guard uninstall          # restore what was there before
-git-secret-guard help               # every command and flag
+git-secret-guard help               # every command and flag, llm-scan's too
 ```
 
 A clean commit prints one line, so a scan that ran can be told from a hook that never ran:
@@ -76,8 +77,7 @@ git-secret-guard: scanned 2 files, 3 added lines (trufflehog 3.99.2, betterleaks
 ```
 
 A blocked commit lists each finding without its value. While `doctor` has a coverage problem on record, each commit also
-ends with a reminder such as `1 coverage problem still open`; it never changes the commit's outcome.
-Output, settings and internals: [docs/scan.md](docs/scan.md); the coverage report: [docs/doctor.md](docs/doctor.md).
+ends with a reminder such as `1 coverage problem still open`; it never changes the commit's outcome. Output, settings and internals: [docs/scan.md](docs/scan.md); the coverage report: [docs/doctor.md](docs/doctor.md).
 
 ## False positives
 

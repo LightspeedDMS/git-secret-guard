@@ -29,6 +29,7 @@ test_status_shows_the_installation() {
 # ^ coupled issue #72 lc_begin keeps the CLI folder off PATH; status reports it as information only, never as a PROBLEM or a WARNING
 test_status_says_when_the_cli_folder_is_not_on_path_as_information_only() {
     fresh_install
+    gsg llm-scan disable
     gsg status
     assert_rc 0 "status after install"
     assert_contains "$OUT" "  info     CLI folder: $LC_BIN is not on the PATH this shell runs with" "the information line"
@@ -779,7 +780,7 @@ st_installed_damage_loop() {
         assert_rc 1 "$rel $mode, installed CLI"
         assert_not_contains "$OUT" "files present and readable" "$rel $mode: no healthy line"
         case "$rel" in
-            core/common.sh | scan/exempt.sh)
+            core/common.sh | scan/exempt.sh | core/llm-cli/registry.sh | core/llm-settings.sh)
                 assert_contains "$ERR" "$path: $startup_error" "$rel $mode: bash's startup error names it"
                 assert_not_contains "$OUT" "hook libraries" "$rel $mode: the CLI never got as far as the status line"
                 ;;

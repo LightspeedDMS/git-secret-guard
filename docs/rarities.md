@@ -181,3 +181,30 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   over smart HTTP, which does not take that path.
 - **If hit.** A warning only. The clone and the install succeed.
 - **Possible fix.** None in this project; it is Git for Windows' own temp file handling. Test over smart HTTP.
+
+## A kill during an LLM check settings save leaves a lock folder or a temp file
+
+- **What.** `git-secret-guard llm-scan ...` and the hook's notice claim save the settings under a `mkdir` lock (`llm-scan.lock` in the state dir) and a temp file
+  (`llm-scan.tmp.*`, `llm-scan.last.tmp.*`). A signal that lands between the `mkdir` and the moment the process notes it holds the lock, or a KILL at any point,
+  leaves the folder or the temp file behind. Uninstall removes only `llm-scan` and `llm-scan.last`: a name alone does not prove a folder or file ours or idle.
+- **Why rare.** The save takes milliseconds, and the window between `mkdir` and the held flag is a few instructions.
+- **If hit.** Later saves exit 1 with the lock held until the folder is removed; the check itself keeps running with the settings as they were. A leftover temp file does no harm.
+- **Possible fix.** Remove `llm-scan.lock` (a folder) and any `llm-scan*.tmp.*` from the state dir by hand when no `git-secret-guard` process is running.
+
+## An unwritable state folder is reported as a held LLM check lock
+
+- **What.** The lock is a `mkdir` of `llm-scan.lock`, and any failed `mkdir` counts as a held lock. In a state folder the user cannot write, `git-secret-guard llm-scan ...`
+  waits the whole lock bound (about 5 s), exits 1 with "not saved" and names `llm-scan.lock` as held, though no such folder exists.
+- **Why rare.** The state folder is the user's own and install creates it writable; it takes a manual `chmod` or a read-only mount.
+- **If hit.** Nothing is saved and the exit status is right; only the cause named is wrong. A hook write under the same lock waits the same bound.
+- **Possible fix.** Make the state folder writable again. In code: when `mkdir` fails and no lock folder exists, report "cannot write in" at once instead of waiting.
+
+## A hand-edited LLM check settings file read while it is being written
+
+- **What.** The reader takes one bounded snapshot of `llm-scan` (at most 13,064 bytes, counted as bytes, one open) and validates and parses that snapshot. A NUL byte,
+  a size at the bound or an unreadable file is reported as unclear. Our own saves rename a finished temp file over it, so only an editor writing the file in place can
+  be caught half-written: the snapshot then holds a prefix of the new text.
+- **Why rare.** It needs an in-place hand edit that overlaps a commit by milliseconds.
+- **If hit.** A prefix that is valid by itself is used for that one commit; a cut line or a missing `=` is unclear, so the commit shows the WARNING that names
+  `git-secret-guard llm-scan enable` or `disable` and nothing is sent. The next commit reads the finished file.
+- **Possible fix.** None needed; save through the CLI, or an editor that writes a temp file and renames it.

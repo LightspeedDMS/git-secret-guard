@@ -2,7 +2,7 @@
 
 No test file lives here. The harness: `lib.sh` (sandbox, assertions, the runner of a file's tests), `lifecycle.sh` (an installed
 machine in the sandbox, with recording stand-ins) and `apt.sh` (loaded by `lifecycle.sh`). The helpers that tests of more than one
-folder load: `doctor.sh`, `gitup.sh`, `gitup_macos.sh`, `gitup_windows.sh`, `product_call.sh` (product functions in a bare shell, with bundled-git stand-ins), `smartgit.sh`, `autoupdate_units.sh` and `noexec.sh` (a folder where no program can run, for the noexec `TMPDIR` tests, and `noexec_left`, a checked count of
+folder load: `doctor.sh`, `gitup.sh`, `gitup_macos.sh`, `gitup_windows.sh`, `product_call.sh` (product functions in a bare shell, with bundled-git stand-ins), `smartgit.sh`, `autoupdate_units.sh`, `claude_standin.sh` (install, scenario and run helpers of the `claude` stand-in, `tests/stubs/claude`) and `noexec.sh` (a folder where no program can run, for the noexec `TMPDIR` tests, and `noexec_left`, a checked count of
 what a run left in a folder, #101).
 
 - **Rule:** a test file or helper loads test helpers only from this folder and from its own folder

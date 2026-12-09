@@ -8,7 +8,8 @@ Windows `.cmd` front end text written at install time) and `install_release_key.
 (a rotation lists two), the isolated `git verify-tag` arguments `update` uses too, and install's ssh-keygen probe, key precheck,
 release-tag check, record and report, every git and ssh-keygen call bounded). `allowed_signers` is data, not code: the project's
 public release key or keys, which install records and checks a release tag at HEAD with
-([install.md](../../docs/auto-update.md#signed-releases)).
+([install.md](../../docs/auto-update.md#signed-releases)). `install_llm_notice.sh` holds `install_llm_notice` (the first-use notice of the LLM check, printed while the
+settings file records an older revision, nothing written) and `uninstall_llm_files` (removes only the LLM check's settings file and outcome record; a lock folder or temp file is kept, [rarities.md](../../docs/rarities.md) says why).
 
 - **May depend on:** `lib/core/` and the other CLI contexts as `bin/git-secret-guard` loads them.
 - **Never loaded by the hook.**

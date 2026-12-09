@@ -221,6 +221,10 @@ the other entry points stay directly in `tests/`; nothing else does. `tests/proj
 5. **The docs** to update: `docs/platforms.md` (the platform section), `docs/install.md` (with its [git upgrade maintainer notes](docs/install.md#maintainer-notes-git-upgrade)), `lib/cli/usage.md`, and the install hint in
    `install_git_hint` for the class.
 
+## Adding a CLI adapter
+
+See [Adding a CLI adapter](docs/llm-cli-adapters.md) for the discovery and execution contracts, stand-in, fact check and benchmark.
+
 ## Sign your commits (DCO)
 
 Contributions are accepted under the [Developer Certificate of Origin](DCO.txt) 1.1: by signing off, you certify that you wrote

@@ -1,0 +1,5 @@
+# The LLM scan's own allow file for this repository (read from HEAD, see docs/llm-scan.md). Only [skip]: a path listed here is never sent.
+# Each path is named in full, no glob: a skipped file is never read by the LLM step, so the list stays as short as the facts allow.
+[skip]
+lib/scan/llm-prompt.md          # the shipped prompt; its worked examples are made-up internal hostnames, private addresses and names, which is what the scan reports
+tests/scan/test_llm_allow.sh    # sample entries and rows of the allow-file grammar; the made-up internal domains in them are the values under test

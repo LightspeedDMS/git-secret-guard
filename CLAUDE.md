@@ -12,6 +12,13 @@ This file is an index: each topic states what must not break and links the doc h
 - Hook: `hooks/secret-scan` plus the files in `GSG_HOOK_LIBS`/`GSG_HOOK_FILES` (`lib/core/common.sh`, paths relative to `lib/`; a new hook
   library goes only there). The hook loads only `lib/core/` and `lib/scan/`; the rest of `lib/` is CLI-only (`test_the_hook_never_loads_*`,
   `test_the_hook_lists_name_only_files_under_lib_core_and_lib_scan`). How a scan runs: [scan.md#how-it-works](docs/scan.md#how-it-works).
+- The LLM step (#132, after both scanners pass): [llm-scan.md](docs/llm-scan.md) (what is sent, failure classes, maintainer notes),
+  [llm-cli-adapters.md](docs/llm-cli-adapters.md) (adding a CLI adapter), [llm-allow.md](docs/llm-allow.md) (`.sensitive-info-allow` example).
+  Code: `lib/scan/llm-*` (`llm-scan.sh` orchestrator, `llm-payload`, `llm-allow`, `llm-verdict`, `llm-run`, `llm-context`, assets `llm-prompt.md`,
+  `llm-rules.tsv`, `llm-schema.json`; adapters in `lib/scan/llm-cli/`) and `lib/core/llm-*` (`llm-settings.sh`, `llm-locate.sh`, `llm-notice.md`; discovery in
+  `lib/core/llm-cli/`). Tests: `tests/scan/test_llm_*.sh`, the stand-in CLI `tests/support/claude_standin.sh` with `tests/stubs/claude`, gates
+  `tests/project/test_llm_gates.sh`. The repository's own `.sensitive-info-allow` skips only `lib/scan/llm-prompt.md` and `tests/scan/test_llm_allow.sh`
+  (made-up internal names as samples; `test_llm_gates.sh` pins the list).
 - `lib/` is one folder per bounded context and no file sits directly in it (`test_no_file_sits_directly_in_lib`); each README says what
   belongs there and what it may depend on: [core](lib/core/README.md) (shared kernel; sources nothing outside `lib/core/`),
   [scan](lib/scan/README.md) (hook only), [install](lib/install/README.md), [inspect](lib/inspect/README.md) (status, doctor),
@@ -106,6 +113,23 @@ This file is an index: each topic states what must not break and links the doc h
 - **Credential rules:** ours in `lib/scan/betterleaks-rule.toml` only for a shape a real-scanner test shows both scanners miss (ours on the
   same value can leave out a generic built-in finding), offline, tested in `tests/scan/test_bypass_formats_real.sh` with seeded `det_chars` samples (a random one
   can fall under an entropy filter): [scan.md#credential-rules](docs/scan.md#credential-rules).
+- **LLM step** (`lib/scan/llm-scan.sh`): an **unavailable check warns once and the commit passes** (no CLI, login, quota, limit, outage, timeout, a local
+  preparation or launch failure); it **blocks** for a finding, a bad HEAD `.sensitive-info-allow` (only when the commit has eligible material), an
+  `invalid-answer` (an answer that breaks its contract) and a `hook-error` (no trustworthy verdict, a lost capture too):
+  [llm-scan.md#limits-and-commit-outcomes](docs/llm-scan.md#limits-and-commit-outcomes). **No model text is ever printed** (a value only deduplicates;
+  reports use the rule catalogue). **`llm_scan_assets_ok`** pins the SHA-256 of `llm-prompt.md`, `llm-rules.tsv` and `llm-schema.json`: change one, update
+  the digests (and `GSG_LLM_NOTICE_REV` only when what is sent changes): [llm-scan.md#orchestrator](docs/llm-scan.md#orchestrator).
+  **A plain `local LC_ALL=C` is not exported**, so a child awk or sort keeps the caller's locale (#132 F1: gawk refused `[\200-\377]` under UTF-8, every
+  commit blocked); use `local -x` or a `LC_ALL=C` prefix on the tool. `test_llm_gates.sh` flags only a tool at command position after such an override
+  (not one named by path, behind `timeout`, in a `case` arm or inside quotes).
+  The suite's `GSG_ENV` sets `LC_ALL=C` and hides it, and an outer `LANG` alone leaves it:
+  `test_utf8_commit_locales_preserve_payload_bytes` (`tests/scan/test_llm_hook.sh`) removes it for its git child.
+  **Harness seed:** every sandbox and every installed fixture starts with the step off (`sandbox_llm_off` writes `enabled=0`;
+  lifecycle `gsg install` reseeds it unless `LC_KEEP_LLM_DEFAULT=1`); an LLM test opts in with the stand-in:
+  [tests/scan/README.md](tests/scan/README.md). **Adapters:** one name per CLI in `GSG_LLM_CLIS` (`lib/core/llm-cli/registry.sh`), plain `case` dispatch
+  (`llm_run_call`, `llm_locate_describe`), no `eval`, config never names a path; each has `lib/core/llm-cli/<name>.sh` and the five C7 functions in
+  `lib/scan/llm-cli/<name>.sh` (`test_llm_gates.sh` fails on a missing piece): [llm-cli-adapters.md](docs/llm-cli-adapters.md),
+  [llm-scan.md#the-cli-runner](docs/llm-scan.md#the-cli-runner).
 - **Output:** a clean commit prints one pass line, then the coverage reminder only after `REMINDER_READY=1`; the commit's exit status
   never depends on the reminder: [scan.md#the-coverage-reminder](docs/scan.md#the-coverage-reminder),
   [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). **The `commit-msg` run** (the hook has one argument, the message file) comes

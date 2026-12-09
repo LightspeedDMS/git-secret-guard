@@ -519,8 +519,7 @@ When the CLI folder is not on the `PATH` the command runs with, `status` adds on
 `  info     CLI folder: <folder> is not on the PATH this shell runs with, so git-secret-guard is found by its full path only; <hint>`, where the hint is the one `install`
 prints (the line to add on Linux and macOS, the user `Path` step on Windows). A shell opened before the install shows it too; with the folder on `PATH` the line is not printed.
 
-See [LLM status and doctor](llm-scan.md#status-and-doctor) for the `llm-scan:` section. Inside a repository, `status`
-excludes its work tree, Git directory and common directory when locating the engine, as the hook does.
+See [LLM status and doctor](llm-scan.md#status-and-doctor) for the `llm-scan:` section, including what `status` reports inside a repository.
 
 **Terminal mode** (`lib/core/common.sh`: `ui_terminal`, `ui_mark`, `ui_prefix`): the icon replaces the level word and only the icon is coloured.
 It applies to a stream that is a terminal (`[ -t 1 ]` for `status`, `doctor` and install's stdout lines, `[ -t 2 ]` for stderr lines) or when `CLICOLOR_FORCE`

@@ -284,6 +284,18 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   See [engine health](llm-scan.md#engine-health-limits-outages-expired-login).
 - **Possible fix.** Match a dedicated engine-written credit-balance code if Claude Code exposes one.
 
+## Claude Code: a plan usage limit reads as a rate limit
+
+- **What.** Claude Code reports a usage limit of the plan and a short-term rate limit with the same engine-written fields
+  (HTTP 429, `rate_limit_error`, terminal reason `api_error`, empty stderr); only the model-facing `result` text differs, and
+  the adapter never reads it. Both map to `rate-limit`. This was observed with a local stand-in API; a real plan-limit
+  envelope was not seen.
+- **Why rare.** It takes a plan whose usage limit runs out during commits; most commits never reach it.
+- **If hit.** The WARNING says `rate limited` and the 5-minute cooldown applies instead of the 30-minute quota cooldown, so the
+  hook tries again every 5 minutes until the limit resets. The commit itself is unaffected.
+  See [engine health](llm-scan.md#engine-health-limits-outages-expired-login).
+- **Possible fix.** Map a dedicated engine-written field to `quota` if Claude Code adds one.
+
 ## An installed LLM asset is missing or unreadable
 
 - **What.** The hook checks that shipped LLM assets are readable before it reads the LLM settings or repository opt-out.
@@ -296,16 +308,30 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **What.** An absolute PATH entry that exists but cannot be entered stops the locator before later candidates are tried.
 - **Why rare.** Interactive sessions normally contain directories the current user can enter, even when the directory is empty.
 - **If hit.** The LLM check reports the locator's refusal. Remove the inaccessible directory from PATH or correct its permissions.
+- **Possible fix.** Skip an inaccessible directory and keep walking PATH, at the cost of a candidate the locator never judged.
 
 ## LLM locator: a host without the fixed system utilities
 
-- **What.** The locator uses `/bin/ls` and `/usr/bin/readlink` on Linux. A host without these paths, such as some NixOS
-  setups, can refuse a CLI even if equivalent utilities are on PATH.
-- **If hit.** The LLM check warns and skips dispatch. The locator requires the fixed utilities to verify a candidate.
+- **What.** The locator reads ownership and mode bits with `/bin/ls` on Linux and macOS, and follows a link with
+  `/usr/bin/readlink` on every platform. It never takes them from PATH, which a candidate's folder could plant. A host
+  without these paths, such as some NixOS setups, refuses a CLI even when equivalent utilities are on PATH.
+- **Why rare.** Every mainstream Linux distribution, macOS and Git for Windows ship both paths.
+- **If hit.** The LLM check warns with the locator's refusal and skips dispatch; the pattern scan is unaffected.
+- **Possible fix.** A fixed list of further trusted system paths per platform, such as `/run/current-system/sw/bin`.
 
-## LLM locator: Linux ACLs and Apple Silicon Homebrew modes
+## LLM locator: Linux ACLs are not inspected
 
-- **Linux ACLs.** The locator checks ownership and Unix mode bits. It does not inspect ACL entries separately.
-  Use a CLI and containing directories whose permissions are controlled by you or the system administrator.
-- **Apple Silicon.** The descriptor includes `/opt/homebrew/bin`. The locator's ownership and mode checks for that
-  installation layout were not exercised on an Apple Silicon machine in the original locator tests.
+- **What.** The locator checks ownership and Unix mode bits. It does not inspect ACL entries separately, so an ACL that
+  lets another user write the CLI or its folder is not refused.
+- **Why rare.** The supported install forms put the CLI in a folder owned by the user or by root without extra ACL entries.
+- **If hit.** A CLI another user can replace is run. Keep the CLI and its folders under permissions you or the system
+  administrator control.
+- **Possible fix.** Read the ACL with `getfacl` from a fixed path and refuse any entry granting write to another user.
+
+## LLM locator: Apple Silicon Homebrew layout not exercised
+
+- **What.** The descriptor includes `/opt/homebrew/bin`. The locator's ownership and mode checks for that installation
+  layout were not exercised on an Apple Silicon machine in the original locator tests.
+- **Why rare.** The checks are the same as for `/usr/local/bin`, exercised on an Intel Mac; only the folder differs.
+- **If hit.** A Homebrew folder with unusual ownership or group-write bits is refused with the locator's reason, never run.
+- **Possible fix.** Run the locator tests on an Apple Silicon machine.

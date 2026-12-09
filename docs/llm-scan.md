@@ -19,9 +19,10 @@ for the fixed model and effort.
 The hook excludes removed lines, unstaged edits, the commit message, and Git's author and committer metadata from the
 request. A name or email written in an added line travels as line content. The hook also excludes binary and LFS files,
 [LLM-skipped paths](llm-allow.md#walkthrough) and [paths excluded from the local scan](exemptions.md#secret-scan-ignore-skip-paths).
-The hook considers `.secret-scan-ignore` itself separately, as the pattern scan does. Content admitted by a local
-scanner's marker or allowlist can still be sent. Literal values, organization entries and reasons from the allow file are
-used locally. Only description entries become an allow-file header in the request.
+That includes `.secret-scan-ignore` itself when one of HEAD's patterns matches it, though the pattern scan always
+scans it. Content admitted by a local scanner's marker or allowlist can still be sent. Literal values, organization
+entries and reasons from the allow file are used locally. Only description entries become an allow-file header in the
+request.
 
 The adapter starts in an empty private directory and receives the commit data on stdin. Claude Code runs with tools,
 ordinary setting sources, slash commands, session persistence and auto-memory disabled, and with strict MCP configuration.
@@ -63,10 +64,13 @@ boolean or remove it.
 
 ## Limits and commit outcomes
 
-One deadline covers the work from the primary verdict through dispatch, including preparation and CLI discovery.
-The hook can finish validating returned answers after it stops dispatch. A chunk closes after the row that reaches
-100 KiB or 2,000 added rows. A continued ordinary hunk repeats up to three of its own preceding rows as context. Up to four chunks run at once. Rows larger than 256 KiB are withheld and identified as unchecked.
+One deadline starts when the LLM step begins, after the pattern scan passes and the payload is prepared. It covers the
+allow-file and CLI checks, any remaining wait for the context scan, and dispatch. The hook can finish validating
+returned answers after it stops dispatch. A chunk closes after the row that reaches 100 KiB or 2,000 added rows. A continued ordinary hunk repeats up to three of its own preceding rows as context. Up to four chunks run at once. Rows larger than 256 KiB are withheld and identified as unchecked.
 At the deadline the hook stops active jobs and accounts for pending work. Findings returned before the deadline still block.
+Each commit costs the pattern scan's few seconds, mostly TruffleHog's start-up, plus the LLM step. In the benchmark of
+the shipped prompt (issue #133), a held-out commit took 8.6 to 9.7 s at the 95th percentile. The deadline bounds the
+step: 60 s by default, 10 to 600 s with `llm-scan timeout`.
 
 An unavailable check normally lets the commit proceed with one warning, such as:
 
@@ -96,6 +100,8 @@ Cooldowns apply per adapter. If an adapter reports a future reset time, the hook
 cooldown holds, the hook skips discovery and dispatch and appends `retrying after <HH:MM>, or now with git-secret-guard llm-scan enable`
 to the warning. A malformed or out-of-range cooldown is ignored. The current Claude adapter does not classify network failures
 separately or report a reset time. It treats HTTP 429 as rate limiting. See [engine health](#engine-health-limits-outages-expired-login).
+A plan usage limit also says `rate limited` with the 5-minute cooldown, because Claude Code reports it with the same
+engine fields ([a known limit](rarities.md#claude-code-a-plan-usage-limit-reads-as-a-rate-limit)).
 
 Findings use the shipped rule catalogue and report paths, lines and rule names, with values kept private. An invalid HEAD
 allow file blocks before dispatch when the commit has eligible material. See [the allow-file limits](llm-allow.md#walkthrough).
@@ -121,6 +127,7 @@ starting the engine. In plain output, look for these `llm-scan:` lines:
 |---|---|
 | ok | `on, claude` when the locator finds it |
 | WARNING | `on, claude not found` or `on, claude refused: <reason>` |
+| WARNING | `on, claude not located; git cannot name this repository's folders` (inside a repository) |
 | info | `off`, `timeout <n> s` |
 | WARNING | `claude skipped until <HH:MM> (<cause>)` during a cooldown |
 | ok, info or WARNING | `last check <HH:MM>: <outcome>`. Clean is ok. Unavailable, invalid-answer, hook-error and allow-invalid are warnings. A finding count or cause can follow the outcome. |
@@ -131,9 +138,11 @@ starting the engine. In plain output, look for these `llm-scan:` lines:
 Times are local. The last outcome and timeout are shown even while disabled if available. The outcome record contains
 classes and counts without paths, values or model text. Unreadable or invalid settings produce a settings warning with
 the repair command instead of machine-level state lines. These LLM lines do not change either command's exit status.
-Doctor lists repository-specific findings for [the repositories it checks](doctor.md#repository-discovery). If the machine
-locator finds Claude Code but the repository-specific lookup cannot find it, doctor warns
-`llm-scan: claude is not found when this repository's folders are excluded`.
+Inside a repository, `status` leaves out its work tree, Git directory and common directory as the hook does, so a
+Claude Code found only inside them reads `on, claude not found`. Doctor lists repository-specific findings for
+[the repositories it checks](doctor.md#repository-discovery). If the machine locator finds Claude Code but the repository-specific lookup cannot find it, doctor warns
+`llm-scan: claude is not found when this repository's folders are excluded`, or
+`llm-scan: claude cannot be located here; git cannot name this repository's folders` when git cannot name them.
 
 The missing-Claude warning is standing while the check is enabled and the locator cannot find Claude Code. Install Claude
 Code in a trusted location available to the locator, or turn off the check machine-wide with `git-secret-guard llm-scan disable`.
@@ -176,7 +185,7 @@ See [Adding a CLI adapter](llm-cli-adapters.md) for the discovery and execution 
 
 ### The CLI runner
 
-`lib/scan/llm-run.sh` (hook only, after `lib/core/common.sh`, `lib/core/proc.sh` and the adapters in `lib/scan/llm-cli/`) runs
+`lib/scan/llm-run.sh` (hook only, after `lib/core/common.sh` and `lib/core/proc.sh`, before the adapters in `lib/scan/llm-cli/`) runs
 one chunk as one job: `llm_run_chunk ADAPTER BIN BLOCK PROMPT SCHEMA JOB REG DEADLINE`. `DEADLINE` is an absolute `$SECONDS`
 of the caller's shell, and `JOB` must not exist yet. It prints exactly one line and returns 0:
 

@@ -9,6 +9,7 @@ for secrets. Findings from either scanner block the commit.
 - **Global and additive.** It is a git config-based hook (git 2.54+), so it covers every repository, including ones cloned
   later, and runs alongside the hooks a repository brings (husky, the pre-commit framework, `.git/hooks`).
 - **Pattern scans fail closed.** A missing scanner, broken scanner settings or a scanner error blocks the commit.
+- **LLM check, on by default.** Eligible staged changes go to the provider of the local CLI (`claude`): [docs/llm-scan.md](docs/llm-scan.md).
 - **Never prints a secret.** Findings name the scanner, rule, file and line, never the value.
 - **Pinned, verified tools.** The scanners are downloaded at the versions in `tools.lock` and checked by SHA-256.
 - **Coverage report.** `doctor` finds the repositories and git installs on the machine that are not protected, and why.
@@ -104,7 +105,8 @@ Details: [docs/exemptions.md](docs/exemptions.md).
   spaced SSNs and phone numbers only next to a keyword on the same line, no email addresses; a `.gitleaks.toml` at HEAD that betterleaks
   loads turns these rules off, and a legitimate value that matches blocks until it is accepted
   ([docs/scan.md#pii-rules](docs/scan.md#pii-rules), [docs/exemptions.md](docs/exemptions.md#accepting-a-pii-false-positive)).
-- Pattern scanners run without credential verification. The [LLM scan](docs/llm-scan.md) can send eligible staged changes to its provider.
+- Pattern scanners run without credential verification.
+- Each commit waits for both scans, the LLM step up to its timeout: [time per commit](docs/llm-scan.md#limits-and-commit-outcomes).
 
 The full list: [docs/scan.md#limits](docs/scan.md#limits).
 

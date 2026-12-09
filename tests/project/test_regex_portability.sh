@@ -82,4 +82,15 @@ test_the_regex_lint_flags_each_planted_empty_alternative() {
     assert_contains "$(<"$SANDBOX/rx.out")" "Git for Windows bash regcomp refuses it" "each finding states the rule"
 }
 
+# shellcheck disable=SC2016 # the planted line is literal text, written to a file, never expanded
+test_the_regex_lint_reaches_the_nested_llm_adapter_folders() {
+    local root="$SANDBOX/rx-nested" found
+    mkdir -p -- "$root/hooks" "$root/bin" "$root/lib/core/llm-cli" "$root/lib/scan/llm-cli" || return 1
+    : >"$root/hooks/secret-scan" && : >"$root/bin/git-secret-guard" || return 1
+    printf '%s\n' 'X_RE="^(a|)\$"' >"$root/lib/core/llm-cli/y.sh" && printf '%s\n' 'if [[ $v =~ (|b) ]]; then :; fi' >"$root/lib/scan/llm-cli/z.sh" || return 1
+    rx_scan "$root" || fail "the regex lint could not run" || return 1
+    found="$(grep -v '^count ' "$SANDBOX/rx.out" | cut -d: -f1,2 | tr '\n' ' ')"
+    assert_eq "$found" "lib/core/llm-cli/y.sh:1 lib/scan/llm-cli/z.sh:1 " "an empty alternative in an adapter folder, core and scan"
+}
+
 run_file_tests

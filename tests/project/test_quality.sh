@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source=tests/support/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
+# shellcheck source=tests/project/hook_lists.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/hook_lists.sh"
 
 SHELLCHECK="${GSG_TEST_SHELLCHECK:-$REAL_HOME/.local/bin/shellcheck}"
 if [ ! -x "$SHELLCHECK" ]; then SHELLCHECK="$(command -v shellcheck || true)"; fi
@@ -68,7 +70,7 @@ test_the_shellcheck_gate_skips_with_the_version_found_when_it_is_not_pinned() {
 test_every_comment_follows_the_coded_comments_rules() {
     cd -- "$GSG_PROJECT" || return 1
     local -a files
-    mapfile -t files < <(project_scripts; printf '%s\n' lib/scan/extract.awk tests/*.awk)
+    mapfile -t files < <(project_scripts; printf '%s\n' lib/scan/*.awk lib/scan/*.jq tests/*.awk)
     [ "${#files[@]}" -ge 10 ] || { fail "only ${#files[@]} files found"; return 1; }
     run_cap awk -f tests/comment-rules.awk "${files[@]}"
     assert_rc 0 "one awk over every script"
@@ -196,7 +198,7 @@ test_no_source_file_reaches_1000_lines() {
     local line out
     local -a files
     cd -- "$GSG_PROJECT" || return 1
-    mapfile -t files < <(project_scripts; printf '%s\n' lib/scan/extract.awk)
+    mapfile -t files < <(project_scripts; printf '%s\n' lib/scan/*.awk lib/scan/*.jq)
     [ "${#files[@]}" -ge 10 ] || { fail "only ${#files[@]} files found"; return 1; }
     out="$(ts_line_count_findings "${files[@]}")" || { fail "the line count could not run"; return 1; }
     while IFS= read -r line; do
@@ -493,17 +495,27 @@ hook_load_path() {
     printf '%s\n' hooks/secret-scan lib/core/common.sh lib/scan/extract.sh lib/scan/exempt.sh lib/scan/report.sh lib/scan/run-scanner.sh lib/scan/scanners/*.sh
 }
 
+# ^ invariant the hook, common.sh and every .sh of GSG_HOOK_LIBS and GSG_HOOK_FILES => the lists are read from common.sh, no copy here
+hook_entry_scripts() {
+    local entries entry
+    entries="$(dep_hook_entries)" || return 1
+    printf '%s\n' hooks/secret-scan lib/core/common.sh
+    while IFS= read -r entry; do
+        case "$entry" in *.sh) printf 'lib/%s\n' "$entry" ;; esac
+    done <<<"$entries"
+}
+
 # ^ invariant grep exits 0 (match) or 1 (no match) when it worked and 2 when it failed; $1 = the exit status, $2 = the name of the grep
 grep_status_ok() { [ "$1" -le 1 ] || fail "$2 failed (exit $1)"; }
 
 test_the_hook_never_looks_tools_up_on_PATH() {
     cd -- "$GSG_PROJECT" || return 1
-    local -a files=(bin/git-secret-guard lib/scan/scanners/*.sh)
+    local -a files=(bin/git-secret-guard)
     local f matches others allowed
     # ^ invariant the one allowed lookup outside install.sh and brew.sh is this line of smartgit_tool in lib/integrations/smartgit/smartgit.sh, exactly once
     # shellcheck disable=SC2016
     local allowed_re='^lib/integrations/smartgit/smartgit\.sh:[0-9]+:[[:space:]]*REPLY="\$\(type -P "\$1"\)" \|\| REPLY=""$'
-    for f in hooks/secret-scan lib/*/*.sh lib/integrations/*/*.sh; do
+    for f in hooks/secret-scan lib/*/*.sh lib/*/*/*.sh; do
         if [ "$f" != lib/install/install.sh ] && [ "$f" != lib/platform/brew.sh ]; then files+=("$f"); fi
     done
     matches="$(grep -nE '(^|[;&|(`]|\$\()[[:space:]]*(command -v|which |type -P)' "${files[@]}")"
@@ -531,19 +543,27 @@ test_the_hook_guard_pattern_names_every_install_time_library() {
 test_the_hook_never_loads_the_install_time_libraries() {
     cd -- "$GSG_PROJECT" || return 1
     local -a files
-    local rc
+    local rc scripts
     mapfile -t files < <(hook_load_path)
     [ "${#files[@]}" -ge 8 ] || fail "only ${#files[@]} hook files found"
     grep -nE "$GSG_LIFECYCLE_RE" "${files[@]}"
     rc=$?
     assert_eq "$rc" 1 "the hook's load path never reaches a lifecycle library (grep exit 1 = no match)"
+    scripts="$(hook_entry_scripts)" || { fail "cannot read the hook lists out of lib/core/common.sh"; return 1; }
+    mapfile -t files <<<"$scripts"
+    [ "${#files[@]}" -ge "$DEP_MIN_HOOK_ENTRIES" ] || fail "only ${#files[@]} hook scripts found"
+    grep -nE "^[^#]*($GSG_LIFECYCLE_RE)" "${files[@]}"
+    rc=$?
+    assert_eq "$rc" 1 "no code line of any script the hook lists names a lifecycle library (comments may anchor to them)"
 }
 
 test_the_hook_never_loads_the_doctor_and_timer_libraries() {
     cd -- "$GSG_PROJECT" || return 1
     local -a files
-    local rc
-    mapfile -t files < <(hook_load_path)
+    local rc scripts
+    scripts="$(hook_entry_scripts)" || { fail "cannot read the hook lists out of lib/core/common.sh"; return 1; }
+    mapfile -t files <<<"$scripts"
+    [ "${#files[@]}" -ge "$DEP_MIN_HOOK_ENTRIES" ] || fail "only ${#files[@]} hook scripts found"
     grep -nE '^[^#]*(doctor|doctor_repos|doctor_findings|timer|launchd)\.sh' "${files[@]}"
     rc=$?
     assert_eq "$rc" 1 "no code line of the hook's load path names a doctor or timer library (comments may anchor to them)"
@@ -580,9 +600,8 @@ test_the_hook_runs_no_find_command() {
 }
 
 # ^ invariant the hook lists come out of lib/core/common.sh, the file the hook reads them from => this test holds no copy of them
-# shellcheck disable=SC2016
 dep_hook_entries() {
-    bash -c 'source "$1/lib/core/common.sh" && printf "%s\n" "${GSG_HOOK_LIBS[@]}" "${GSG_HOOK_FILES[@]}"' _ "$GSG_PROJECT" </dev/null
+    hk_entries "$GSG_PROJECT"
 }
 
 test_the_hook_lists_name_only_files_under_lib_core_and_lib_scan() {
@@ -635,7 +654,7 @@ dep_source_pairs() {
 
 test_lib_core_sources_nothing_outside_lib_core() {
     cd -- "$GSG_PROJECT" || return 1
-    local -a files=(lib/core/*.sh)
+    local -a files=(lib/core/*.sh lib/core/*/*.sh)
     local f target pairs
     { [ -f "${files[0]}" ] && [ "${#files[@]}" -ge "$DEP_MIN_CORE_FILES" ]; } || { fail "only ${#files[@]} files found under lib/core/"; return 1; }
     pairs="$(dep_source_pairs "${files[@]}")" || { fail "cannot read the library sources of lib/core/"; return 1; }

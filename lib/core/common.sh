@@ -33,8 +33,11 @@ GSG_FINDINGS_MAGIC="git-secret-guard findings 1"
 
 # ^ security clean maps control characters in tool-provided text to "?" => a detector or file name cannot forge terminal output
 # shellcheck disable=SC2034
-GSG_REPORT_CONTROL_CLASS='[[:cntrl:]]'
 GSG_JQ_CLEAN='def clean: tostring | gsub("[\u0000-\u001f\u007f]"; "?"); '
+
+# ^ security the bash and awk counterpart of clean; scan/report.sh and scan/llm-verdict.sh map this class to "?"
+# shellcheck disable=SC2034 # read by scan/report.sh and scan/llm-verdict.sh
+GSG_REPORT_CONTROL_CLASS='[[:cntrl:]]'
 
 # ^ coupled hooks/secret-scan sources common.sh first and GSG_HOOK_LIBS after it; status_hook_files reads both lists => one list, no copy
 # ^ see test:test_the_hook_loads_exactly_the_libraries_in_the_shared_list; a library the hook newly sources must be added here

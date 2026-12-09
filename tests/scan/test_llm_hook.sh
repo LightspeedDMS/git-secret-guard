@@ -239,6 +239,28 @@ test_context_deadline_marks_all_unchecked_paths_as_withheld() {
     [ ! -s "$LLM_SCAN_PAYLOAD/context.hits" ] || fail "the timed-out scanners supplied hits"
 }
 
+# ^ security a found marker without a row of the same scanner => its private report was lost; rc 1 makes llm_context_finish withhold all
+test_a_context_found_marker_without_its_rows_fails_the_private_scope() {
+    local payload="$SANDBOX/found-payload" out="$SANDBOX/found-context" root scanner
+    mkdir -p -- "$payload/context/src" && printf 'src/app.txt\t1\n' >"$payload/positions" || return 1
+    root="$payload/context"
+    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then root="$(cygpath -m "$root")" || return 1; fi
+    for scanner in trufflehog betterleaks; do
+        rm -rf -- "$out" && mkdir -- "$out" && : >"$out/trufflehog.errors" && : >"$out/betterleaks.errors" &&
+            : >"$out/trufflehog.json" && printf '[]\n' >"$out/betterleaks.json" && : >"$out/$scanner.found" || return 1
+        if [ "$scanner" = betterleaks ]; then
+            printf '{"SourceMetadata":{"Data":{"Filesystem":{"file":"%s/src/app.txt","line":1}}}}\n' "$root" \
+                >"$out/trufflehog.json" || return 1
+        fi
+        # shellcheck disable=SC2016 # the child bash expands its own arguments
+        run_cap env -i "${GSG_ENV[@]}" PATH="${GIT%/*}:$TEST_BASE_PATH" bash -c '
+            for lib in core/common core/proc scan/report scan/llm-payload scan/llm-context; do source "$1/lib/$lib.sh" || exit 2; done
+            JQ_BIN=$2 LLM_SCAN_PAYLOAD=$3 LLM_CONTEXT_OUT=$4
+            llm_context_collect' _ "$SHARE" "$TEST_JQ" "$payload" "$out"
+        assert_rc 1 "$scanner: a found marker without its rows fails the private scope"
+    done
+}
+
 test_credit_balance_400_passes_with_the_quota_warning_at_exit_zero() {
     local before after state="$SANDBOX/home/.local/state/git-secret-guard"
     llm_hook_begin && stage_file src/app.txt 'ordinary text' || return 1
@@ -262,6 +284,7 @@ test_answerless_model_text_cannot_start_a_quota_cooldown() {
     assert_rc 0 prose
     assert_contains "$ERR" 'WARNING: LLM check skipped (claude: did not run correctly (exit 0))' "answerless success fails open"
     no_leak 'usage limit reached'
+    assert_not_contains "$(<"$SANDBOX/home/.local/state/git-secret-guard/llm-scan")" 'cooldown.' "no cooldown was written"
 }
 
 llm_hook_base() {
@@ -379,6 +402,26 @@ test_an_unusable_jq_for_the_llm_step_passes_before_dispatch() {
     assert_rc 0 "LLM jq probe fails open after the scanners pass"
     assert_contains "$ERR" 'WARNING: LLM check skipped (claude: local problem: jq)' "local diagnostic"
     assert_eq "$(llm_hook_starts)" 0 "no chunk was sent"
+}
+
+# ^ see test:test_a_changed_shipped_prompt_blocks_before_the_cli_runs and test:test_a_failure_checking_an_extracted_answer_blocks_the_commit
+test_a_scratch_folder_failure_passes_with_the_local_warning() {
+    local fn record="$SANDBOX/home/.local/state/git-secret-guard/llm-scan.last"
+    llm_hook_begin && claude_standin_scenario clean || return 1
+    for fn in llm_payload_collect llm_payload_context; do
+        use_stubs "mkdir() { if [ \"\${FUNCNAME[1]:-}\" = $fn ]; then return 1; fi; command mkdir \"\$@\"; }" &&
+            stage_file app.txt "$fn" || return 1
+        commit_cap "$fn"
+        assert_rc 0 "$fn: a scratch failure fails open"
+        assert_contains "$ERR" 'WARNING: LLM check skipped (claude: local problem: scratch); not checked: this commit' "$fn: local"
+        assert_not_contains "$ERR" 'failed inside' "$fn: not a hook error"
+        assert_contains "$(<"$record")" $'outcome=unavailable\ncause=local' "$fn: record"
+        assert_eq "$(llm_hook_starts)" 0 "$fn: no chunk was sent"
+    done
+    use_stubs '_llm_payload_extract() { return 1; }' && stage_file app.txt parse || return 1
+    commit_cap parse
+    assert_rc 1 "a payload defect still blocks"
+    assert_contains "$ERR" 'the LLM check failed inside git-secret-guard (payload preparation)' "payload defect"
 }
 
 # ^ invariant only the private context scanner sees the injected scanner condition
@@ -587,6 +630,7 @@ test_a_settings_location_filters_a_settings_only_rule() {
     commit_cap settings
     assert_rc 0 "settings-only candidate is allowed in settings"
     assert_not_contains "$ERR" 'T1592' "the allowed candidate is silent"
+    assert_eq "$(llm_hook_starts)" 1 "the stand-in checked the commit"
 }
 
 test_the_hook_cli_receives_argv_and_environment_from_its_adapter() {
@@ -730,6 +774,7 @@ test_inline_exception_requires_the_marker_on_the_cited_row() {
         stage_file app.txt 'endpoint example gsg:sensitive-ok explanatory fixture' || return 1
     commit_cap accepted
     assert_rc 0 "accepted claim has a marker"
+    assert_eq "$(llm_hook_starts)" 1 "the stand-in checked the accepted claim"
     stage_file app.txt 'endpoint alternative' 'gsg:sensitive-ok reason applies to another row' || return 1
     commit_cap misplaced
     assert_rc 1 "accepted claim is restored when the marker is on a different row"
@@ -738,19 +783,44 @@ test_inline_exception_requires_the_marker_on_the_cited_row() {
 
 
 test_missing_and_refused_clis_warn_without_dispatch() {
+    local state="$SANDBOX/home/.local/state/git-secret-guard" log="$SANDBOX/locator.calls" before after
     llm_hook_begin && claude_standin_scenario clean && stage_file app.txt hello || return 1
     # ^ security the fixture pins discovery to an unused binary name; no real install can be reached from this sandbox
     local descriptor='llm_cli_claude_describe() { LLM_CLI_DISPLAY=claude; LLM_CLI_NAMES=(claude-fixture-only); LLM_CLI_KNOWN_DIRS=(); }'
-    use_stubs "$descriptor" || return 1
+    # shellcheck disable=SC2016 # expanded by the hook's settings
+    local probe='git() { if [ "${FUNCNAME[1]:-}" = llm_scan_before_dispatch ]; then printf x >>"$LLM_TEST_LOCATOR_LOG" || return 1; fi; command git "$@"; }'
+    set_env "LLM_TEST_LOCATOR_LOG=$log"
+    use_stubs "$descriptor"$'\n'"$probe" || return 1
+    printf -v before '%(%s)T' -1
     commit_cap missing
+    printf -v after '%(%s)T' -1
     assert_rc 0 missing
-    assert_contains "$ERR" 'WARNING: LLM check skipped (claude: not found); not checked: this commit' "missing CLI diagnostic"
-    mkdir -- "$CLAUDE_STANDIN_DIR/claude-fixture-only" && stage_file app.txt again || return 1
+    assert_contains "$ERR" 'WARNING: LLM check skipped (claude: not found); not checked: this commit; shown again at most once a day; turn the check off with git-secret-guard llm-scan disable' "missing CLI diagnostic"
+    llm_hook_assert_cooldown "$state" not-installed 86400 "$before" "$after"
+    : >"$log" && stage_file app.txt cooling || return 1
+    commit_cap cooling
+    assert_rc 0 cooling
+    assert_not_contains "$ERR" 'WARNING' "the not-installed warning shows at most once a day"
+    assert_contains "$(<"$state/llm-scan.last")" $'outcome=cooldown\ncause=not-installed' "cooldown record"
+    assert_empty "$(<"$log")" "the cooldown skips the locator"
+    # ^ why reset the settings, not keep them; the not-installed cooldown (decision 2026-12-09) skips the locator => no refusal is reached
+    printf '%s\n' enabled=1 notice_rev=1 >"$state/llm-scan" &&
+        mkdir -- "$CLAUDE_STANDIN_DIR/claude-fixture-only" && stage_file app.txt again || return 1
     commit_cap refused
     assert_rc 0 refused
     assert_contains "$ERR" 'WARNING: LLM check skipped (claude: refused:' "unusable first candidate"
     assert_contains "$ERR" 'is not a regular executable file); not checked: this commit' "refusal diagnostic"
     assert_eq "$(llm_hook_starts)" 0 "there was no dispatch"
+    # shellcheck disable=SC2016 # expanded by the hook's settings
+    local saveless='mktemp() { if [ "${FUNCNAME[1]:-}" = llm_settings_write ]; then return 1; fi; command mktemp "$@"; }'
+    printf '%s\n' enabled=1 notice_rev=1 >"$state/llm-scan" && rmdir -- "$CLAUDE_STANDIN_DIR/claude-fixture-only" &&
+        use_stubs "$descriptor"$'\n'"$saveless" && stage_file app.txt unsaved || return 1
+    commit_cap unsaved
+    assert_rc 0 unsaved
+    assert_contains "$ERR" 'WARNING: could not save the LLM cooldown' "the lost cooldown is reported"
+    assert_contains "$ERR" 'not checked: this commit' "missing CLI diagnostic without a saved cooldown"
+    assert_not_contains "$ERR" 'shown again at most once a day' "no once-a-day claim without a saved cooldown"
+    assert_not_contains "$(<"$state/llm-scan")" 'cooldown.' "no cooldown was saved"
 }
 
 # ^ invariant insert a fixture before the T8 stand-in parses arguments; keep the normal CLI for all other invocations

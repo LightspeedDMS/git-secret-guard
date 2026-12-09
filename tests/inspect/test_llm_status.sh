@@ -161,6 +161,10 @@ test_the_last_outcome_and_a_cooldown_are_shown() {
     LT_SETTINGS="cooldown.claude=$((now - 5)) quota"
     lt_run "$SANDBOX/nowhere" 'llm_status_lines'
     assert_not_contains "$OUT" "skipped until" "a past cooldown counts as none"
+    LT_SETTINGS="cooldown.claude=$((now + 86000)) not-installed"
+    lt_run "$SANDBOX/nowhere" 'llm_record_write 1700000000 claude unavailable not-installed 0 0 0 0 none; llm_status_lines; llm_doctor_lines'
+    assert_eq "$(grep -c 'llm-scan: on, claude not found' <<<"$OUT")" 2 "status and doctor name the missing engine"
+    assert_eq "$(grep -c 'llm-scan: claude skipped until [0-9:]* (not found)' <<<"$OUT")" 2 "status and doctor show the not-installed cooldown"
 }
 
 test_the_repository_opt_out_is_shown() {

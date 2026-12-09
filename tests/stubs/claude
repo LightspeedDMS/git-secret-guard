@@ -75,6 +75,7 @@ case "$mode" in
     clean | answer | findings | bad-citation | exception-accepted | exception-rejected | exception-invalid | injection-echo) ;;
     duplicate-envelope | duplicate-answer | oversize | off-schema | is-error | not-logged-in | bad-model) ;;
     usage-limit | usage-limit-exit0 | expired-login | provider-down | retry-429 | hang | raw | broken-install | error-exit) ;;
+    connection-failed) ;;
     *) die "unknown mode: $mode" ;;
 esac
 case "$exit_status" in *[!0-9]*) die "exit= takes digits only" ;; esac
@@ -265,6 +266,11 @@ case "$mode" in
     # ^ external T0 fact check m0_529, a local API stand-in answering 529; the result text names the probe's loopback gateway
     provider-down)
         envelope_err '"stop_sequence"' api_error 1 success '"api_error_status":529,"api_error_type":"overloaded_error","result":"API Error: 529 Overloaded. This is a server-side issue, usually temporary '$'\342\200\224'' try again in a moment. If it persists, check your inference gateway (127.0.0.1:29621)."' 157
+        exit 1
+        ;;
+    # ^ external CLI 2.1.340 with a refused proxy (an unresolvable host differs only in result); session_id and uuid left out as in not-logged-in
+    connection-failed)
+        envelope_err '"stop_sequence"' api_error 1 success '"api_error_status":null,"api_error":"connection_failed","result":"API Error: Connection refused '$'\342\200\224'' a firewall or proxy may be blocking it (ECONNREFUSED)"' 27
         exit 1
         ;;
     error-exit)

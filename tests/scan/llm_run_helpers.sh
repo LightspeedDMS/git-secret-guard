@@ -5,8 +5,11 @@
 LR_DEADLINE_S=30
 LR_POLL_TRIES=200
 LR_POLL_STEP=0.05
+LR_START_TRIES=1200
+# ^ why a version limit of 6 s on Windows, not 1 s; a stop in a job's first second misses children forked after the tree walk (doc:rarities.md, F-N1)
 # shellcheck disable=SC2034 # read by the tests sourcing this file
-LR_SHORT_DEADLINE_S=2 LR_KILL_BOUND_S=10 LR_VERSION_LIMIT_S=1 LR_VERSION_BOUND_S=8 LR_ABOVE_CAP_BYTES=1100000 LR_CHILD_SLEEP_S=300 \
+LR_SHORT_DEADLINE_S=2 LR_KILL_BOUND_S=10 LR_VERSION_LIMIT_S=$((TEST_IS_WINDOWS ? 6 : 1)) LR_VERSION_BOUND_S=$((TEST_IS_WINDOWS ? 13 : 8)) \
+    LR_ABOVE_CAP_BYTES=1100000 LR_CHILD_SLEEP_S=300 \
     LR_ENV_HEAD='{"type":"result","subtype":"success","terminal_reason":"completed"' LR_ANSWER_EMPTY='{"findings":[],"exceptions":[]}' \
     LR_STORE_CAP_BYTES=16777216
 LR_VERSION_N=0
@@ -27,6 +30,23 @@ lr_rel() {
     local n="$1"
     shift
     llm_run_chunk "$@" "$((SECONDS + n))"
+}
+lr_armed() {
+    local secs="$1" marker="$2" logs="$3" tries="$4" step="$5" job="${11}" i f armed seen=""
+    shift 5
+    llm_run_start "$@" "$((SECONDS + 3600))" || { printf "start rc %s\n" "$?"; return 0; }
+    for ((i = 0; i < tries; i++)); do
+        for f in "$logs"/*.log; do
+            if [ -f "$f" ] && [[ $(<"$f") == *"$marker"* ]]; then seen=1; fi
+        done
+        if [ -n "$seen" ]; then break; fi
+        sleep "$step" || break
+    done
+    if [ -z "$seen" ]; then printf "never started\n"; fi
+    armed=$SECONDS
+    llm_run_wait "$job" "$((SECONDS + secs))" || { printf "wait failed\n"; return 0; }
+    llm_run_classify "$1" "$job" "$LLM_RUN_KILLED"
+    printf "stop %s\n" "$((SECONDS - armed))"
 }
 shift 3
 "$@"'
@@ -52,6 +72,13 @@ lr_prepare() {
 lr_run_bin() {
     lr_lib - "${3--}" lr_rel "${2:-$LR_DEADLINE_S}" claude "$1" "$LR_WORK/block.1" "$SHARE/lib/scan/llm-prompt.md" \
         "$SHARE/lib/scan/llm-schema.json" "$LR_JOB" "$LR_REG"
+}
+
+# ^ order the stand-in's log holds MARKER before the SECONDS deadline is armed => no stop inside a job's first second (doc:rarities.md)
+# ^ invariant lr_run_armed MARKER SECONDS prints the job's line and a last line stop <seconds since arming>; no MARKER => "never started" first
+lr_run_armed() {
+    lr_lib - - lr_armed "$2" "$1" "$CLAUDE_STANDIN_LOG" "$LR_START_TRIES" "$LR_POLL_STEP" claude "$CLAUDE_STANDIN_BIN" "$LR_WORK/block.1" \
+        "$SHARE/lib/scan/llm-prompt.md" "$SHARE/lib/scan/llm-schema.json" "$LR_JOB" "$LR_REG"
 }
 
 # ^ invariant lr_version BIN [SECONDS] runs llm_cli_claude_version_ok on BIN with a fresh job dir in the work dir; needs lr_prepare first

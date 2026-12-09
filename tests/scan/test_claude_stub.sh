@@ -107,7 +107,7 @@ stub_error_mode() {
 }
 
 test_error_envelope_modes_match_the_real_cli() {
-    local dot=$'\302\267'
+    local dot=$'\302\267' dash=$'\342\200\224'
     stub_error_mode not-logged-in 1 "$E4_KEYS" "[true,\"success\",\"api_error\",\"no_credential\",\"Not logged in $dot Please run /login\"]"
     assert_empty "$ERR" "not logged in prints nothing on stderr"
     stub_error_mode is-error 0 "$KILL_KEYS" \
@@ -116,6 +116,9 @@ test_error_envelope_modes_match_the_real_cli() {
     stub_error_mode bad-model 1 "$E2_KEYS" \
         '[true,"success","api_error",404,"There'\''s an issue with the selected model (sonnet). It may not exist or you may not have access to it. Run --model to pick a different model."]'
     assert_eq "$ERR" '[claude-code:unrecognized_model] {"model":"sonnet","query_source":"sdk"}' "bad model stderr"
+    stub_error_mode connection-failed 1 "$E4_KEYS" \
+        "[true,\"success\",\"api_error\",\"connection_failed\",\"API Error: Connection refused $dash a firewall or proxy may be blocking it (ECONNREFUSED)\"]"
+    assert_empty "$ERR" "a refused connection prints nothing on stderr"
 }
 
 # ^ external T0 fact check envelopes; 429 from a local API stand-in, 401 from the real API with an invalid token (an expired one not seen)

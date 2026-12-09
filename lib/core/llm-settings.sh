@@ -347,6 +347,17 @@ llm_cooldown_get() {
     LLM_COOL_UNTIL="$until" LLM_COOL_CAUSE="${BASH_REMATCH[2]}"
 }
 
+# ^ invariant llm_clock_text EPOCH sets REPLY = HH:MM on today's local date, else YYYY-MM-DD HH:MM; a 24 h cooldown never reads as already over
+llm_clock_text() {
+    local day today
+    printf -v day '%(%Y-%m-%d)T' "$1" && printf -v today '%(%Y-%m-%d)T' -1 || return 1
+    if [ "$day" = "$today" ]; then
+        printf -v REPLY '%(%H:%M)T' "$1"
+    else
+        printf -v REPLY '%(%Y-%m-%d %H:%M)T' "$1"
+    fi
+}
+
 # ^ invariant llm_cause_text CAUSE [DETAIL] sets REPLY = the fixed phrase of the failure model; DETAIL is cleaned, a version is digits and dots or unknown
 # ^ invariant rc 1 = not a cause of GSG_LLM_CAUSES; no engine output ever reaches REPLY, only the caller's own detail
 llm_cause_text() {

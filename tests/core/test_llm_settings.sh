@@ -351,6 +351,24 @@ local|jq|local problem: jq
 ROWS
 }
 
+test_a_clock_shows_the_date_only_when_it_falls_on_another_local_day() {
+    local now t want="" got="" two_days=$((2 * 86400))
+    printf -v now '%(%s)T' -1
+    set_env TZ=UTC0
+    for t in "$now" "$((now + two_days))" "$((now - two_days))"; do
+        got+="llm_clock_text $t; printf '%s\\n' \"\$REPLY\"; "
+    done
+    ls_run "$got"
+    assert_rc 0 "clock text"
+    TZ=UTC0 printf -v t '%(%H:%M)T' "$now"
+    want="$t"$'\n'
+    TZ=UTC0 printf -v t '%(%Y-%m-%d %H:%M)T' "$((now + two_days))"
+    want+="$t"$'\n'
+    TZ=UTC0 printf -v t '%(%Y-%m-%d %H:%M)T' "$((now - two_days))"
+    want+="$t"
+    assert_eq "$OUT" "$want" "today = HH:MM, another day = its date too"
+}
+
 test_the_repository_opt_out_is_read_from_the_local_scope_only() {
     local repo="$SANDBOX/optrepo" value want code
     rm -rf -- "$repo" || return 1

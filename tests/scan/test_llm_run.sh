@@ -46,7 +46,23 @@ test_an_overloaded_or_5xx_provider_is_unavailable_provider_down() {
     lr_expect "unavailable provider-down" "503"
 }
 
-# ^ invariant maintainer decision (#132) no answer object fails open => every engine error and every answerless success envelope is unavailable broken
+# ^ invariant an engine error naming no status and no known cause = network (#132 T15); a cause we do not know stays broken
+test_a_connection_failure_is_unavailable_network_and_other_statusless_errors_stay_broken() {
+    local head='{"type":"result","subtype":"success","terminal_reason":"api_error","is_error":true,"api_error_status":null'
+    lr_chunk connection-failed || return 1
+    lr_expect "unavailable network" "connection_failed"
+    lr_raw nocause 1 "$head"',"result":"x"}' || return 1
+    lr_expect "unavailable network" "no status and no cause"
+    lr_raw othercause 1 "$head"',"api_error":"something_else","result":"x"}' || return 1
+    lr_expect "unavailable broken" "an api_error we do not know"
+    lr_raw othertype 1 "$head"',"api_error_type":"invalid_request_error","result":"x"}' || return 1
+    lr_expect "unavailable broken" "an error type without a status"
+    lr_raw aborted 1 '{"type":"result","subtype":"success","terminal_reason":"aborted_streaming","is_error":true,"api_error_status":null,"result":"x"}' ||
+        return 1
+    lr_expect "unavailable broken" "an engine error that is no API error"
+}
+
+# ^ invariant maintainer decision (#132) no answer object fails open => answerless envelopes and engine errors not of network = unavailable broken
 test_engine_errors_and_answerless_envelopes_are_unavailable_broken() {
     local mode subtype
     for mode in bad-model error-exit broken-install is-error off-schema; do

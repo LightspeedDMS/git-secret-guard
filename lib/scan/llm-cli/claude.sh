@@ -59,18 +59,20 @@ LLM_CLI_CLAUDE_CLASSIFY_JQ='(try fromjson catch null) as $e
     and $e.terminal_reason == "api_error" then "quota"
   elif $e.api_error_type == "overloaded_error" or (($e.api_error_status | type) == "number" and $e.api_error_status >= 500 and $e.api_error_status < 600)
     then "provider-down"
+  elif $e.is_error and $e.terminal_reason == "api_error" and $e.api_error_status == null and $e.api_error_type == null
+    and ($e.api_error == null or $e.api_error == "connection_failed") then "network"
   elif $e.is_error then "error"
   elif ($e.structured_output | type) != "object" then "noanswer"
   else "answer" end'
 
 # ^ invariant prints valid, or unavailable <cause> with the cause from the envelope's own fields; rc 1 with no line = our failure (jq)
-# ^ invariant maintainer decision (#132) every engine error and every success envelope without an answer object = unavailable broken
+# ^ invariant decision (#132) network = connection_failed (2.1.340 dead proxy) or no status and no cause; other engine errors, no answer object = broken
 # ^ invariant ERR_FILE ($2) carries no signal for this CLI (T0 saw stderr empty in every availability case); no reset field is known
 llm_cli_claude_classify() {
     local token
     token="$("$JQ_BIN" -R -s -r "$LLM_CLI_CLAUDE_CLASSIFY_JQ" "$1" 2>/dev/null)" || return 1
     case "$token" in
-        login | quota | rate-limit | provider-down) printf 'unavailable %s\n' "$token" ;;
+        login | quota | rate-limit | provider-down | network) printf 'unavailable %s\n' "$token" ;;
         shape | error | noanswer) printf 'unavailable broken\n' ;;
         answer)
             if [ "$3" = 0 ]; then printf 'valid\n'; else printf 'unavailable broken\n'; fi

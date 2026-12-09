@@ -34,8 +34,10 @@ first-use notice and the cooldown across commits. Direct context tests check the
 failed private scope after a scanner hit without a readable row. [test_llm_cooldown.sh](test_llm_cooldown.sh) commits through the hook
 too: a refused connection (stand-in mode `connection-failed`) starts the 5-minute network cooldown and the next commit starts no CLI,
 a cooldown ending on another day shows its date, and a repository with `gsg.llmScan false` (as install's self-checks set it) claims no
-notice and starts no cooldown. Both files load `llm_hook_helpers.sh` (owned here: the hook sandbox with the stand-in, CLI start counts,
-the cooldown assertion and the expected `retrying after` time).
+notice and starts no cooldown. [test_llm_block_output.sh](test_llm_block_output.sh) pins the lines of a commit the LLM check blocks
+(#140): the pass line first, the header, the indented rows and count line, the "What to do" list, the bypass line last, terminal icons
+only through the `ui_*` helpers, and no value or model text. The three files load `llm_hook_helpers.sh` (owned here: the hook sandbox
+with the stand-in, the base commit, CLI start counts, the cooldown assertion and the expected `retrying after` time).
 
 ## The `claude` stand-in
 

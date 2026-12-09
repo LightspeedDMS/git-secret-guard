@@ -270,9 +270,7 @@ test_answerless_model_text_cannot_start_a_quota_cooldown() {
     assert_not_contains "$(<"$SANDBOX/home/.local/state/git-secret-guard/llm-scan")" 'cooldown.' "no cooldown was written"
 }
 
-llm_hook_base() {
-    stage_file "$@" && gitx commit --no-verify -qm base
-}
+# ^ see tests/scan/llm_hook_helpers.sh:llm_hook_base (shared with test_llm_block_output.sh)
 
 test_scanner_failure_prevents_even_a_version_probe() {
     llm_hook_begin && claude_standin_scenario clean && stage_file app.txt hello || return 1
@@ -476,7 +474,7 @@ test_finished_chunks_report_sorted_findings_in_one_report() {
     assert_rc 1 "chunk findings block"
     assert_eq "$(llm_hook_starts)" 6 "five rows and one names chunk"
     names="$(printf '%s\n' "$ERR" | awk '/T1592/ { sub(/  T1592.*/, ""); print }')"
-    assert_eq "$names" $'new file 1:1\nnew file 1:1\nfile-2.txt:1\nfile-3.txt:1\nfile-4.txt:1\nfile-5.txt:1' "bytewise order, with the flagged name masked"
+    assert_eq "$names" $'  new file 1:1\n  new file 1:1\n  file-2.txt:1\n  file-3.txt:1\n  file-4.txt:1\n  file-5.txt:1' "bytewise order, with the flagged name masked"
     assert_eq "$(printf '%s\n' "$ERR" | grep -c 'exceptions accepted, .* findings dropped')" 1 "one merged count line"
 }
 

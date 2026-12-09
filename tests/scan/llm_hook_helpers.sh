@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# ^ invariant sourced after tests/support/lib.sh and tests/support/claude_standin.sh by test_llm_hook.sh and test_llm_cooldown.sh
+# ^ invariant sourced after tests/support/lib.sh and tests/support/claude_standin.sh by test_llm_hook.sh, test_llm_cooldown.sh and test_llm_block_output.sh
 
 llm_hook_begin() {
     new_repo "llm-hook-$RANDOM" && claude_standin_install || return 1
@@ -7,6 +7,10 @@ llm_hook_begin() {
     mkdir -p -- "$state" || return 1
     printf '%s\n' enabled=1 notice_rev=1 >"$state/llm-scan" || return 1
     set_env "PATH=$CLAUDE_STANDIN_DIR:$TEST_BASE_PATH"
+}
+
+llm_hook_base() {
+    stage_file "$@" && gitx commit --no-verify -qm base
 }
 
 llm_hook_starts() {

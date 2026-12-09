@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# ^ invariant sourced after tests/support/lib.sh and claude_standin_helpers.sh by the tests of lib/scan/llm-run.sh and lib/scan/llm-cli/claude.sh
+# ^ invariant sourced after tests/support/lib.sh and tests/support/claude_standin.sh by the tests of lib/scan/llm-run.sh and lib/scan/llm-cli/claude.sh
 # ^ invariant every library call runs in a fresh bash under env -i GSG_ENV + EXTRA_ENV => no variable of the machine running the suite reaches the CLI
 
 LR_DEADLINE_S=30

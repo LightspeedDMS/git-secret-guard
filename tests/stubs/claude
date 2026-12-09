@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ^ invariant stand-in for the Claude Code CLI; reads only $HOME/.gsg-claude-standin/scenario (key=value lines, keys in tests/scan/README.md), missing = exit 2
 # ^ security no network, no real config; writes only <log_dir>/<pid>.log and .stdin (a delay FIFO is unlinked before the wait); names, never values
-# ^ external envelopes copy the shapes CLI 2.1.339 printed (#132 T0); see tests/scan/README.md for the modes and tests/scan/claude_standin_helpers.sh
+# ^ external envelopes copy the shapes CLI 2.1.339 printed (#132 T0); see tests/scan/README.md for the modes and tests/support/claude_standin.sh
 set -u
 # ^ why system folders first, not the caller's PATH alone; the hook's child PATH holds only the CLI folder and system folders (Windows has no awk there)
 PATH="/usr/bin:/bin${PATH:+:$PATH}"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source=tests/support/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
-# shellcheck source=tests/scan/claude_standin_helpers.sh
-source "$(dirname -- "${BASH_SOURCE[0]}")/claude_standin_helpers.sh"
+# shellcheck source=tests/support/claude_standin.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/claude_standin.sh"
 
 # ^ external the top-level keys and their order of the real envelopes (CLI 2.1.339), session_id, uuid and credential_expires_at left out
 E1_KEYS="duration_api_ms stop_reason total_cost_usd usage modelUsage permission_denials terminal_reason fast_mode_state fast_mode_disabled_reason"

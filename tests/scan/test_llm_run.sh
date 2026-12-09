@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source=tests/support/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
-# shellcheck source=tests/scan/claude_standin_helpers.sh
-source "$(dirname -- "${BASH_SOURCE[0]}")/claude_standin_helpers.sh"
+# shellcheck source=tests/support/claude_standin.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/claude_standin.sh"
 # shellcheck source=tests/scan/llm_run_helpers.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/llm_run_helpers.sh"
 

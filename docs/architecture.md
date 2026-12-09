@@ -93,6 +93,7 @@ loads the CLI libraries listed in the script and dispatches. The commands:
 | `status` | state, settings, share, global config, git's own hook listing, job files | nothing; exit 1 when not installed or on any `MISMATCH` or `MISSING` ([install.md#status-and-version](install.md#status-and-version)) |
 | `doctor` | the machine and every repository under the roots (default: home) | only its findings record ([doctor.md](doctor.md)) |
 | `update` | state, the recorded checkout | the owner's fetch and fast-forward, a tag export, a child `install`, the update record ([install.md](auto-update.md#what-one-run-does)) |
+| `llm-scan` | the settings file `llm-scan` in the state dir (`status` and `doctor` read it and the outcome record `llm-scan.last`) | `enable`, `disable`, `timeout` and `cli` rewrite the settings file under a lock; `uninstall` removes `llm-scan` and `llm-scan.last` when each is a regular file, never a link (`lib/cli/llm_scan.sh`, [install.md](install.md#status-and-version)) |
 | `uninstall` | state | after the update and findings locks: restores SmartGit and removes the Desktop link, restores `core.hooksPath` before it removes the hook config, then the timers, CLI link, `PATH` entry and share, puts back the originals install moved aside, removes the downloaded tools only with `--remove-tools`, and last the findings, update record and state ([install.md#uninstall](install.md#uninstall)) |
 
 `status` and `doctor` judge the hook with the same probe: one `git hook list` per event in a bare repository written by hand, so
@@ -113,7 +114,7 @@ One folder per context, no file directly in `lib/`. Each README says what belong
 | [gitup](../lib/gitup/README.md) | the git upgrade: shared plan plus one module per OS | CLI |
 | [integrations](../lib/integrations/README.md) | `smartgit/`, `desktop/` | CLI |
 | [platform](../lib/platform/README.md) | Homebrew, launchd, Task Scheduler, `PATH` on macOS and Windows, WSL | CLI |
-| [cli](../lib/cli/README.md) | `usage.md`, the help text | CLI (read, not sourced) |
+| [cli](../lib/cli/README.md) | `usage.md`, the help text, and `llm_scan.sh`, the `llm-scan` command | CLI (`usage.md` is read, not sourced) |
 
 The hook loads only `lib/core/` and `lib/scan/`, through `GSG_HOOK_LIBS` and `GSG_HOOK_FILES` in `lib/core/common.sh`; a new hook
 library goes there and nowhere else. `tests/project/test_quality.sh` enforces these rules; where a new file goes:

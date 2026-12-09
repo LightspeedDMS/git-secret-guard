@@ -987,7 +987,7 @@ install_run() {
     # ^ invariant install_path_apply returns 1 only when the state cannot be written before the change or rewritten after a failed one
     local rc=0
     install_path_apply || rc=1
-    install_summary; install_release_key_report; install_path_report; install_wsl_notice
+    install_summary; install_release_key_report; install_path_report; install_wsl_notice; install_llm_notice
     # ^ invariant the four steps all run and any failure is install's status 1; a failed timer load never hides or skips the SmartGit and Desktop steps
     install_enable_timer || rc=1
     install_enable_update || rc=1

@@ -16,7 +16,7 @@ C2 filters over a sandboxed Git payload, and report masking.
   [test_llm_run.sh](test_llm_run.sh) (classification of each envelope), [test_llm_run_process.sh](test_llm_run_process.sh) (deadline
   kill, process cleanup, argv, environment, private cwd, registry) and [test_llm_cli_claude.sh](test_llm_cli_claude.sh) (version gate,
   vocabulary check, adapter dispatch) drive `lib/scan/llm-run.sh` and `lib/scan/llm-cli/claude.sh` with the stand-in, no hook.
-- **Helpers owned:** `claude_standin_helpers.sh` (installs, drives and runs the `claude` stand-in; for every test that starts it),
+- **Helpers owned:** the stand-in's helper is [`claude_standin.sh`](../support/claude_standin.sh) in tests/support (installs, drives and runs the `claude` stand-in; shared with tests/inspect); owned here:
   `llm_run_helpers.sh` (runs the runner and the adapter in a fresh bash on one prepared chunk; loaded by the three runner files), `guidance_helpers.sh` (reads the marker and the fingerprint the hook printed, loaded by the real-scanner files that apply
   the block guidance of #3; `test_guidance.sh` pins its text with stand-ins) and `catalog_helpers.sh` (the catalog's results table, the
   real-tool setup and the block assertions, loaded by `test_bypass_catalog.sh` and `test_bypass_formats_real.sh`), `message_helpers.sh`

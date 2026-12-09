@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# ^ invariant sourced after tests/support/lib.sh by the tests starting the claude stand-in (tests/stubs/claude); see tests/scan/README.md
+# ^ invariant sourced after tests/support/lib.sh by every test starting the claude stand-in (tests/stubs/claude); modes in tests/scan/README.md
 # ^ why a private 0755 copy, not tests/stubs/claude itself; the locator refuses a group-writable folder and a file inside the repository
 # ^ coupled tests/stubs/claude reads $HOME/.gsg-claude-standin/scenario; mode and log_dir come from here, a test adds any other key
 

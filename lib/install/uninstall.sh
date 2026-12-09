@@ -407,6 +407,7 @@ uninstall_state() {
     # ^ order uninstall_findings before the state file goes => a refused lock or a failed delete leaves the state, and a rerun of uninstall finds work to do
     uninstall_findings || return 1
     uninstall_update_record || return 1
+    uninstall_llm_files || return 1
     rm -f -- "$GSG_STATE_FILE" || return 1
     ui_prefix 1 ok
     printf '%s%s: removed the state\n' "$REPLY" "$GSG_NAME"

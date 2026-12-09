@@ -204,15 +204,23 @@ llm_locate_in_dir() {
     return 1
 }
 
+# ^ invariant llm_locate_describe NAME = the adapter's descriptor fills the caller's local LLM_CLI_* variables; rc 1 = none registered
+# ^ coupled the one dispatch table over adapters; a new adapter adds one arm here, llm_locate and llm_adapter_display (llm-settings.sh) both go through it
+llm_locate_describe() {
+    local rc=0
+    case "$1" in
+        claude) declare -F llm_cli_claude_describe >/dev/null && llm_cli_claude_describe || rc=$? ;;
+        *) rc=1 ;;
+    esac
+    return "$rc"
+}
+
 # ^ invariant rc 0 returns the path in REPLY; rc 1 or 2 returns the absence or refusal reason
 llm_locate() {
-    local name="${1:-}" adapter registered=0 windows=0 dir physical base rc=0
+    local name="${1:-}" windows=0 dir physical base rc=0
     local LLM_CLI_DISPLAY=""
     local -a roots=() LLM_CLI_NAMES=() LLM_CLI_KNOWN_DIRS=()
-    for adapter in "${GSG_LLM_CLIS[@]}"; do
-        if [ "$name" = "$adapter" ]; then registered=1; break; fi
-    done
-    if [ "$registered" -eq 0 ]; then
+    if ! llm_cli_registered "$name"; then
         llm_locate_refuse "adapter '$name'" "is not registered (registered adapters: ${GSG_LLM_CLIS[*]:-none})"
         return "$?"
     fi
@@ -222,10 +230,7 @@ llm_locate() {
         REPLY="cannot determine the operating system"
         return 2
     fi
-    case "$name" in
-        claude) declare -F llm_cli_claude_describe >/dev/null && llm_cli_claude_describe || rc=$? ;;
-        *) rc=1 ;;
-    esac
+    llm_locate_describe "$name" || rc=$?
     if [ "$rc" -ne 0 ] || [ "${#LLM_CLI_NAMES[@]}" -eq 0 ]; then
         llm_locate_refuse "adapter '$name'" "has no usable discovery descriptor"
         return "$?"

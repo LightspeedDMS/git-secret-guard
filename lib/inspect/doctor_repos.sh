@@ -452,6 +452,7 @@ doctor_check_repo() {
     }
     doctor_repo_ignore
     doctor_repo_betterleaks
+    llm_doctor_repo
     doctor_repo_info "$key"
 }
 

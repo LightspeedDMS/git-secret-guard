@@ -1,5 +1,7 @@
 # shellcheck shell=bash
 
+LLM_SCAN_WARNING='' LLM_SCAN_STATE_WARNING=''
+
 GSG_SCANNERS=(trufflehog betterleaks)
 
 # ^ security only rows (scanner, detector, status, file, line) and error messages are ever printed => adapters never write a value into these files
@@ -72,8 +74,8 @@ report_reminder() {
     { { IFS= read -r l1 && IFS= read -r l2; } <"$2"; } 2>/dev/null || return 1
     if [[ ! $l2 =~ ^time\ ([0-9]{4}-[0-9]{2}-[0-9]{2})T ]]; then return 1; fi
     date="${BASH_REMATCH[1]}"
-    lines="$(awk '
-        function clean(s) { gsub(/[[:cntrl:]]/, "?", s); return s }
+    lines="$(awk -v controls="$GSG_REPORT_CONTROL_CLASS" '
+        function clean(s) { gsub(controls, "?", s); return s }
         BEGIN { path_indent = "  "; machine_prefix = "  PROBLEM  "; repo_prefix = "    PROBLEM  " }
         /^machine:$/ { sec = "m"; next }
         /^repos with findings:$/ { sec = "r"; next }
@@ -250,4 +252,137 @@ report_results() {
         return 1
     fi
     return 0
+}
+
+# ^ security only local paths and catalogue rows enter the rendered report; a value is used solely as part of the deduplication key
+llm_report_merge() {
+    local dir name="" raw="" kind line rule value rejected key id i n accepted=0 dropped=0
+    local -a paths=() lines=() rules=() rejects=()
+    local -A seen=() path_rank=()
+    local clean="$LLM_SCAN_JOBS/clean" report="$LLM_SCAN_JOBS/report"
+    : >"$clean" || return 1
+    for i in "${LLM_SCAN_VALID[@]}"; do
+        dir="$LLM_SCAN_JOBS/result.$i"
+        [ -f "$dir/findings" ] && [ -f "$dir/counts" ] && cat -- "$dir/clean" >>"$clean" || return 1
+        while IFS='=' read -r name n; do
+            [[ $n =~ ^[0-9]{1,9}$ ]] || return 1
+            case "$name" in
+                accepted) accepted=$((accepted + n)) ;;
+                literal | star | scope) dropped=$((dropped + n)) ;;
+                identity | organization) ;;
+                *) return 1 ;;
+            esac
+        done <"$dir/counts" || return 1
+        while IFS= read -r -d '' raw; do
+            IFS= read -r -d '' kind && IFS= read -r -d '' line && IFS= read -r -d '' rule &&
+                IFS= read -r -d '' value && IFS= read -r -d '' rejected || return 1
+            [ -n "$raw" ] && _llm_verdict_coordinate "$line" && [[ $rule =~ ^[a-z0-9-]+$ && $rejected == [01] ]] || return 1
+            key="${#raw}:$raw:$line:$rule:$value"
+            id="${seen[$key]:-}"
+            if [ -z "$id" ]; then
+                id="${#paths[@]}"
+                seen["$key"]="$id"
+                paths+=("$raw") lines+=("$line") rules+=("$rule") rejects+=("$rejected")
+                path_rank["$raw"]=0
+            elif [ "$rejected" -eq 1 ]; then
+                rejects[id]=1
+            fi
+        done <"$dir/findings" || return 1
+        [ -z "$raw" ] || return 1
+    done
+
+    llm_verdict_rules_load "$LLM_SCAN_CATALOGUE" &&
+        llm_verdict_mask_load "$LLM_SCAN_PAYLOAD" "$clean" || return 1
+    if [ -s "$LLM_SCAN_PAYLOAD/unscanned" ]; then
+        llm_scan_unavailable local 'row exceeds 256 KB'
+    fi
+    : >"$report" || return 1
+    [ "${#paths[@]}" -gt 0 ] || return 0
+    printf '%s\0' "${!path_rank[@]}" | LC_ALL=C sort -z >"$LLM_SCAN_JOBS/path-order" || return 1
+    n=0
+    while IFS= read -r -d '' raw; do
+        path_rank["$raw"]="$n"
+        n=$((n + 1))
+    done <"$LLM_SCAN_JOBS/path-order"
+    [ "$n" -eq "${#path_rank[@]}" ] || return 1
+    # ^ security keep path bytes and values out of the line-oriented sort; path rank was sorted by raw bytes above
+    {
+        for i in "${!paths[@]}"; do
+            printf '%s\t%s\t%s\t%s\n' "${path_rank[${paths[i]}]}" "${lines[i]}" "${rules[i]}" "$i" || return 1
+        done
+    } | LC_ALL=C sort -t $'\t' -k1,1n -k2,2n -k3,3 -k4,4n >"$LLM_SCAN_JOBS/finding-order" || return 1
+    {
+        n=0
+        while IFS=$'\t' read -r _ line rule i; do
+            llm_verdict_report_line "${paths[i]}" "$line" "$rule" "${rejects[i]}" || return 1
+            n=$((n + 1))
+        done <"$LLM_SCAN_JOBS/finding-order" || return 1
+        [ "$n" -eq "${#paths[@]}" ] || return 1
+        printf '%s exceptions accepted, %s findings dropped by allow entries or scope\n' "$accepted" "$dropped" || return 1
+    } >"$report" || return 1
+    LLM_SCAN_FINDINGS="${#paths[@]}"
+}
+
+# ^ security mask before formatting every path; early failures use the candidate-name map and completed chunks use the verdict map
+llm_report_warning() {
+    local outcome="$1" cause="${LLM_SCAN_CAUSE}" raw kind line missing='' detail until
+    local -a affected=()
+    [ "$cause" != none ] || return 0
+    detail="${LLM_SCAN_DETAILS[$cause]:-}"
+    if [ "$cause" = timeout ]; then detail="$LLM_SCAN_TIMEOUT"; fi
+    llm_scan_state cause "$cause" "$detail" || return 1
+    local text="$REPLY"
+    if [ -n "${LLM_SCAN_JOBS:-}" ] && [ -f "$LLM_SCAN_PAYLOAD/chunk-count" ]; then
+        affected=("${!LLM_SCAN_MISSING[@]}")
+    elif [ "$cause" = timeout ]; then
+        affected=("${!LLM_SCAN_UNCHECKED[@]}")
+    fi
+    for raw in "${affected[@]}"; do
+        llm_verdict_display_path "$raw" || return 1
+        missing+="${missing:+, }$REPLY"
+    done
+    if [ -f "$LLM_SCAN_PAYLOAD/unscanned" ]; then
+        while IFS= read -r -d '' kind; do
+            IFS= read -r -d '' raw && IFS= read -r -d '' line || return 1
+            llm_verdict_display_path "$raw" || return 1
+            if [ "$kind" = file ]; then REPLY+=":$line"; fi
+            missing+="${missing:+, }$REPLY"
+        done <"$LLM_SCAN_PAYLOAD/unscanned" || return 1
+    fi
+    LLM_SCAN_WARNING="LLM check skipped ($LLM_SCAN_DISPLAY: $text); not checked: ${missing:-this commit}"
+    if [ "$outcome" = cooldown ]; then
+        printf -v until '%(%H:%M)T' "$LLM_SCAN_COOLDOWN" || return 1
+        LLM_SCAN_WARNING+="; retrying after $until, or now with git-secret-guard llm-scan enable"
+    fi
+}
+
+llm_report_warnings() {
+    if [ -n "$LLM_SCAN_WARNING" ]; then printf '%s: WARNING: %s\n' "$GSG_NAME" "$LLM_SCAN_WARNING" >&2; fi
+    if [ -n "$LLM_SCAN_STATE_WARNING" ]; then printf '%s: WARNING: %s\n' "$GSG_NAME" "$LLM_SCAN_STATE_WARNING" >&2; fi
+}
+
+llm_scan_finish() {
+    local outcome="$1"
+    if [ "$outcome" != cooldown ] && ! llm_scan_cooldown; then
+        LLM_SCAN_STATE_WARNING='could not save the LLM cooldown'
+    fi
+    if ! llm_report_warning "$outcome"; then
+        LLM_SCAN_WARNING='LLM check did not cover this commit'
+    fi
+    llm_scan_state record "$outcome" || LLM_SCAN_STATE_WARNING='could not save the LLM check outcome'
+    # shellcheck disable=SC2034 # the hook EXIT trap records a stop only before a terminal outcome
+    LLM_SCAN_STARTED=0
+    case "$outcome" in
+        hook-error | invalid-answer | findings | allow-invalid)
+            if [ "$outcome" = hook-error ]; then
+                printf '%s: the LLM check failed inside git-secret-guard (%s); commit blocked, run git-secret-guard doctor\n' \
+                    "$GSG_NAME" "$LLM_SCAN_ERROR" >&2
+            fi
+            if [ "$LLM_SCAN_INVALID" -eq 1 ]; then
+                printf '%s: the LLM answer from %s broke its contract; commit blocked, retry or disable llm-scan\n' \
+                    "$GSG_NAME" "$LLM_SCAN_DISPLAY" >&2
+            fi
+            if [ "$LLM_SCAN_FINDINGS" -gt 0 ]; then cat -- "$LLM_SCAN_JOBS/report" >&2 || return 1; fi
+            llm_report_warnings ;;
+    esac
 }

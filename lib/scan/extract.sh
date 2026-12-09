@@ -325,7 +325,7 @@ _lfs_find_pointers() {
     if [ "$i" -ne "${#LFS_B_SHAS[@]}" ]; then return 1; fi
     if [ "${#small[@]}" -eq 0 ]; then return 0; fi
     for i in "${small[@]}"; do printf '%s\n' "${LFS_B_SHAS[i]}"; done >"$in" || return 1
-    git cat-file --batch <"$in" | tr '\000' '\001' >"$batch"
+    git cat-file --batch <"$in" | LC_ALL=C tr '\000' '\001' >"$batch"
     status=("${PIPESTATUS[@]}")
     if [ "${status[0]}" -ne 0 ] || [ "${status[1]}" -ne 0 ]; then return 1; fi
     while IFS= read -r header; do

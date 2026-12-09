@@ -19,6 +19,9 @@ The LLM scan step reads [llm-prompt.md](llm-prompt.md) for instructions, [llm-ru
   (now [llm-cli/claude.sh](llm-cli/claude.sh)) give it the version gate, argv, environment, classification and answer extraction.
   Detail: [docs/llm-scan.md](../../docs/llm-scan.md#the-cli-runner). Tests: `tests/scan/test_llm_run.sh`,
   `tests/scan/test_llm_run_process.sh`, `tests/scan/test_llm_cli_claude.sh`.
+- **LLM orchestration.** [llm-scan.sh](llm-scan.sh) checks eligibility, dispatches chunks and chooses the commit outcome.
+  [llm-context.sh](llm-context.sh) manages the private context scanner scope. [report.sh](report.sh) merges validated findings,
+  masks new paths and prints the availability warning. See the [orchestrator](../../docs/llm-scan.md#orchestrator).
 - **May depend on:** `lib/core/` only.
 - **Hook loading:** the libraries and files of this folder that the hook reads are listed in `GSG_HOOK_LIBS` and `GSG_HOOK_FILES`
   in `core/common.sh`, relative to `lib/` (for example `scan/extract.sh`). A new hook library goes into that list and nowhere else.

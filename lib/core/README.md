@@ -13,6 +13,9 @@ Used by the hook and the CLI. Holds `common.sh` (constants, `load_settings`, the
   first-use notice `llm_notice_text` (text in `llm-notice.md`, revision `GSG_LLM_NOTICE_REV`). The CLI (`lib/cli/llm_scan.sh`), status and doctor
   (`lib/inspect/llm_status.sh`) and install (`lib/install/install_llm_notice.sh`) call it.
 
+- **Commit identity.** `git_identity_read` in [common.sh](common.sh) reads each Git author or committer identity into
+  `GSG_IDENT_NAME`, `GSG_IDENT_EMAIL`, and `GSG_IDENT_FULL`. The commit-message scanner scans the full identity. The LLM
+  answer checker uses the same fields to filter identity findings.
 - **LLM CLI lookup.** Source `common.sh`, `llm-cli/registry.sh`, `llm-cli/claude.sh`, and `llm-locate.sh` in that order.
   The first name in `GSG_LLM_CLIS` is the default adapter. In `llm-cli/claude.sh`, `llm_cli_claude_describe` reads the filled platform
   cache and sets `LLM_CLI_DISPLAY`, `LLM_CLI_NAMES`, and `LLM_CLI_KNOWN_DIRS` without I/O. The locator expands the

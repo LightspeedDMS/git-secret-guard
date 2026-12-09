@@ -58,6 +58,21 @@ test_the_version_gate_refuses_a_broken_or_hanging_install() {
     lr_gone "$child" "the wrapper's child holding stdout"
 }
 
+# ^ external reduced T0 credit-balance envelope with only the fields C7 uses
+test_the_observed_credit_balance_envelope_maps_to_quota() {
+    local envelope="$SANDBOX/credit-envelope" status is_error expected
+    while read -r status is_error expected; do
+        printf '{"type":"result","is_error":%s,"api_error_status":%s,"api_error_type":"invalid_request_error","terminal_reason":"api_error"}\n' \
+            "$is_error" "$status" >"$envelope" || return 1
+        lr_lib - - llm_cli_claude_classify "$envelope" "$SANDBOX/unused-stderr" 0
+        lr_expect "unavailable $expected" "HTTP $status with is_error=$is_error"
+    done <<'CASES'
+400 true quota
+400 false broken
+429 true rate-limit
+CASES
+}
+
 test_a_classify_line_outside_the_vocabulary_is_a_hook_error() {
     local bad
     claude_standin_install && claude_standin_scenario clean || return 1

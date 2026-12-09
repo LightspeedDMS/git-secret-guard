@@ -12,7 +12,7 @@ lt_assert_never_started() {
 }
 
 test_the_real_status_and_doctor_show_the_engine_verdict_and_never_start_it() {
-    fresh_install
+    fresh_install && rm -- "$LC_STATE/llm-scan" || return 1
     claude_standin_install "$SANDBOX/engine" && claude_standin_scenario clean || return 1
     set_env PATH="$SANDBOX/engine:$SANDBOX/pathbin:$TEST_BASE_PATH"
     gsg status
@@ -115,7 +115,7 @@ test_a_switched_off_check_still_shows_the_timeout_and_the_last_outcome() {
 
 test_doctor_draws_the_llm_scan_lines_in_terminal_mode() {
     local line
-    fresh_install
+    fresh_install && rm -- "$LC_STATE/llm-scan" || return 1
     ui_force_terminal
     set_env PATH="$SANDBOX/pathbin:$TEST_BASE_PATH"
     gsg doctor
@@ -220,7 +220,7 @@ test_a_git_dir_and_a_bare_repository_get_no_locator_warning() {
 test_a_refused_engine_is_a_warning_with_its_reason() {
     local cmd
     [ "$TEST_IS_WINDOWS" -eq 0 ] || skip_test "NTFS ignores chmod, so no engine file is world-writable"
-    fresh_install
+    fresh_install && rm -- "$LC_STATE/llm-scan" || return 1
     claude_standin_install "$SANDBOX/engine" && claude_standin_scenario clean || return 1
     chmod o+w -- "$SANDBOX/engine/claude" || return 1
     set_env PATH="$SANDBOX/engine:$SANDBOX/pathbin:$TEST_BASE_PATH"

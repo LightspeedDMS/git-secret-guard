@@ -159,16 +159,14 @@ _llm_verdict_disposition() {
 
 # ^ security keep the two git identities private; store only full fields and the address local part, folded under C
 llm_verdict_identity_load() {
-    local LC_ALL=C var ident name email
-    local pattern='^(.+) <([^<>]*)> -?[0-9]+ [+-][0-9]{4}$'
+    local LC_ALL=C var email
+    local GSG_IDENT_NAME GSG_IDENT_EMAIL GSG_IDENT_FULL
     local -a identities=()
     LLM_VERDICT_IDENTITY=()
     for var in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
-        ident="$(git var "$var" 2>/dev/null)" || return 1
-        ident="${ident%$'\r'}"
-        [[ $ident != *$'\n'* ]] && gsg_re "$ident" "$pattern" 2>/dev/null || return 1
-        name="${BASH_REMATCH[1],,}" email="${BASH_REMATCH[2],,}"
-        identities+=("$name" "$email" "${email%@*}" "$name <$email>")
+        git_identity_read "$var" || return 1
+        email="${GSG_IDENT_EMAIL,,}"
+        identities+=("${GSG_IDENT_NAME,,}" "$email" "${email%@*}" "${GSG_IDENT_FULL,,}")
     done
     LLM_VERDICT_IDENTITY=("${identities[@]}")
 }
@@ -202,7 +200,7 @@ _llm_verdict_wire_literals() {
     if [ "${#positions[@]}" -eq 0 ]; then return 0; fi
     (
         set -o pipefail
-        printf '%s\n' "${literals[@]}" | LC_ALL=C _llm_payload_awk -v phase=header >"$out/allow-wire"
+        printf '%s\n' "${literals[@]}" | _llm_payload_awk -v phase=header >"$out/allow-wire"
     ) || return 2
     mapfile -t wire_literals <"$out/allow-wire" && [ "${#wire_literals[@]}" -eq "${#positions[@]}" ] &&
         rm -- "$out/allow-wire" || return 2
@@ -369,7 +367,7 @@ llm_verdict_display_path() {
     REPLY=''
     [ "$LLM_VERDICT_MASK_READY" -eq 1 ] && [ -n "$raw" ] || return 2
     coordinate="${LLM_VERDICT_MASKED[$raw]:-}"
-    if [ -n "$coordinate" ]; then REPLY="new file $coordinate"; else REPLY="$raw"; fi
+    if [ -n "$coordinate" ]; then REPLY="new file $coordinate"; else REPLY="${raw//${GSG_REPORT_CONTROL_CLASS}/?}"; fi
 }
 
 # ^ invariant args = raw path, coordinate, rule id, rejected bit; the model value has no argument here

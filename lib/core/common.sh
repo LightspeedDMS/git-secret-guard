@@ -33,19 +33,20 @@ GSG_FINDINGS_MAGIC="git-secret-guard findings 1"
 
 # ^ security clean maps control characters in tool-provided text to "?" => a detector or file name cannot forge terminal output
 # shellcheck disable=SC2034
+GSG_REPORT_CONTROL_CLASS='[[:cntrl:]]'
 GSG_JQ_CLEAN='def clean: tostring | gsub("[\u0000-\u001f\u007f]"; "?"); '
 
 # ^ coupled hooks/secret-scan sources common.sh first and GSG_HOOK_LIBS after it; status_hook_files reads both lists => one list, no copy
 # ^ see test:test_the_hook_loads_exactly_the_libraries_in_the_shared_list; a library the hook newly sources must be added here
 # shellcheck disable=SC2034
-GSG_HOOK_LIBS=(scan/extract.sh scan/exempt.sh scan/report.sh core/proc.sh core/message.sh core/llm-cli/registry.sh core/llm-settings.sh)
+GSG_HOOK_LIBS=(core/llm-cli/registry.sh core/llm-cli/claude.sh core/llm-locate.sh core/llm-settings.sh scan/extract.sh scan/exempt.sh scan/llm-allow.sh scan/llm-payload.sh scan/llm-verdict.sh scan/report.sh core/proc.sh scan/llm-run.sh scan/llm-cli/claude.sh scan/llm-context.sh scan/llm-scan.sh core/message.sh)
 # ^ invariant rc 0 = the list holds a name, [*] also sees a list of empty names; the hook calls it as "|| block" => a missing function blocks too
 hook_libs_listed() {
     [ -n "${GSG_HOOK_LIBS[*]:-}" ]
 }
 # ^ coupled lib/ files the hook reads or runs without sourcing; extract.sh needs extract.awk, proc.sh starts run-scanner.sh, the adapters read the rule file
 # shellcheck disable=SC2034
-GSG_HOOK_FILES=(scan/extract.awk scan/run-scanner.sh scan/scanners/trufflehog.sh scan/scanners/betterleaks.sh scan/betterleaks-rule.toml core/llm-notice.md)
+GSG_HOOK_FILES=(scan/extract.awk scan/run-scanner.sh scan/scanners/trufflehog.sh scan/scanners/betterleaks.sh scan/betterleaks-rule.toml core/llm-notice.md scan/llm-prompt.md scan/llm-rules.tsv scan/llm-schema.json scan/llm-payload.awk scan/llm-verdict.jq)
 
 # ^ security a scan never reaches a vendor => both scanners get a dead proxy and no NO_PROXY exemption, whatever the user's environment holds
 # ^ invariant exports into the CURRENT shell => callers run it inside the scanner's own subshell, never in the hook itself
@@ -380,6 +381,18 @@ gsg_posix_path() {
             ;;
     esac
     printf '%s' "$1"
+}
+
+# ^ security capture git's output privately; even an identity error cannot print its value
+# ^ invariant git_identity_read VAR fills GSG_IDENT_NAME, GSG_IDENT_EMAIL and GSG_IDENT_FULL; an empty email is valid
+git_identity_read() {
+    local ident pattern='^(.+) <([^<>]*)> -?[0-9]+ [+-][0-9]{4}$'
+    GSG_IDENT_NAME='' GSG_IDENT_EMAIL='' GSG_IDENT_FULL=''
+    ident="$(git var "$1" 2>/dev/null)" || return 1
+    ident="${ident%$'\r'}"
+    [[ $ident != *$'\n'* && $ident =~ $pattern ]] || return 1
+    GSG_IDENT_NAME="${BASH_REMATCH[1]}" GSG_IDENT_EMAIL="${BASH_REMATCH[2]}"
+    GSG_IDENT_FULL="$GSG_IDENT_NAME <$GSG_IDENT_EMAIL>"
 }
 
 # ^ invariant prints the state directory (XDG_STATE_HOME or ~/.local/state, plus git-secret-guard); rc 1 = neither is set; paths_init and the hook both use it

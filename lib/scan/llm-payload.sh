@@ -72,8 +72,8 @@ llm_payload_collect() {
     if [ "${#GSG_MERGE_TREES[@]}" -gt 0 ]; then parents=$(("${#GSG_MERGE_TREES[@]}" + 1)); fi
     _llm_payload_extract "$dir" "$parents" 2>"$dir/parse-errors" || return 1
     rm -- "$dir/patch" || return 1
-    awk '/^A\t/ { print substr($0, 3) }' "$dir/rows" >"$dir/active" &&
-        awk '/^C\t/ || $0 == "S"' "$dir/rows" >"$dir/added" || return 1
+    LC_ALL=C awk '/^A\t/ { print substr($0, 3) }' "$dir/rows" >"$dir/active" &&
+        LC_ALL=C awk '/^C\t/ || $0 == "S"' "$dir/rows" >"$dir/added" || return 1
     _llm_payload_binary "$dir/numstat" || return 1
     while IFS=$'\t' read -r kind n key; do
         if [ "$kind" = S ]; then complete=1; break; fi
@@ -126,7 +126,7 @@ llm_payload_context() (
         macos=1
     fi
     if [ "$parents" -eq 0 ]; then
-        LP_DIR="$dir" LC_ALL=C _llm_payload_awk -v phase=context -v windows="$windows" -v macos="$macos" \
+        LP_DIR="$dir" _llm_payload_awk -v phase=context -v windows="$windows" -v macos="$macos" \
             "$dir/rows" 2>"$dir/context-errors" || return 1
         [ -s "$dir/context-complete" ] || return 1
     fi
@@ -157,14 +157,15 @@ _llm_payload_select() {
 }
 
 # ^ invariant args = awk settings and inputs; extract.awk supplies the one shell quoting routine
+# ^ invariant byte ranges and lengths require C even with UTF-8 LANG and no exported LC_ALL in the caller
 _llm_payload_awk() {
-    awk -v BINMODE=3 -v payload_aux=1 -f "$GSG_LLM_PAYLOAD_AWK" -f "$GSG_EXTRACT_AWK" "$@"
+    LC_ALL=C awk -v BINMODE=3 -v payload_aux=1 -f "$GSG_LLM_PAYLOAD_AWK" -f "$GSG_EXTRACT_AWK" "$@"
 }
 
 # ^ invariant args = one literal; stdout = exactly its C3 wire bytes without an added newline; rc 1 on error
 llm_payload_wire_text() (
     set -o pipefail
-    printf '%s.' "$1" | LC_ALL=C _llm_payload_awk -v phase=literal
+    printf '%s.' "$1" | _llm_payload_awk -v phase=literal
 )
 
 # ^ invariant args = hits NUL pairs, failed NUL paths, dir; rc 1 on invalid input
@@ -209,7 +210,8 @@ _llm_payload_block() {
 
 # ^ invariant args = prepared dir, hit NUL pairs, failed NUL paths; rc 0 writes block.N and chunk-count; rc 1 never send any output
 llm_payload_render() (
-    local LC_ALL=C dir="$1" parents count i header body
+    local -x LC_ALL=C
+    local dir="$1" parents count i header body
     set -o pipefail
     umask 077 || return 1
     [ -f "$dir/prepared" ] && [ ! -e "$dir/chunk-count" ] && read -r parents <"$dir/parents" || return 1

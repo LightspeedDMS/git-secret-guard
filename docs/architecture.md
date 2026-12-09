@@ -127,8 +127,8 @@ library goes there and nowhere else. `tests/project/test_quality.sh` enforces th
 
 - **Tool paths come from the settings file only**: `jq`, both scanners, `setsid` (`taskkill` on Windows), `timeout` and the bash.
   An inherited variable of the same name is dropped first, and an unusable path blocks the commit
-  ([scan.md#the-settings-file](scan.md#the-settings-file)). See [how the pattern scan works](scan.md#how-it-works) for its PATH lookups and verdict cross-checks. The LLM adapter
-  has a [separate executable locator](llm-cli-adapters.md).
+  ([scan.md#the-settings-file](scan.md#the-settings-file)). See [how the pattern scan works](scan.md#how-it-works) for its PATH
+  lookups and verdict cross-checks. The LLM adapter has a [separate executable locator](../lib/core/llm-locate.sh).
 - **A commit cannot mute itself.** `.secret-scan-ignore`, `.gitleaks.toml` and `.gitleaksignore` are read from HEAD, never from the
   index or the work tree ([exemptions.md](exemptions.md), [exemptions.md#maintainer-notes](exemptions.md#maintainer-notes)).
 - **Nothing a repository configures is run by doctor**, and it contacts no remote: it reads other people's checkouts

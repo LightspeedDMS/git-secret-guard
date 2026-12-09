@@ -66,8 +66,8 @@ llm_payload_collect() {
     if [ "${#GSG_EXCLUDES[@]}" -eq 0 ]; then
         _llm_payload_diff "$dir" 2>"$dir/git-errors" || return 1
     else
-        _llm_payload_diff "$dir" -- "$GSG_IGNORE_LEFT_OUT" "${GSG_EXCLUDES[@]}" 2>"$dir/git-errors" &&
-            _llm_payload_diff "$dir" -- "$GSG_IGNORE_ONLY" 2>>"$dir/git-errors" || return 1
+        # ^ why excludes alone, not exempt_extract_tree's forced ignore-file pass; a HEAD pattern matching it keeps it out of the payload
+        _llm_payload_diff "$dir" -- "${GSG_EXCLUDES[@]}" 2>"$dir/git-errors" || return 1
     fi
     if [ "${#GSG_MERGE_TREES[@]}" -gt 0 ]; then parents=$(("${#GSG_MERGE_TREES[@]}" + 1)); fi
     _llm_payload_extract "$dir" "$parents" 2>"$dir/parse-errors" || return 1

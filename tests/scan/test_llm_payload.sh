@@ -2,9 +2,9 @@
 # shellcheck source=tests/support/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 
-# ^ invariant args = none; sandbox repo and snapshot work dir for each payload case
+# ^ invariant args = optional case name, default the calling test; sandbox repo and snapshot work dir for each payload case
 lp_repo() {
-    local name="${FUNCNAME[1]}"
+    local name="${1:-${FUNCNAME[1]}}"
     LP_WORK="$SANDBOX/work/$name"
     mkdir -p -- "$LP_WORK" &&
         new_repo "$name" &&
@@ -218,6 +218,44 @@ test_payload_merge_uses_only_all_parent_additions_with_no_context_or_overlap() {
     assert_contains "$body" $'=== :paths  [code]\n    1  +  z-fresh.txt' "new against every parent"
     assert_not_contains "$body" 'prior.txt' "inherited filename"
     [ ! -e "$LP_WORK/payload/context/merge.txt" ] || fail "merge created a context file"
+}
+
+# ^ invariant args = HEAD pattern for the ignore file (empty = none), merge (yes|no), case name; stages one added row in HEAD's .secret-scan-ignore
+lp_ignore_case() {
+    local pattern="$1" merge="$2" label="${1:-none}/$2" tree other merge_head body
+    lp_repo "ignore-${3}-$2" || return 1
+    printf '%s\n' 'ignore.txt # exempt example' >.secret-scan-ignore || return 1
+    if [ -n "$pattern" ]; then printf '%s\n' "$pattern # example self exemption" >>.secret-scan-ignore || return 1; fi
+    printf 'kept\n' >code.txt && gitx add . && lp_head || return 1
+    if [ "$merge" = yes ]; then
+        printf 'from other parent\n' >other.txt && gitx add . || return 1
+        tree="$(gitx write-tree)" && other="$(gitx commit-tree "$tree" -m 'other parent')" &&
+            merge_head="$(gitx rev-parse --git-path MERGE_HEAD)" && printf '%s\n' "$other" >"$merge_head" || return 1
+    fi
+    printf '%s\n' 'added-ignore-row-example # example' >>.secret-scan-ignore &&
+        printf 'kept\nadded code row\n' >code.txt && gitx add . || return 1
+    lp_run
+    assert_rc 0 "$label payload built"
+    body="$(<"$LP_WORK/payload/body.1")"
+    assert_contains "$body" '=== code.txt  [code]' "$label other files are still sent"
+    if [ -n "$pattern" ]; then
+        assert_eq "$OUT" 1 "$label excluded ignore row is not a candidate"
+        assert_not_contains "$body" '.secret-scan-ignore' "$label excluded ignore file has no heading"
+        assert_not_contains "$body" 'added-ignore-row-example' "$label excluded ignore file has no rows"
+    else
+        assert_eq "$OUT" 2 "$label unmatched ignore row is a candidate"
+        assert_contains "$body" '=== .secret-scan-ignore  [code]' "$label unmatched ignore file is sent"
+        assert_contains "$body" 'added-ignore-row-example' "$label unmatched ignore row is sent"
+    fi
+}
+
+test_payload_head_ignore_file_is_sent_only_when_no_pattern_matches_it() {
+    local merge
+    for merge in no yes; do
+        lp_ignore_case '.secret-scan-ignore' "$merge" self || return 1
+        lp_ignore_case '.secret-scan-*' "$merge" glob || return 1
+        lp_ignore_case '' "$merge" none || return 1
+    done
 }
 
 test_payload_closes_after_the_byte_limit_and_carries_rendered_overlap() {

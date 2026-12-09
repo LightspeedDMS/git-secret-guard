@@ -1,19 +1,143 @@
 # The LLM scan
 
-The LLM scan (story #132) checks a commit's staged changes with an LLM command-line tool (the Claude Code adapter first) for
-sensitive information that has no fixed pattern, such as internal hostnames, addresses and names of people. The step runs
-in pre-commit after both local scanners pass. It sends staged added lines and new file names to the provider configured in
-the selected CLI. Unchanged hunk context is checked offline by both scanners first. A match withholds the affected context
-lines. A scanner failure or a finding without a usable range withholds the affected file's context. The block also includes
-existing paths and the description entries from HEAD's `.sensitive-info-allow`. Scanner allowlists and path exclusions apply.
+The pre-commit hook can check staged changes for sensitive information that has no fixed pattern, such as internal hostnames
+and names of people. This check is on by default and runs after TruffleHog and Betterleaks pass. The adapter runs Claude
+Code on your machine and Claude Code sends the request to its configured provider. See the [adapter command line](#command-line)
+for the fixed model and effort.
 
-The check is on by default. The first eligible commit claims the current notice revision, prints the notice and sends
-nothing. Use `git-secret-guard llm-scan disable` to switch it off across repositories or set `git config --local gsg.llmScan false`
-in one repository. Unreadable settings or a non-boolean repository setting produce a warning and prevent dispatch.
+## What leaves your machine
 
-Findings, invalid allow files, invalid answer objects and internal check failures block the commit. When the CLI cannot
-provide an answer, the hook warns and identifies unchecked work. Names of new files are masked until the name itself passes
-the LLM check. Reports use the shipped rule catalogue and keep scanner and model values private.
+- Staged added lines and names of new files, including rename destinations and new empty files. Merge commits send only
+  lines and names new relative to every parent, without unchanged context.
+- Up to three unchanged context lines on each side of an ordinary change. Both local scanners check that context offline.
+  The hook substitutes `[withheld]` for flagged context. A finding without a usable range withholds the affected file's
+  context. An incomplete scanner result or unattributable finding withholds the whole context scope.
+- Paths of changed files already at HEAD, and the rule fields, globs and text of
+  [description exceptions](llm-allow.md#walkthrough) from HEAD. File sections carry a code or settings label. Hunk labels
+  from the source are omitted. Control bytes such as the CR of CRLF are represented by `?`.
+
+The hook excludes removed lines, unstaged edits, the commit message, and Git's author and committer metadata from the
+request. A name or email written in an added line travels as line content. The hook also excludes binary and LFS files,
+[LLM-skipped paths](llm-allow.md#walkthrough) and [paths excluded from the local scan](exemptions.md#secret-scan-ignore-skip-paths).
+The hook considers `.secret-scan-ignore` itself separately, as the pattern scan does. Content admitted by a local
+scanner's marker or allowlist can still be sent. Literal values, organization entries and reasons from the allow file are
+used locally. Only description entries become an allow-file header in the request.
+
+The adapter starts in an empty private directory and receives the commit data on stdin. Claude Code runs with tools,
+ordinary setting sources, slash commands, session persistence and auto-memory disabled, and with strict MCP configuration.
+The child gets a restricted environment for login and connectivity, without Git variables or exported functions. Its
+launch configuration governs what the CLI can load. Claude Code still has access to its own login and can write its own
+operational files. See [environment and login](#environment-and-login), [isolation](#isolation) and
+[what the CLI writes](#what-the-cli-writes) for the adapter details.
+
+## Notice and controls
+
+[Install shows the notice](install.md#what-install-does). The first commit that would send data shows
+`git-secret-guard: new LLM check`, records the notice, and sends nothing. The next eligible commit can dispatch.
+The notice describes the transfer and both ways to turn the check off.
+
+```bash
+git-secret-guard llm-scan enable
+git-secret-guard llm-scan disable
+git-secret-guard llm-scan timeout 120
+git-secret-guard llm-scan cli claude
+```
+
+`enable` turns the check on and clears cooldowns. `disable` turns it off across repositories. The timeout defaults to 60 seconds
+and accepts whole seconds from 10 to 600. `cli` takes a registered adapter name. The default and only registered name is
+`claude`. An unregistered name exits 1 and lists the registered names. A setting that cannot be saved exits 1 and reports
+the write failure.
+
+Run these Git commands from the repository to opt out and to remove that opt-out, respectively:
+
+```bash
+git config --local gsg.llmScan false
+git config --local --unset gsg.llmScan
+```
+
+Only the repository-local key counts. The pattern scanners keep running with either opt-out in place.
+If the settings file is unreadable or malformed, or Git cannot read the local key as a boolean, the hook warns and sends
+nothing. Use `llm-scan enable` or `llm-scan disable` to rewrite the settings file. This requires a writable state directory
+and a settings path that can be replaced by a rename. For an invalid repository setting, set the local key to a valid
+boolean or remove it.
+
+## Limits and commit outcomes
+
+One deadline covers the work from the primary verdict through dispatch, including preparation and CLI discovery.
+The hook can finish validating returned answers after it stops dispatch. A chunk closes after the row that reaches
+100 KiB or 2,000 added rows. A continued ordinary hunk repeats up to three of its own preceding rows as context. Up to four chunks run at once. Rows larger than 256 KiB are withheld and identified as unchecked.
+At the deadline the hook stops active jobs and accounts for pending work. Findings returned before the deadline still block.
+
+An unavailable check normally lets the commit proceed with one warning, such as:
+
+```text
+git-secret-guard: WARNING: LLM check skipped (claude: not found); not checked: this commit
+```
+
+When available, the warning lists unchecked paths or path and line numbers. A new name stays masked as `new file <N>` until
+verified clean. Warning text comes from the hook and omits CLI stderr and envelope text. A state write failure can add its
+own warning.
+
+| Cause | Text inside the warning | Default cooldown |
+|---|---|---|
+| CLI missing | `not found` | None |
+| CLI refused by the locator | `refused: <reason>` if a reason is available | None |
+| Version refused | `version <version> not supported` | None |
+| Login missing or expired | `not logged in` | None |
+| Quota exhausted | `usage limit reached` | 30 minutes |
+| Rate limit | `rate limited` | 5 minutes |
+| Provider failure | `service unavailable` | 5 minutes |
+| Network failure | `network unreachable` | 5 minutes |
+| Deadline | `no answer within <seconds> s` | 30 minutes if no chunk finished with an answer or other engine result |
+| CLI failed or returned no usable answer object | `did not run correctly`, sometimes with `(exit <n>)` | None |
+| Local preparation or launch failure | `local problem`, with a detail when available | None |
+
+Cooldowns apply per adapter. If an adapter reports a future reset time, the hook uses it, capped at 24 hours. While the
+cooldown holds, the hook skips discovery and dispatch and appends `retrying after <HH:MM>, or now with git-secret-guard llm-scan enable`
+to the warning. A malformed or out-of-range cooldown is ignored. The current Claude adapter does not classify network failures
+separately or report a reset time. It treats HTTP 429 as rate limiting. See [engine health](#engine-health-limits-outages-expired-login).
+
+Findings use the shipped rule catalogue and report paths, lines and rule names, with values kept private. An invalid HEAD
+allow file blocks before dispatch when the commit has eligible material. See [the allow-file limits](llm-allow.md#walkthrough).
+A returned answer object that breaks the contract blocks with:
+
+```text
+git-secret-guard: the LLM answer from claude broke its contract; commit blocked, retry or disable llm-scan
+```
+
+After the adapter recognizes a candidate answer, the runner rejects output over 1 MiB or with duplicate JSON keys.
+A schema violation or a citation of a row or value that was never sent also blocks. An engine result with no answer
+object, including prose or a refusal, is unavailable. Output that reaches the 16 MiB capture cap is treated as
+unavailable before the adapter reads it.
+An internal hook failure that prevents a trustworthy verdict can also block, with
+`the LLM check failed inside git-secret-guard (<detail>); commit blocked, run git-secret-guard doctor`.
+
+## Status and doctor
+
+`git-secret-guard status` and `git-secret-guard doctor` read settings, locate the executable and show the last outcome without
+starting the engine. In plain output, look for these `llm-scan:` lines:
+
+| Level | Text after `llm-scan:` |
+|---|---|
+| ok | `on, claude` when the locator finds it |
+| WARNING | `on, claude not found` or `on, claude refused: <reason>` |
+| info | `off`, `timeout <n> s` |
+| WARNING | `claude skipped until <HH:MM> (<cause>)` during a cooldown |
+| ok, info or WARNING | `last check <HH:MM>: <outcome>`. Clean is ok. Unavailable, invalid-answer, hook-error and allow-invalid are warnings. A finding count or cause can follow the outcome. |
+| WARNING | `last check unreadable; the next commit writes a new record` |
+| info | `off for this repository (gsg.llmScan=false)` |
+| WARNING | `gsg.llmScan of this repository cannot be read; set it to true or false` |
+
+Times are local. The last outcome and timeout are shown even while disabled if available. The outcome record contains
+classes and counts without paths, values or model text. Unreadable or invalid settings produce a settings warning with
+the repair command instead of machine-level state lines. These LLM lines do not change either command's exit status.
+Doctor lists repository-specific findings for [the repositories it checks](doctor.md#repository-discovery). If the machine
+locator finds Claude Code but the repository-specific lookup cannot find it, doctor warns
+`llm-scan: claude is not found when this repository's folders are excluded`.
+
+The missing-Claude warning is standing while the check is enabled and the locator cannot find Claude Code. Install Claude
+Code in a trusted location available to the locator, or turn off the check machine-wide with `git-secret-guard llm-scan disable`.
+A repository opt-out leaves the machine setting enabled.
 
 ## Maintainer notes
 
@@ -36,7 +160,7 @@ One deadline starts when the LLM step begins after the primary scanners return a
 from that point, including any remaining wait for the private context scanners. Staged extraction and primary scanning
 happen before the clock starts. The hook and runner use Bash's whole-second `$SECONDS`. The hook stops dispatch when it
 observes a backward reading and classifies unfinished work as a timeout. A forward jump can expire the deadline early.
-At most four jobs run at once. Chunk launch reserves two seconds before the deadline. The launcher records its PID
+Chunk launch reserves two seconds before the deadline. The launcher records its PID
 before starting the CLI. At the dispatch break, the worker checks whether any
 remaining jobs have completed before it stops their groups. Signal and EXIT cleanup passes the scanner, reminder and
 LLM groups to one shared stop and reap operation. The worker removes temporary files before updating stopped state.
@@ -46,11 +170,9 @@ On Windows, a chunk launcher waits outside the job directory until the worker re
 Each finished result is checked against its own chunk. The report sorts findings by raw path bytes, numeric line and rule.
 It suppresses repeated path, line, rule and value combinations and keeps a rejected exception annotation if any copy
 carried it. A lost capture after dispatch blocks the commit because the hook cannot establish the answer verdict.
-Outcome records use fixed classes and counts. The cooldown uses engine-provided reset epochs when the adapter has one,
-capped at 24 hours. The default is 30 minutes for quota or an all-timeout run, and five minutes for rate limiting,
-provider outages and network failures.
+See [commit outcomes](#limits-and-commit-outcomes) for cooldown policy.
 
-Each CLI adapter has its own section after the shared runner.
+See [Adding a CLI adapter](llm-cli-adapters.md) for the discovery and execution contract.
 
 ### The CLI runner
 
@@ -72,9 +194,7 @@ The order is fixed: deadline, a lost capture, start failure, the storage cap, ad
 duplicate keys, then extraction. The runner holds no policy (cooldowns, wording): the caller decides what each line means for the
 commit.
 
-- **Adapters** are called through `llm_run_call`, a plain `case` on registered names (`GSG_LLM_CLIS` in
-  `lib/core/llm-cli/registry.sh`). Each provides `version_ok BIN JOB REG`, `argv PROMPT SCHEMA` (fills `LLM_CLI_ARGV`), `env` (fills
-  `LLM_CLI_ENV_PASS` and `LLM_CLI_ENV_SET`), `classify OUT ERR RC` and `extract OUT ANSWER`.
+- **Adapters** implement the [execution contract](llm-cli-adapters.md).
 - **Process:** a launcher bash per job (`set -u`), its own process group through `proc_start_group` (on Windows, a tree
   `taskkill /T` ends). It appends its pid to `REG` before it starts the CLI, runs the CLI in a pipeline and waits; it never
   `exec`s, so a CLI wrapper that exits early leaves the tree root alive. A wrapper that exits while a child still holds its

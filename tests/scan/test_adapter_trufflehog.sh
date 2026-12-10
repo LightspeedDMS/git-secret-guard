@@ -34,7 +34,7 @@ test_invocation_uses_the_pinned_flags_on_the_scan_dir() {
     prepare flags
     run_adapter trufflehog "$SCAN" "$OUTD"
     assert_eq "$(head -n 1 "$SANDBOX/calls-flags")" \
-        "trufflehog filesystem $SCAN --results=verified,unverified,unknown --fail --fail-on-scan-errors --no-verification --no-update --json --no-color" flags
+        "trufflehog filesystem $SCAN --results=verified,unverified,unknown --fail --fail-on-scan-errors --no-verification --no-update --json --no-color --local-dev" flags
 }
 
 test_the_scanner_runs_with_a_dead_proxy_and_no_proxy_exemption() {

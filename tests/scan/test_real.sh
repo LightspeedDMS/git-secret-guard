@@ -202,6 +202,21 @@ test_real_trufflehog_a_pattern_match_is_one_match_row_without_any_proxy() {
     assert_empty "$(<"$out/trufflehog.errors")" "findings status is not an error"
 }
 
+# ^ external 3.99.2 runs under overseer without --local-dev; only overseer answers its sanity-check variable => the variable tells the two runs apart
+test_real_trufflehog_runs_without_overseer_whatever_its_probe_variable_says() {
+    need_real_tools
+    local scan="$SANDBOX/scan-tf-overseer" out="$SANDBOX/out-tf-overseer"
+    make_token_tree "$scan"
+    run_cap env OVERSEER_BIN_CHECK=gsg-probe "$REAL_TRUFFLEHOG" filesystem "$scan" --results=verified,unverified,unknown --fail --no-verification --no-update --json --no-color
+    if [ "$OUT" != gsg-probe ]; then
+        fail "trufflehog changed: overseer no longer answers its sanity check without --local-dev (3.99.2 does); find another way to tell the runs apart"
+    fi
+    set_env OVERSEER_BIN_CHECK=gsg-probe
+    run_adapter trufflehog "$scan" "$out"
+    assert_eq "$(<"$out/trufflehog.rows")" "$(printf 'trufflehog\tGithub\tmatch\tsrc/a.txt\t2')" "a direct run scans as usual"
+    assert_empty "$(<"$out/trufflehog.errors")" "a completed scan, no error"
+}
+
 # ^ invariant a fake credential the vendor would reject still blocks, with network access too => the scan never asks the vendor
 test_real_a_fake_credential_blocks_even_with_network_access() {
     need_real_tools

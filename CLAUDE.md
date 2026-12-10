@@ -104,8 +104,9 @@ This file is an index: each topic states what must not break and links the doc h
 
 - **Scanners** are pinned per version (trufflehog exit 0 needs `chunks >= 1`; betterleaks `--exit-code 42`, `WRN skipping` = error);
   **no verification:** trufflehog runs `--no-verification` and its `--results` must list `unverified` (else a silent pass), the result
-  label is always `match`, and both scanners run with the dead proxy of `scanner_dead_proxy_env` set only in their subshell:
-  [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). Our `aws-access-key-id`
+  label is always `match`, the hidden `--local-dev` stays (no overseer: one process, half the start-up; trufflehog exits 0 on
+  `SIGTERM`, so `timeout`'s 124 and the completion line keep it fail-closed), and both scanners run with the dead proxy of
+  `scanner_dead_proxy_env` set only in their subshell: [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). Our `aws-access-key-id`
   rule always runs, a second `--enable-rule` run when HEAD has a config that loads: [scan.md#limits](docs/scan.md#limits).
 - **PII rules:** `pii-*` rules in `lib/scan/betterleaks-rule.toml`, offline (Luhn and mod-97 are rule `filter` expressions, never the
   `validate` key); a HEAD `.gitleaks.toml` that loads turns them off; samples in tests and docs are built from fragments, never written as a literal,

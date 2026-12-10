@@ -56,13 +56,17 @@ scan_trufflehog() {
     # ^ why timeout --foreground, not plain timeout; plain timeout makes its own process group => the hook's group kill misses it
     # ^ see test:test_int_signal_stops_the_scanners_and_removes_the_private_temp_dir
 
+    # ^ why --local-dev, not the overseer wrapper; 3.99.2 overseer hashes and re-executes the binary => Go init twice, 1.29 vs 0.63 CPU-s per scan
+    # ^ external overseer also answers its own sanity-check variable and takes the timeout's SIGTERM as a restart signal
+    # ^ see test:test_real_trufflehog_runs_without_overseer_whatever_its_probe_variable_says
+
     # ^ why unverified in --results, not the old value; 3.99.2 still filters and every result is Verified=false, the old value returns nothing at rc 0
     # ^ security --no-verification => no credential is tested against a vendor; the dead proxy is the second line
     (
         scanner_dead_proxy_env || exit 1
         exec "$TIMEOUT_BIN" --foreground -k 5 "$SCAN_TIMEOUT_SECONDS" "$TRUFFLEHOG_BIN" filesystem "${dirs[@]}" \
             --results=verified,unverified,unknown --fail --fail-on-scan-errors --no-verification --no-update --json --no-color \
-            >"$results" 2>"$log"
+            --local-dev >"$results" 2>"$log"
     )
     rc=$?
 

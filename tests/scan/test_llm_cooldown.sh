@@ -35,7 +35,7 @@ test_a_cooldown_ending_on_another_day_shows_its_date_in_the_cooldown_line() {
     printf -v now '%(%s)T' -1
     end=$((now + 86000))
     llm_hook_begin && claude_standin_scenario clean && stage_file app.txt 'a row' || return 1
-    printf '%s\n' enabled=1 notice_rev=1 "cooldown.claude=$end quota" >"$state/llm-scan" || return 1
+    printf '%s\n' enabled=1 "notice_rev=$(notice_rev_current)" "cooldown.claude=$end quota" >"$state/llm-scan" || return 1
     commit_cap dated
     assert_rc 0 "a commit inside the cooldown passes"
     assert_contains "$ERR" "retrying after $(llm_hook_until "$end"), or now with git-secret-guard llm-scan enable" "the cooldown end with its date"

@@ -28,6 +28,7 @@ This file is an index: each topic states what must not break and links the doc h
   [install.md#the-one-line-install](docs/install.md#the-one-line-install); tests `tests/bootstrap/`.
 - Behaviour per area: [install.md](docs/install.md) (install, status, uninstall, git upgrade), [doctor.md](docs/doctor.md),
   [exemptions.md](docs/exemptions.md), [platforms.md](docs/platforms.md), [smartgit.md](docs/smartgit.md) (`lib/integrations/smartgit/`);
+  exemption recipes: [trufflehog](docs/exemptions-trufflehog.md), [betterleaks](docs/exemptions-betterleaks.md), [LLM](docs/exemptions-llm.md);
   rare oddities go into [rarities.md](docs/rarities.md), never into an issue.
 - Tests: `tests/run.sh [FOLDER|FILE...]`, one folder per `lib/` context like `lib/` (`tests/{core,scan,install,inspect,autoupdate,gitup,
   integrations/smartgit,integrations/desktop,platform,cli}`, a README in each), `tests/project/` for gates on the repository itself, and no

@@ -105,9 +105,9 @@ llm_scan_assets_ok() {
     for file in "$LLM_SCAN_PROMPT" "$LLM_SCAN_CATALOGUE" "$LLM_SCAN_SCHEMA"; do
         got="$(sha256sum <"$file")" || return 1
         case "${file##*/}:${got%% *}" in
-            llm-prompt.md:646e30ea15a29ef5d6e3c112a1d8797ef3f0e9f21a9851bb18e7634a65c9d7b0 | \
-            llm-rules.tsv:668f092a07a80d6cc0161f548393ff95f9ea8f9c91b98542d6f65dcf5297941f | \
-            llm-schema.json:7978660f7010e0d2ccc0c6d32222988d1875becc381c6a518138b6d9160bc17f) ;;
+            llm-prompt.md:5f4015df8497903322a44e363b846f36c4f4472340e1f2e90cfacf0d9efe0f41 | \
+            llm-rules.tsv:37eb90ccb897befbceefabcba4e416b82a35f8f3c88e61fed3eec17904ef1340 | \
+            llm-schema.json:18439ca6e2feb5153048afdd4d7b2c67e2bd125c0401cf11eb7c1a7ec5d5846d) ;;
             *) return 1 ;;
         esac
     done

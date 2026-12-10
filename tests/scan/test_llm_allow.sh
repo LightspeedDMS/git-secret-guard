@@ -54,7 +54,6 @@ CWE-540|host-path|0
 CWE-540|artifact-weakness-note|1
 CWE-615|artifact-weakness-note|0
 host-name|host-config|1
-conduct-unprofessional|conduct-unprofessional|0
 bogus|net-ip-address|1
 net-ip-address|bogus|1
 T1590|T1590.005|1'
@@ -557,7 +556,7 @@ la_catalogue() {
             "host-config${t}T1592.002${t}Software${t}settings-only" "id-email-role${t}T1589.002${t}Email Addresses${t}settings-only" \
             "host-path${t}CWE-540${t}Source Code Information${t}never" "id-person-name${t}T1589.003${t}Employee Names${t}never" \
             "id-email-personal${t}T1589.002${t}Email Addresses${t}never" "org-roles${t}T1591.004${t}Identify Roles${t}never" "id-account-name${t}T1589${t}Identity Information${t}never" \
-            "artifact-weakness-note${t}CWE-615${t}Source Code Comments${t}never" "conduct-unprofessional${t}conduct-unprofessional${t}Unprofessional content${t}never"
+            "artifact-weakness-note${t}CWE-615${t}Source Code Comments${t}never"
     } >"$f"
 }
 

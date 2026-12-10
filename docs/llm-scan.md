@@ -36,7 +36,8 @@ operational files. See [environment and login](#environment-and-login), [isolati
 
 [Install shows the notice](install.md#what-install-does). The first commit that would send data shows
 `git-secret-guard: new LLM check`, records the notice, and sends nothing. The next eligible commit can dispatch.
-The notice describes the transfer and both ways to turn the check off.
+The notice describes the transfer and both ways to turn the check off. A release that changes what is sent shows the
+notice once more, and that commit is not checked by the LLM step.
 
 ```bash
 git-secret-guard llm-scan enable
@@ -72,8 +73,13 @@ allow-file and CLI checks, any remaining wait for the context scan, and dispatch
 returned answers after it stops dispatch. A chunk closes after the row that reaches 100 KiB or 2,000 added rows. A continued ordinary hunk repeats up to three of its own preceding rows as context. Up to four chunks run at once. Rows larger than 256 KiB are withheld and identified as unchecked.
 At the deadline the hook stops active jobs and accounts for pending work. Findings returned before the deadline still block.
 Each commit costs the pattern scan's few seconds, mostly TruffleHog's start-up, plus the LLM step. In the benchmark of
-the shipped prompt (issue #133), a held-out commit took 8.6 to 9.7 s at the 95th percentile. The deadline bounds the
+the earlier prompt (issue #133), a held-out commit took 8.6 to 9.7 s at the 95th percentile. The deadline bounds the
 step: 60 s by default, 10 to 600 s with `llm-scan timeout`.
+
+The step does not report a bare security control setting, such as a disabled certificate check or an open firewall
+rule. It reports a written note that ties a security gap to the organization's systems, in a comment or in a prose string
+inside JSON or YAML. Owners in a CODEOWNERS file at one of the four standard paths are not reported either
+([built-ins](llm-allow.md#walkthrough)).
 
 An unavailable check normally lets the commit proceed with one warning, such as:
 
@@ -117,7 +123,8 @@ It treats HTTP 429 as rate limiting. See [engine health](#engine-health-limits-o
 A plan usage limit also says `rate limited` with the 5-minute cooldown, because Claude Code reports it with the same
 engine fields ([a known limit](rarities.md#claude-code-a-plan-usage-limit-reads-as-a-rate-limit)).
 
-Findings use the shipped rule catalogue and report paths, lines and rule names, with values kept private. Every block by
+Findings use the shipped rule catalogue and report paths, lines, rule IDs and codes, with values kept private. Below
+each finding, an indented line gives the rule's plain-language summary from the catalogue. Every block by
 the LLM check starts with the pattern scanners' [pass line](scan.md#how-it-works), so the output shows that the pattern
 scan ran and passed. Findings follow under a header naming their count and the CLI, indented, with the count line, a fixed
 "What to do" list and the `--no-verify` line. No line holds a value or text the model wrote:
@@ -125,8 +132,10 @@ scan ran and passed. Findings follow under a header naming their count and the C
 ```text
 git-secret-guard: scanned 1 file, 2 added lines (trufflehog <x.y.z>, betterleaks <x.y.z>): no findings, 1s
 git-secret-guard: 2 finding(s) from the LLM check (claude) in lines this commit adds:
-  src/settings.py:6  T1592 Gather Victim Host Information  hard-coded; move it to configuration
-  src/settings.py:9  T1590.005 IP Addresses  hard-coded; move it to configuration
+  src/settings.py:6  host-name (T1592)  hard-coded; move it to configuration
+    the name of a specific internal host, server, cluster or database instance
+  src/settings.py:9  net-ip-address (T1590.005)  hard-coded; move it to configuration
+    an IP address or CIDR block of the organization's own hosts or networks
   0 exceptions accepted, 0 findings dropped by allow entries or scope
 What to do:
   1. A real value: move it to configuration or to a file git ignores, and rotate it if it is a credential.
@@ -326,7 +335,8 @@ combined merge diff. See [LLM answer checker rarities](rarities.md#llm-answer-ch
   `paths`), line or name index, rule ID, value, and rejected bit (0 or 1). Use the value only to deduplicate.
 - `clean` holds decimal indices, one per line, for sent name rows with no finding or exception in the answer before filtering.
 - `counts` holds the keys `accepted`, `identity`, `organization`, `literal`, `star`, and `scope` as `key=decimal` lines.
-  A candidate contributes one count to the disposition that dropped it.
+  A candidate contributes one count to the disposition that dropped it. The built-in CODEOWNERS owner drop
+  (`llm_allow_builtin_owner`, checked against the sent row, no HEAD allow file needed) counts as `star`.
 
 **jq 1.6.** The filter refuses an answer holding a NUL byte with `explode | any(. == 0)`, never `contains("\u0000")`. Some jq
 1.6 builds, Ubuntu 22.04's `1.6-2.1ubuntu3.3` among them, compare strings as C strings: there `contains` and `inside` are true
@@ -339,7 +349,8 @@ around a generator swallows an error raised later in the pipeline. No shipped pr
 
 For reporting, call `llm_verdict_rules_load CATALOGUE` and `llm_verdict_mask_load PAYLOAD CLEAN_UNION`. The union contains the
 clean indices from completed chunks. Both loaders return 2 on local failure. Use `llm_verdict_display_path RAW_PATH` to set
-`REPLY` for warnings and `llm_verdict_report_line RAW_PATH LINE RULE REJECTED` to write a finding. The mask covers names in
+`REPLY` for warnings and `llm_verdict_report_line RAW_PATH LINE RULE REJECTED` to write a finding as two lines (the row, then the indented
+catalogue summary). The mask covers names in
 the manifest or the unscanned list until the completed chunks verify them clean. The caller merges, sorts and deduplicates
 the rows across chunks.
 

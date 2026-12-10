@@ -32,7 +32,7 @@ test_a_fresh_install_shows_and_records_the_notice_before_sending() {
     assert_rc 0 "first use"
     assert_contains "$ERR" 'git-secret-guard: new LLM check' "first use notice"
     assert_empty "$(ls -A -- "$CLAUDE_STANDIN_LOG")" "notice starts no CLI, including --version"
-    assert_contains "$(<"$LC_STATE/llm-scan")" 'notice_rev=1' "notice revision is saved"
+    assert_contains "$(<"$LC_STATE/llm-scan")" "notice_rev=$(notice_rev_current)" "notice revision is saved"
     assert_contains "$(<"$LC_STATE/llm-scan.last")" 'outcome=notice' "notice outcome is saved"
     stage_file app.txt 'later row' || return 1
     commit_cap after-notice
@@ -52,7 +52,7 @@ test_an_unclear_switch_passes_without_starting_the_engine() {
     commit_cap malformed
     assert_rc 0 "malformed settings"
     assert_contains "$ERR" 'WARNING: llm-scan settings unreadable or malformed; fix with git-secret-guard llm-scan enable or disable' "settings repair"
-    printf '%s\n' enabled=1 notice_rev=1 >"$state" && gitx config --local gsg.llmScan maybe && stage_file app.txt optout || return 1
+    printf '%s\n' enabled=1 "notice_rev=$(notice_rev_current)" >"$state" && gitx config --local gsg.llmScan maybe && stage_file app.txt optout || return 1
     commit_cap unclear-optout
     assert_rc 0 "non-boolean opt-out"
     assert_contains "$ERR" 'WARNING: cannot read git config --local gsg.llmScan as a boolean' "opt-out repair"
@@ -77,7 +77,7 @@ SH
     commit_cap notice-race
     assert_rc 0 "notice and disable"
     assert_contains "$(<"$state")" 'enabled=0' "notice claim preserves the concurrent disable"
-    assert_contains "$(<"$state")" 'notice_rev=1' "notice claim persists its revision"
+    assert_contains "$(<"$state")" "notice_rev=$(notice_rev_current)" "notice claim persists its revision"
     assert_empty "$(ls -A -- "$CLAUDE_STANDIN_LOG")" "neither the probe nor a chunk ran"
 }
 
@@ -88,7 +88,7 @@ test_three_commits_share_a_cooldown_and_enable_clears_it() {
     printf -v reset '%(%s)T' -1
     reset=$((reset + 2400))
     until="$(llm_hook_until "$reset")"
-    printf 'notice_rev=1\n' >"$LC_STATE/llm-scan" || return 1
+    printf 'notice_rev=%s\n' "$(notice_rev_current)" >"$LC_STATE/llm-scan" || return 1
     set_env "LLM_TEST_RESET=$reset"
     set_env "LLM_TEST_LOCATOR_LOG=$log"
     settings="$LC_DATA/settings"
@@ -142,7 +142,7 @@ test_a_malformed_or_far_future_cooldown_does_not_prevent_dispatch() {
     llm_hook_begin || return 1
     printf -v now '%(%s)T' -1
     for cooling in malformed "$((now + 90000)) quota"; do
-        printf '%s\n' enabled=1 notice_rev=1 "cooldown.claude=$cooling" >"$state" &&
+        printf '%s\n' enabled=1 "notice_rev=$(notice_rev_current)" "cooldown.claude=$cooling" >"$state" &&
             claude_standin_scenario clean && stage_file app.txt "$cooling" || return 1
         commit_cap invalid-cooldown
         assert_rc 0 "invalid cooldown"
@@ -308,7 +308,7 @@ test_an_empty_new_file_has_a_citable_name_and_is_masked_on_a_finding() {
     llm_hook_begin && claude_standin_scenario findings && touch -- "$private_path" && gitx add -- "$private_path" || return 1
     commit_cap names
     assert_rc 1 "the name itself is citable"
-    assert_contains "$ERR" 'new file 1:1  T1592' "masked name"
+    assert_contains "$ERR" 'new file 1:1  host-name (T1592)' "masked name"
     no_leak "$private_path"
 }
 
@@ -318,7 +318,7 @@ test_a_flagged_value_is_absent_from_the_report() {
     llm_hook_begin && claude_standin_scenario findings && llm_hook_base app.txt old && stage_file app.txt "endpoint $value" || return 1
     commit_cap findings
     assert_rc 1 findings
-    assert_contains "$ERR" 'app.txt:1  T1592 Gather Victim Host Information  hard-coded; move it to configuration' "catalogue report"
+    assert_contains "$ERR" 'app.txt:1  host-name (T1592)  hard-coded; move it to configuration' "catalogue report"
     assert_eq "$(printf '%s\n' "$ERR" | grep -c 'exceptions accepted, .* findings dropped')" 1 "one count line"
     no_leak "$value"
     assert_contains "$(<"$record")" 'outcome=findings' "findings outcome"
@@ -473,7 +473,7 @@ test_finished_chunks_report_sorted_findings_in_one_report() {
     commit_cap large
     assert_rc 1 "chunk findings block"
     assert_eq "$(llm_hook_starts)" 6 "five rows and one names chunk"
-    names="$(printf '%s\n' "$ERR" | awk '/T1592/ { sub(/  T1592.*/, ""); print }')"
+    names="$(printf '%s\n' "$ERR" | awk '/T1592/ { sub(/  host-name .*/, ""); print }')"
     assert_eq "$names" $'  new file 1:1\n  new file 1:1\n  file-2.txt:1\n  file-3.txt:1\n  file-4.txt:1\n  file-5.txt:1' "bytewise order, with the flagged name masked"
     assert_eq "$(printf '%s\n' "$ERR" | grep -c 'exceptions accepted, .* findings dropped')" 1 "one merged count line"
 }
@@ -494,7 +494,7 @@ test_deadline_stops_four_jobs_and_names_work_that_never_started() {
     local state="$SANDBOX/home/.local/state/git-secret-guard" first deadline before after
     deadline="$(llm_hook_deadline_seconds)" || return 1
     llm_hook_begin && claude_standin_scenario clean delay=90 && llm_hook_large 5 || return 1
-    printf '%s\n' enabled=1 notice_rev=1 "timeout=$deadline" >"$state/llm-scan" || return 1
+    printf '%s\n' enabled=1 "notice_rev=$(notice_rev_current)" "timeout=$deadline" >"$state/llm-scan" || return 1
     printf -v before '%(%s)T' -1
     commit_cap deadline
     printf -v after '%(%s)T' -1
@@ -597,7 +597,7 @@ test_a_staged_allow_entry_does_not_filter_the_same_commit() {
         stage_file app.txt "endpoint $value" || return 1
     commit_cap staged-allow
     assert_rc 1 "staged allow entry cannot mute its own commit"
-    assert_contains "$ERR" 'app.txt:1  T1592' "the staged line is reported"
+    assert_contains "$ERR" 'app.txt:1  host-name (T1592)' "the staged line is reported"
     no_leak "$value"
 }
 
@@ -644,7 +644,7 @@ test_rate_limit_and_provider_unavailability_warn_once() {
                 use_stubs 'llm_cli_claude_classify() { printf "unavailable network\n"; }' || return 1
                 mode=clean ;;
         esac
-        printf '%s\n' enabled=1 notice_rev=1 >"$state/llm-scan" &&
+        printf '%s\n' enabled=1 "notice_rev=$(notice_rev_current)" >"$state/llm-scan" &&
             claude_standin_scenario "$mode" delay=0 && stage_file app.txt "sample $mode" || return 1
         printf -v before '%(%s)T' -1
         commit_cap "$mode"
@@ -669,7 +669,7 @@ test_a_finding_before_the_deadline_still_blocks() {
     mkdir -p -- "$SANDBOX/delayed-home/.gsg-claude-standin" &&
         printf '%s\n' mode=clean delay=90 "log_dir=$CLAUDE_STANDIN_LOG" >"$SANDBOX/delayed-home/.gsg-claude-standin/scenario" &&
         mv -- "$wrapper" "$real" &&
-        printf '%s\n' enabled=1 notice_rev=1 "timeout=$deadline" >"$state/llm-scan" || return 1
+        printf '%s\n' enabled=1 "notice_rev=$(notice_rev_current)" "timeout=$deadline" >"$state/llm-scan" || return 1
     {
         printf '#!%s\nrunner=%q\nstandin=%q\ndelayed=%q\n' "$TEST_RECORDED_BASH" "$TEST_RECORDED_BASH" "$real" "$SANDBOX/delayed-home"
         cat <<'SH'
@@ -682,7 +682,7 @@ SH
     } >"$wrapper" && chmod 755 "$wrapper" || return 1
     commit_cap finding-before-deadline
     assert_rc 1 "a verified result still blocks"
-    assert_contains "$ERR" 'new file 1:1  T1592' "finding survived deadline"
+    assert_contains "$ERR" 'new file 1:1  host-name (T1592)' "finding survived deadline"
     assert_contains "$ERR" "WARNING: LLM check skipped (claude: no answer within $deadline s)" "remaining work is named"
     assert_contains "$ERR" 'new file 5' "unfinished name is masked"
     llm_hook_no_children
@@ -781,7 +781,7 @@ test_missing_and_refused_clis_warn_without_dispatch() {
     assert_contains "$(<"$state/llm-scan.last")" $'outcome=cooldown\ncause=not-installed' "cooldown record"
     assert_empty "$(<"$log")" "the cooldown skips the locator"
     # ^ why reset the settings, not keep them; the not-installed cooldown (decision 2026-12-09) skips the locator => no refusal is reached
-    printf '%s\n' enabled=1 notice_rev=1 >"$state/llm-scan" &&
+    printf '%s\n' enabled=1 "notice_rev=$(notice_rev_current)" >"$state/llm-scan" &&
         mkdir -- "$CLAUDE_STANDIN_DIR/claude-fixture-only" && stage_file app.txt again || return 1
     commit_cap refused
     assert_rc 0 refused
@@ -790,7 +790,7 @@ test_missing_and_refused_clis_warn_without_dispatch() {
     assert_eq "$(llm_hook_starts)" 0 "there was no dispatch"
     # shellcheck disable=SC2016 # expanded by the hook's settings
     local saveless='mktemp() { if [ "${FUNCNAME[1]:-}" = llm_settings_write ]; then return 1; fi; command mktemp "$@"; }'
-    printf '%s\n' enabled=1 notice_rev=1 >"$state/llm-scan" && rmdir -- "$CLAUDE_STANDIN_DIR/claude-fixture-only" &&
+    printf '%s\n' enabled=1 "notice_rev=$(notice_rev_current)" >"$state/llm-scan" && rmdir -- "$CLAUDE_STANDIN_DIR/claude-fixture-only" &&
         use_stubs "$descriptor"$'\n'"$saveless" && stage_file app.txt unsaved || return 1
     commit_cap unsaved
     assert_rc 0 unsaved
@@ -846,7 +846,7 @@ SH
 )" && use_stubs "$settings" || return 1
     commit_cap deadline-edge
     assert_rc 1 "the completed finding blocks at the deadline break"
-    assert_contains "$ERR" 'app.txt:1  T1592' "completion status was visible on the last tick"
+    assert_contains "$ERR" 'app.txt:1  host-name (T1592)' "completion status was visible on the last tick"
     assert_not_contains "$ERR" 'LLM check skipped' "finished job is not timed out"
 }
 

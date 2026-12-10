@@ -1,25 +1,24 @@
-rule_id	code	name	scope
-net-internal-domain	T1590.002	DNS	settings-only
-net-ip-address	T1590.005	IP Addresses	settings-only
-net-topology	T1590.004	Network Topology	settings-only
-net-trust-dependency	T1590.003	Network Trust Dependencies	settings-only
-net-security-control	T1590.006	Network Security Appliances	settings-only
-cloud-identifier	T1590	Gather Victim Network Information	settings-only
-internal-url	CWE-540	Sensitive Information in Source Code	settings-only
-host-name	T1592	Gather Victim Host Information	settings-only
-host-config	T1592.002	Software	settings-only
-id-email-role	T1589.002	Email Addresses	settings-only
-org-codename	T1591	Gather Victim Org Information	settings-only
-org-tempo	T1591.003	Identify Business Tempo	settings-only
-host-path	CWE-540	Sensitive Information in Source Code	never
-id-person-name	T1589.003	Employee Names	never
-id-email-personal	T1589.002	Email Addresses	never
-id-account-name	T1589	Gather Victim Identity Information	never
-org-roles	T1591.004	Identify Roles	never
-org-relationships	T1591.002	Business Relationships	never
-org-location	T1591.001	Determine Physical Locations	never
-cloud-secret-reference	CWE-540	Sensitive Information in Source Code	never
-artifact-pasted-output	CWE-540	Sensitive Information in Source Code	never
-artifact-weakness-note	CWE-615	Sensitive Information in Source Code Comments	never
-pii-linkable	CWE-359	Exposure of Private Personal Information	never
-conduct-unprofessional	conduct-unprofessional	Unprofessional content	never
+rule_id	code	name	scope	summary
+net-internal-domain	T1590.002	DNS	settings-only	an internal DNS name, zone or domain of the organization
+net-ip-address	T1590.005	IP Addresses	settings-only	an IP address or CIDR block of the organization's own hosts or networks
+net-topology	T1590.004	Network Topology	settings-only	the layout of the internal network (subnets, VLANs, routes between segments)
+net-trust-dependency	T1590.003	Network Trust Dependencies	settings-only	a trust between networks or accounts (partner tunnel, domain trust, cross-account role)
+net-security-control	T1590.006	Network Security Appliances	settings-only	a named security appliance or its placement, or a note revealing a gap in inspection
+cloud-identifier	T1590	Gather Victim Network Information	settings-only	an ID of the organization's cloud estate (account, subscription, VPC or resource)
+internal-url	CWE-540	Sensitive Information in Source Code	settings-only	a URL of an internal service (wiki, ticket system, dashboard, admin panel, API)
+host-name	T1592	Gather Victim Host Information	settings-only	the name of a specific internal host, server, cluster or database instance
+host-config	T1592.002	Software	settings-only	the software, version or patch state of a named internal host
+id-email-role	T1589.002	Email Addresses	settings-only	an internal team or role mailbox of the organization
+org-codename	T1591	Gather Victim Org Information	settings-only	an unannounced internal project, product or initiative codename
+org-tempo	T1591.003	Identify Business Tempo	settings-only	the organization's operating rhythm (change freezes, batch windows, staffing gaps)
+host-path	CWE-540	Sensitive Information in Source Code	never	an absolute path naming a person's home folder or the organization's server layout
+id-person-name	T1589.003	Employee Names	never	a person's name together with access or internal arrangements it reveals
+id-email-personal	T1589.002	Email Addresses	never	a person's email address
+id-account-name	T1589	Gather Victim Identity Information	never	a login, user name, service account or IAM principal of the organization
+org-roles	T1591.004	Identify Roles	never	who holds a privileged or key role, or how internal approval works
+org-relationships	T1591.002	Business Relationships	never	a non-public supplier, partner or customer relationship
+org-location	T1591.001	Determine Physical Locations	never	a non-public physical site, server room, rack or address
+cloud-secret-reference	CWE-540	Sensitive Information in Source Code	never	where a secret is stored (secret ARN, vault path, key ID)
+artifact-pasted-output	CWE-540	Sensitive Information in Source Code	never	pasted terminal output, shell prompt or log from an internal system
+artifact-weakness-note	CWE-615	Sensitive Information in Source Code Comments	never	a written note revealing an open security gap in the organization's systems
+pii-linkable	CWE-359	Exposure of Private Personal Information	never	private information about a real person (address, birth date, health, salary)

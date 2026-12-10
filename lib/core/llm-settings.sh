@@ -6,7 +6,7 @@ if ! declare -p GSG_LLM_CLIS >/dev/null 2>&1 || ! declare -F gsg_re >/dev/null; 
 fi
 
 # ^ invariant raised only when what is sent changes, never with a release; install and the hook compare the file's notice_rev with it
-GSG_LLM_NOTICE_REV=1
+GSG_LLM_NOTICE_REV=2
 GSG_LLM_TIMEOUT_MIN=10
 GSG_LLM_TIMEOUT_MAX=600
 GSG_LLM_TIMEOUT_DEFAULT=60

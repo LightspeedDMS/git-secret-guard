@@ -76,10 +76,15 @@ Each commit costs the pattern scan's few seconds, mostly TruffleHog's start-up, 
 the earlier prompt (issue #133), a held-out commit took 8.6 to 9.7 s at the 95th percentile. The deadline bounds the
 step: 60 s by default, 10 to 600 s with `llm-scan timeout`.
 
+The model reports a value only when it is real and specific to the organization, not public, and useful to an attacker or
+harmful to a person ([`lib/scan/llm-prompt.md`](../lib/scan/llm-prompt.md)). When it is unsure of any of the three, it
+leaves the value out. A name, handle or address that only says who wrote, owns, maintains or reviews the code is not reported,
+so ownership files such as `CODEOWNERS` normally pass. An allow entry covers a model finding there
+([ownership files](exemptions-llm.md#ownership-and-attribution-files)).
+
 The step does not report a bare security control setting, such as a disabled certificate check or an open firewall
 rule. It reports a written note that ties a security gap to the organization's systems, in a comment or in a prose string
-inside JSON or YAML. Owners in a CODEOWNERS file at one of the four standard paths are not reported either
-([built-ins](llm-allow.md#walkthrough)).
+inside JSON or YAML.
 
 An unavailable check normally lets the commit proceed with one warning, such as:
 
@@ -335,8 +340,7 @@ combined merge diff. See [LLM answer checker rarities](rarities.md#llm-answer-ch
   `paths`), line or name index, rule ID, value, and rejected bit (0 or 1). Use the value only to deduplicate.
 - `clean` holds decimal indices, one per line, for sent name rows with no finding or exception in the answer before filtering.
 - `counts` holds the keys `accepted`, `identity`, `organization`, `literal`, `star`, and `scope` as `key=decimal` lines.
-  A candidate contributes one count to the disposition that dropped it. The built-in CODEOWNERS owner drop
-  (`llm_allow_builtin_owner`, checked against the sent row, no HEAD allow file needed) counts as `star`.
+  A candidate contributes one count to the disposition that dropped it.
 
 **jq 1.6.** The filter refuses an answer holding a NUL byte with `explode | any(. == 0)`, never `contains("\u0000")`. Some jq
 1.6 builds, Ubuntu 22.04's `1.6-2.1ubuntu3.3` among them, compare strings as C strings: there `contains` and `inside` are true

@@ -278,56 +278,30 @@ test_verdict_filters_full_identity_fields_when_git_email_is_empty() {
     cmp -s "$LV_WORK/result/findings" "$LV_WORK/expected" || fail "only the unrelated name remains"
 }
 
-# ^ invariant LV_OWNERS rows = path|row...; each file of the CODEOWNERS case and the rows it adds, line 1 first
-LV_OWNERS='CODEOWNERS|/infra/ @example-owner @example-org/platform example.owner@example.test|# owners Example Person example.person@example.test|/docs/ @example-docs # ask Example Person|/example-owner/ @x-team|[Broken section @example-owner
-.gitlab/CODEOWNERS|[Example Section][2] @example-group/sub-team
-.github/CODEOWNERS|* @example-owner
-docs/CODEOWNERS|* team@example.test
-sub/CODEOWNERS|* @example-owner
-.github/codeowners|* @example-owner'
+# ^ invariant LV_OWNERS rows = path|row...; a CODEOWNERS owner row gets no code exemption (#149), only the prompt and an allow entry
+LV_OWNERS='CODEOWNERS|/infra/ @example-owner @example-org/platform example.owner@example.test
+.github/CODEOWNERS|* @example-owner'
 
-# ^ invariant LV_OWNER_CASES rows = file|line|rule|value|drop or keep; 8 drops
-LV_OWNER_CASES='CODEOWNERS|1|id-account-name|@example-owner|drop
-CODEOWNERS|1|id-account-name|example-owner|drop
-CODEOWNERS|1|id-account-name|@example-org/platform|drop
-CODEOWNERS|1|id-email-personal|example.owner@example.test|drop
-CODEOWNERS|1|org-roles|@example-owner|keep
-CODEOWNERS|1|id-account-name|/infra/|keep
-CODEOWNERS|2|id-person-name|Example Person|keep
-CODEOWNERS|2|id-email-personal|example.person@example.test|keep
-CODEOWNERS|3|id-account-name|@example-docs|drop
-CODEOWNERS|3|id-person-name|Example Person|keep
-CODEOWNERS|4|id-account-name|example-owner|keep
-CODEOWNERS|5|id-account-name|@example-owner|keep
-.gitlab/CODEOWNERS|1|id-account-name|@example-group/sub-team|drop
-.gitlab/CODEOWNERS|1|id-person-name|Example Section|keep
-.github/CODEOWNERS|1|id-person-name|@example-owner|drop
-docs/CODEOWNERS|1|id-email-role|team@example.test|drop
-sub/CODEOWNERS|1|id-account-name|@example-owner|keep
-.github/codeowners|1|id-account-name|@example-owner|keep
-:paths|1|id-person-name|CODEOWNERS|keep'
+# ^ invariant LV_OWNER_CASES rows = file|line|rule|value; each one stays a finding
+LV_OWNER_CASES='CODEOWNERS|1|id-account-name|@example-owner
+CODEOWNERS|1|id-account-name|@example-org/platform
+CODEOWNERS|1|id-email-personal|example.owner@example.test
+.github/CODEOWNERS|1|id-person-name|@example-owner'
 
-test_verdict_drops_identity_rules_only_on_owner_tokens_of_root_codeowners_files() {
+test_verdict_keeps_model_findings_on_codeowners_owner_rows() {
     LV_WORK="$SANDBOX/${FUNCNAME[0]}"
-    local spec text n file line rule value expected sep='' kind row
+    local spec file line rule value kind row rejected sep=''
     local -a parts=()
     mkdir -p -- "$LV_WORK/payload" || return 1
     while IFS= read -r spec; do
         IFS='|' read -r -a parts <<<"$spec"
-        n=0
         printf '%s\0' file "${parts[0]}" "${parts[0]}" >>"$LV_WORK/payload/manifest" &&
-            printf '%s\n' "=== ${parts[0]}  [code]" "@@ -0,0 +1,$((${#parts[@]} - 1)) @@" >>"$LV_WORK/payload/body.1" || return 1
-        for text in "${parts[@]:1}"; do
-            n=$((n + 1))
-            printf '%5d  +  %s\n' "$n" "$text" >>"$LV_WORK/payload/body.1" || return 1
-        done
+            printf '%s\n' "=== ${parts[0]}  [code]" '@@ -0,0 +1 @@' "    1  +  ${parts[1]}" >>"$LV_WORK/payload/body.1" || return 1
     done <<<"$LV_OWNERS"
-    printf '%s\0' path 1 CODEOWNERS >>"$LV_WORK/payload/manifest" &&
-        printf '%s\n' '=== :paths  [code]' '    1  +  CODEOWNERS' >>"$LV_WORK/payload/body.1" || return 1
     {
         printf '{"findings":['
-        while IFS='|' read -r file line rule value expected; do
-            if [ "$expected" = keep ]; then printf '%s:%s:%s:%s\n' "$file" "$line" "$rule" "$value" >&3 || return 1; fi
+        while IFS='|' read -r file line rule value; do
+            printf '%s:%s:%s:%s\n' "$file" "$line" "$rule" "$value" >&3 || return 1
             printf '%s{"file":"%s","line":%s,"rule":"%s","value":"%s"}' "$sep" "$file" "$line" "$rule" "$value" || return 1
             sep=,
         done <<<"$LV_OWNER_CASES"
@@ -335,16 +309,15 @@ test_verdict_drops_identity_rules_only_on_owner_tokens_of_root_codeowners_files(
     } >"$LV_WORK/answer" 3>"$LV_WORK/expected" || return 1
     lv_run
     assert_rc 0 "owner findings cite real rows"
-    assert_empty "$OUT$ERR" "the built-in drop is silent"
+    assert_empty "$OUT$ERR" "the verdict is silent"
     [ -f "$LV_WORK/result/findings" ] || return 1
     while IFS= read -r -d '' file && IFS= read -r -d '' kind && IFS= read -r -d '' row &&
-        IFS= read -r -d '' rule && IFS= read -r -d '' value && IFS= read -r -d '' expected; do
-        if [ "$kind" = paths ]; then file=:paths; fi
+        IFS= read -r -d '' rule && IFS= read -r -d '' value && IFS= read -r -d '' rejected; do
         printf '%s:%s:%s:%s\n' "$file" "$row" "$rule" "$value" || return 1
     done <"$LV_WORK/result/findings" >"$LV_WORK/actual"
     assert_eq "$(LC_ALL=C sort "$LV_WORK/actual")" "$(LC_ALL=C sort "$LV_WORK/expected")" \
-        "only identity findings on owner tokens of owner rows in the four root files are dropped, without any allow file"
-    assert_contains "$(<"$LV_WORK/result/counts")" 'star=8' "each drop counts as an allow entry"
+        "every finding on a CODEOWNERS owner row is kept; no code drops it without an allow entry"
+    assert_contains "$(<"$LV_WORK/result/counts")" 'star=0' "nothing counts as an allow entry"
 }
 
 test_verdict_reports_only_catalogue_text_and_masks_unverified_names() {
@@ -373,7 +346,7 @@ test_verdict_reports_only_catalogue_text_and_masks_unverified_names() {
     assert_eq "$OUT" "$(printf '%s\n' \
         'new file 1:1  host-name (T1592)  hard-coded; move it to configuration  exception rejected' "$host" \
         "$clean:1  host-path (CWE-540)  must not be in a repository" \
-        "  an absolute path naming a person's home folder or the organization's server layout" \
+        "  an absolute path naming a person's home folder or an internal machine or share" \
         'new file 2:2  host-name (T1592)  hard-coded; move it to configuration' "$host" \
         'new file 3:3  host-name (T1592)  hard-coded; move it to configuration' "$host" \
         'new file 5:5  host-name (T1592)  hard-coded; move it to configuration' "$host")" "fixed C1 text and aliases"

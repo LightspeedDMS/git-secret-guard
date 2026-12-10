@@ -8,7 +8,6 @@
 
 # ^ invariant lookups = is_settings PATH, builtin_skip PATH, is_skipped PATH, rule_covers FIELD RULE, drop_star PATH KIND RULE, org_drop RULE VALUE
 # ^ invariant lookups = drop_literal PATH KIND VALUE ROW, desc_verify LINE PATH KIND RULE, llm_glob_match GLOB PATH KIND, descriptions_header prints
-# ^ invariant lookups = builtin_owner PATH KIND RULE CODE VALUE ROW; rc 2 = a regex cannot compile
 
 GSG_LLM_ALLOW_FILE=.sensitive-info-allow
 GSG_LLM_ALLOW_MAX_LINES=1000
@@ -17,9 +16,6 @@ GSG_LLM_ALLOW_HEADER_MAX=16384
 # ^ invariant every settings and skip pattern is written **/<pattern> => it applies at any depth; the lists are the one copy of C2
 GSG_LLM_BUILTIN_SETTINGS=('**/*.tfvars' '**/*.auto.tfvars' '**/*.tfvars.json' '**/values*.yaml' '**/values*.yml' '**/global.yaml' '**/configs/**' '**/overlays/*/**')
 GSG_LLM_BUILTIN_SKIP=('**/package-lock.json' '**/yarn.lock' '**/pnpm-lock.yaml' '**/go.sum' '**/Cargo.lock' '**/poetry.lock' '**/Gemfile.lock' '**/composer.lock' '**/*.min.js' '**/*.min.css')
-# ^ invariant owner files = exact root paths compared byte for byte, never globs; see doc:llm-allow.md#walkthrough; #145
-GSG_LLM_BUILTIN_OWNERS=(CODEOWNERS .github/CODEOWNERS .gitlab/CODEOWNERS docs/CODEOWNERS)
-GSG_LLM_BUILTIN_OWNERS_FIELD=T1589
 # ^ invariant a retired rule id or code is a known field => an old entry parses; _la_allow_value never stores it, it allows nothing
 GSG_LLM_RETIRED_RULES=(conduct-unprofessional)
 
@@ -588,60 +584,6 @@ llm_allow_drop_star() {
     for ((i = 0; i < ${#LLM_ALLOW_A_KIND[@]}; i++)); do
         if [ "${LLM_ALLOW_A_KIND[i]}" != star ]; then continue; fi
         if llm_allow_rule_covers "${LLM_ALLOW_A_FIELD[i]}" "$3" && llm_glob_match "${LLM_ALLOW_A_GLOB[i]}" "$1" "$2"; then return 0; fi
-    done
-    return 1
-}
-
-# ^ invariant _la_owner_tokens ROW sets LLM_ALLOW_OWNERS = words after the path pattern or a GitLab section header, up to an inline #
-# ^ invariant rc 1 = blank, comment or malformed section row; 2 = the regex cannot compile; each pass shortens rest => the loop ends
-_la_owner_tokens() {
-    local LC_ALL=C rest="$1" word rc
-    local section='^\^?\[[^]]+\](\[[1-9][0-9]*\])?([[:blank:]]|$)'
-    LLM_ALLOW_OWNERS=()
-    rest="${rest#"${rest%%[![:blank:]]*}"}"
-    case "$rest" in '' | '#'*) return 1 ;; esac
-    gsg_re "$rest" "$section"
-    rc=$?
-    if [ "$rc" -eq 0 ]; then
-        rest="${rest:${#BASH_REMATCH[0]}}"
-    elif [ "$rc" -eq 1 ]; then
-        case "$rest" in '['* | '^['*) return 1 ;; esac
-        word="${rest%%[[:blank:]]*}"
-        rest="${rest:${#word}}"
-    else
-        return 2
-    fi
-    while :; do
-        rest="${rest#"${rest%%[![:blank:]]*}"}"
-        if [ -z "$rest" ]; then break; fi
-        word="${rest%%[[:blank:]]*}"
-        rest="${rest:${#word}}"
-        if [[ $word == '#'* ]]; then break; fi
-        LLM_ALLOW_OWNERS+=("$word")
-    done
-}
-
-# ^ invariant _la_owner_shape WORD rc 0 = @handle, @org/team, @group/subgroup or an email address; 2 = the regex cannot compile
-_la_owner_shape() {
-    local LC_ALL=C rc
-    gsg_re "$1" '^@[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
-    rc=$?
-    if [ "$rc" -ne 1 ]; then return "$rc"; fi
-    gsg_re "$1" '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'
-}
-
-# ^ invariant llm_allow_builtin_owner PATH KIND RULE CODE VALUE ROW rc 0 = drop, 1 = keep, 2 = a regex cannot compile; ROW = the sent row
-# ^ security VALUE or @VALUE must equal an owner-shaped word of ROW => the model's word alone never drops a finding
-llm_allow_builtin_owner() {
-    local path="$1" kind="$2" rule="$3" code="$4" value="$5" row="$6" word rc
-    [ "$kind" = file ] && [ -n "$value" ] || return 1
-    _la_is "$path" "${GSG_LLM_BUILTIN_OWNERS[@]}" && _la_field_covers "$GSG_LLM_BUILTIN_OWNERS_FIELD" "$rule" "$code" || return 1
-    _la_owner_tokens "$row" || return "$?"
-    for word in "${LLM_ALLOW_OWNERS[@]}"; do
-        if [ "$value" != "$word" ] && [ "@$value" != "$word" ]; then continue; fi
-        _la_owner_shape "$word"
-        rc=$?
-        if [ "$rc" -ne 1 ]; then return "$rc"; fi
     done
     return 1
 }

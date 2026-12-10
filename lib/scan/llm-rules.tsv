@@ -11,7 +11,7 @@ host-config	T1592.002	Software	settings-only	the software, version or patch stat
 id-email-role	T1589.002	Email Addresses	settings-only	an internal team or role mailbox of the organization
 org-codename	T1591	Gather Victim Org Information	settings-only	an unannounced internal project, product or initiative codename
 org-tempo	T1591.003	Identify Business Tempo	settings-only	the organization's operating rhythm (change freezes, batch windows, staffing gaps)
-host-path	CWE-540	Sensitive Information in Source Code	never	an absolute path naming a person's home folder or the organization's server layout
+host-path	CWE-540	Sensitive Information in Source Code	never	an absolute path naming a person's home folder or an internal machine or share
 id-person-name	T1589.003	Employee Names	never	a person's name together with access or internal arrangements it reveals
 id-email-personal	T1589.002	Email Addresses	never	a person's email address
 id-account-name	T1589	Gather Victim Identity Information	never	a login, user name, service account or IAM principal of the organization

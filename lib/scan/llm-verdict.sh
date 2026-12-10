@@ -214,7 +214,7 @@ _llm_verdict_collect() (
     local payload="$1" chunk="$2" out="$3" catalogue="$4" LC_ALL=C
     local -A wired_files=() new_names=() added=() name_rows=() dispositions=()
     local -a wire_rows=() raw_rows=() kind_rows=() coordinates=()
-    local file="" coordinate rule value claim allow_line accepted row_id raw kind key rest rejected owner accepted_count=0
+    local file="" coordinate rule value claim allow_line accepted row_id raw kind key rest rejected accepted_count=0
     local identity_count=0 organization_count=0 literal_count=0 star_count=0 scope_count=0
     shopt -u nocasematch || return 2
     llm_verdict_rules_load "$catalogue" &&
@@ -251,16 +251,13 @@ _llm_verdict_collect() (
         rule="${rest%%:*}" value="${rest#*:}"
         raw="${raw_rows[row_id]}" kind="${kind_rows[row_id]}"
         [ -n "${LLM_VERDICT_SCOPE[$rule]:-}" ] || return 2
-        owner=0
-        llm_allow_builtin_owner "$raw" "$kind" "$rule" "${LLM_VERDICT_CODE[$rule]}" "$value" "${wire_rows[row_id]}" || owner=$?
-        [ "$owner" -le 1 ] || return 2
         if _llm_verdict_identity_drop "$rule" "$value"; then
             identity_count=$((identity_count + 1))
         elif llm_allow_org_drop "$rule" "$value"; then
             organization_count=$((organization_count + 1))
         elif llm_allow_drop_literal "$raw" "$kind" "$value" "${wire_rows[row_id]}"; then
             literal_count=$((literal_count + 1))
-        elif llm_allow_drop_star "$raw" "$kind" "$rule" || [ "$owner" -eq 0 ]; then
+        elif llm_allow_drop_star "$raw" "$kind" "$rule"; then
             star_count=$((star_count + 1))
         elif [ "$kind" = file ] && [ "${LLM_VERDICT_SCOPE[$rule]}" = settings-only ] && llm_allow_is_settings "$raw"; then
             scope_count=$((scope_count + 1))

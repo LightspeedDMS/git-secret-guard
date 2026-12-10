@@ -27,5 +27,6 @@ def records:
 
 ($catalogue | split("\n")[1:] | map(select(length > 0) | split("\t")[0])) as $rules
 | if ($rules | length) == 0 then error("empty rule catalogue") else . end
-| if contains("\u0000") then null else try fromjson catch null end
+# ^ hazard contains("\u0000") => true for every string on Ubuntu 22.04 jq 1.6; #143; test:test_no_jq_program_of_the_hook_calls_contains_or_inside
+| if (explode | any(. == 0)) then null else try fromjson catch null end
 | if answer($rules) and [tostream] == $events then records else "" | halt_error(10) end

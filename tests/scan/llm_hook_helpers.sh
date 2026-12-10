@@ -2,7 +2,7 @@
 # ^ invariant sourced after tests/support/lib.sh and tests/support/claude_standin.sh by test_llm_hook.sh, test_llm_cooldown.sh and test_llm_block_output.sh
 
 llm_hook_begin() {
-    new_repo "llm-hook-$RANDOM" && claude_standin_install || return 1
+    fresh_repo llm-hook && claude_standin_install || return 1
     local state="$SANDBOX/home/.local/state/git-secret-guard"
     mkdir -p -- "$state" || return 1
     printf '%s\n' enabled=1 notice_rev=1 >"$state/llm-scan" || return 1

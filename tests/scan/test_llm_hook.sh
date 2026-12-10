@@ -9,7 +9,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/llm_hook_helpers.sh"
 llm_hook_installed() {
     # shellcheck source=tests/support/lifecycle.sh
     source "$GSG_PROJECT/tests/support/lifecycle.sh" || return 1
-    fresh_install && claude_standin_install && new_repo "llm-installed-$RANDOM" || return 1
+    fresh_install && claude_standin_install && fresh_repo llm-installed || return 1
     set_env "PATH=$CLAUDE_STANDIN_DIR:$SANDBOX/pathbin:$TEST_BASE_PATH"
     set_env "XDG_STATE_HOME=$SANDBOX/xdg/state"
     set_env "XDG_DATA_HOME=$SANDBOX/xdg/data"

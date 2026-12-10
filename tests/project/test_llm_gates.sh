@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # ^ invariant gates of the LLM step on the repository itself; #132 T10 = adapter registry, hook lists, locale overrides, own allow file
+# ^ invariant #143 = no jq contains( or inside( in the hook or lib
 # shellcheck source=tests/support/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 # shellcheck source=tests/project/hook_lists.sh
@@ -8,6 +9,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/hook_lists.sh"
 LG_MIN_ADAPTERS=1
 LG_MIN_LLM_FILES=15
 LG_MIN_LOCALE_FUNCTIONS=10
+LG_MIN_JQ_FILES=60
 LG_STEPS=(version_ok argv env classify extract)
 LG_ALLOW_PATHS=$'lib/scan/llm-prompt.md\ntests/scan/test_llm_allow.sh'
 
@@ -320,6 +322,43 @@ test_the_allow_gate_flags_a_wildcard_and_every_other_exemption() {
     assert_contains "$(lg_allow_problems "$d/wildcard")" "skip lib/scan/llm-*.md" "the wildcard shows in the parsed array"
     assert_contains "$(lg_allow_problems "$d/no-reason")" "the allow file does not parse" "a file the parser refuses is flagged"
     assert_contains "$(lg_allow_problems "$d/missing")" "the allow file does not parse" "an unreadable file is flagged"
+}
+
+# ^ external jq 1.6 builds (Ubuntu 22.04) => string contains("\u0000") = true and contains or inside stop at a NUL; doc:llm-scan#answer-checker
+# ^ invariant lg_jq_contains_scan ROOT prints one finding per contains( or inside( outside a # line; last line = "count N" files read; rc 1 = no scan
+lg_jq_contains_scan() {
+    (
+        cd -- "$1" || exit 1
+        shopt -s nullglob
+        awk '
+            $0 !~ /^[[:space:]]*#/ && /(^|[^A-Za-z0-9_$.])(contains|inside)[[:space:]]*\(/ { printf "%s:%d: [%s]\n", FILENAME, FNR, $0 }
+            END { printf "count %d\n", ARGC - 1 }
+        ' hooks/secret-scan lib/*/*.sh lib/*/*/*.sh lib/*/*.jq lib/*/*/*.jq
+    )
+}
+
+test_no_jq_program_of_the_hook_calls_contains_or_inside() {
+    local out count found
+    out="$(lg_jq_contains_scan "$GSG_PROJECT")" || { fail "the jq scan could not run"; return 1; }
+    found="$(lg_findings "$out")" || { fail "the findings filter failed"; return 1; }
+    assert_empty "$found" "no contains( or inside( in the hook or lib; a NUL test is explode | any(. == 0)"
+    count="$(lg_count "$out")" || { fail "the jq scan printed no count line"; return 1; }
+    [ "$count" -ge "$LG_MIN_JQ_FILES" ] || fail "only $count files read, the scan missed files"
+}
+
+# shellcheck disable=SC2016 # the planted lines are literal text, written to a file, never expanded
+test_the_jq_contains_gate_flags_each_planted_call() {
+    local root="$SANDBOX/lg-jq" out
+    mkdir -p -- "$root/hooks" "$root/lib/scan/llm-cli" || return 1
+    : >"$root/hooks/secret-scan" || return 1
+    printf '%s\n' '| if contains("\u0000") then null else . end' '    # ^ hazard contains("x") in a comment' 'def x: .a | inside ("abc");' \
+        '(explode | any(. == 0))' >"$root/lib/scan/x.jq" &&
+        printf '%s\n' "    \"\$JQ_BIN\" -n '\"a\" | contains(\"b\")'" 'str_contains() { :; }' 'x=$y.contains(1)' >"$root/lib/scan/llm-cli/y.sh" ||
+        return 1
+    out="$(lg_jq_contains_scan "$root")" || { fail "the jq scan could not run"; return 1; }
+    assert_eq "$(lg_findings "$out")" $'lib/scan/llm-cli/y.sh:1: [    "$JQ_BIN" -n \'"a" | contains("b")\']\nlib/scan/x.jq:1: [| if contains("\\u0000") then null else . end]\nlib/scan/x.jq:3: [def x: .a | inside ("abc");]' \
+        "an inline call, a .jq call and inside with a space; not a comment, a shell name ending in contains or a .contains member"
+    assert_eq "$(lg_count "$out")" 3 "the hook, the .jq file and the nested .sh file are read"
 }
 
 run_file_tests

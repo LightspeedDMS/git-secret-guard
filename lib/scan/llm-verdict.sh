@@ -214,7 +214,7 @@ _llm_verdict_collect() (
     local payload="$1" chunk="$2" out="$3" catalogue="$4" LC_ALL=C
     local -A wired_files=() new_names=() added=() name_rows=() dispositions=()
     local -a wire_rows=() raw_rows=() kind_rows=() coordinates=()
-    local file="" coordinate rule value claim allow_line accepted row_id raw kind key rest rejected accepted_count=0
+    local file="" coordinate rule value claim allow_line accepted row_id raw kind key rest rejected owner accepted_count=0
     local identity_count=0 organization_count=0 literal_count=0 star_count=0 scope_count=0
     shopt -u nocasematch || return 2
     llm_verdict_rules_load "$catalogue" &&
@@ -251,13 +251,16 @@ _llm_verdict_collect() (
         rule="${rest%%:*}" value="${rest#*:}"
         raw="${raw_rows[row_id]}" kind="${kind_rows[row_id]}"
         [ -n "${LLM_VERDICT_SCOPE[$rule]:-}" ] || return 2
+        owner=0
+        llm_allow_builtin_owner "$raw" "$kind" "$rule" "${LLM_VERDICT_CODE[$rule]}" "$value" "${wire_rows[row_id]}" || owner=$?
+        [ "$owner" -le 1 ] || return 2
         if _llm_verdict_identity_drop "$rule" "$value"; then
             identity_count=$((identity_count + 1))
         elif llm_allow_org_drop "$rule" "$value"; then
             organization_count=$((organization_count + 1))
         elif llm_allow_drop_literal "$raw" "$kind" "$value" "${wire_rows[row_id]}"; then
             literal_count=$((literal_count + 1))
-        elif llm_allow_drop_star "$raw" "$kind" "$rule"; then
+        elif llm_allow_drop_star "$raw" "$kind" "$rule" || [ "$owner" -eq 0 ]; then
             star_count=$((star_count + 1))
         elif [ "$kind" = file ] && [ "${LLM_VERDICT_SCOPE[$rule]}" = settings-only ] && llm_allow_is_settings "$raw"; then
             scope_count=$((scope_count + 1))
@@ -285,28 +288,28 @@ llm_verdict_check() {
     LLM_VERDICT_ERROR=''
 }
 
-declare -A LLM_VERDICT_CODE=() LLM_VERDICT_NAME=() LLM_VERDICT_SCOPE=()
+declare -A LLM_VERDICT_CODE=() LLM_VERDICT_SUMMARY=() LLM_VERDICT_SCOPE=()
 declare -A LLM_VERDICT_MASKED=()
 LLM_VERDICT_MASK_READY=0
 
-# ^ invariant load the shipped C1 catalogue for one reporting pass
+# ^ invariant load the shipped C1 catalogue for one reporting pass; the name column feeds only the prompt headings
 llm_verdict_rules_load() {
-    local catalogue="$1" header rule code name scope extra
-    LLM_VERDICT_CODE=() LLM_VERDICT_NAME=() LLM_VERDICT_SCOPE=()
+    local catalogue="$1" header rule code name scope summary extra
+    LLM_VERDICT_CODE=() LLM_VERDICT_SUMMARY=() LLM_VERDICT_SCOPE=()
     [ -f "$catalogue" ] && [ -r "$catalogue" ] || return 2
-    local -A codes=() names=() scopes=()
+    local -A codes=() summaries=() scopes=()
     {
-        IFS= read -r header && [ "$header" = $'rule_id\tcode\tname\tscope' ] || return 2
-        while IFS=$'\t' read -r rule code name scope extra; do
-            [ -n "$rule" ] && [ -n "$code" ] && [ -n "$name" ] && [ -z "$extra" ] || return 2
+        IFS= read -r header && [ "$header" = $'rule_id\tcode\tname\tscope\tsummary' ] || return 2
+        while IFS=$'\t' read -r rule code name scope summary extra; do
+            [ -n "$rule" ] && [ -n "$code" ] && [ -n "$name" ] && [ -n "$summary" ] && [ -z "$extra" ] || return 2
             case "$scope" in settings-only | never) ;; *) return 2 ;; esac
             [ -z "${scopes[$rule]+present}" ] || return 2
-            codes["$rule"]="$code" names["$rule"]="$name" scopes["$rule"]="$scope"
+            codes["$rule"]="$code" summaries["$rule"]="$summary" scopes["$rule"]="$scope"
         done
     } <"$catalogue" 2>/dev/null || return 2
     [ "${#scopes[@]}" -gt 0 ] || return 2
     for rule in "${!scopes[@]}"; do
-        LLM_VERDICT_CODE["$rule"]="${codes[$rule]}" LLM_VERDICT_NAME["$rule"]="${names[$rule]}"
+        LLM_VERDICT_CODE["$rule"]="${codes[$rule]}" LLM_VERDICT_SUMMARY["$rule"]="${summaries[$rule]}"
         LLM_VERDICT_SCOPE["$rule"]="${scopes[$rule]}"
     done
 }
@@ -371,9 +374,10 @@ llm_verdict_display_path() {
 }
 
 # ^ invariant args = raw path, coordinate, rule id, rejected bit; the model value has no argument here
+# ^ invariant line 1 = path, line, rule id, code, scope; line 2 = the rule's catalogue summary, indented; #146
 llm_verdict_report_line() {
     local raw="$1" coordinate="$2" rule="$3" rejected="$4" scope_text mark=''
-    [ -n "$rule" ] && _llm_verdict_coordinate "$coordinate" || return 2
+    [ -n "$rule" ] && [ -n "${LLM_VERDICT_SUMMARY[$rule]:-}" ] && _llm_verdict_coordinate "$coordinate" || return 2
     case "${LLM_VERDICT_SCOPE[$rule]:-}" in
         settings-only) scope_text='hard-coded; move it to configuration' ;;
         never) scope_text='must not be in a repository' ;;
@@ -385,6 +389,6 @@ llm_verdict_report_line() {
         *) return 2 ;;
     esac
     llm_verdict_display_path "$raw" || return 2
-    printf '%s:%s  %s %s  %s%s\n' "$REPLY" "$coordinate" "${LLM_VERDICT_CODE[$rule]}" \
-        "${LLM_VERDICT_NAME[$rule]}" "$scope_text" "$mark" || return 2
+    printf '%s:%s  %s (%s)  %s%s\n  %s\n' "$REPLY" "$coordinate" "$rule" "${LLM_VERDICT_CODE[$rule]}" \
+        "$scope_text" "$mark" "${LLM_VERDICT_SUMMARY[$rule]}" || return 2
 }

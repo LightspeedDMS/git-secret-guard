@@ -7,12 +7,13 @@ check_llm_rule_table() {
     tail -n 1 -- "$rules" | IFS= read -r _ || { fail "rule table must end in a newline"; return 1; }
     LC_ALL=C awk -F '\t' '
         /\r/ { exit 1 }
-        NR == 1 { if ($0 != "rule_id\tcode\tname\tscope") exit 1; next }
-        NF != 4 || $1 !~ /^[a-z]+(-[a-z]+)+$/ || seen[$1]++ || $3 == "" { exit 1 }
-        $2 !~ /^(T[0-9]{4}|T[0-9]{4}\.[0-9]{3}|CWE-[0-9]+|conduct-unprofessional)$/ { exit 1 }
+        NR == 1 { if ($0 != "rule_id\tcode\tname\tscope\tsummary") exit 1; next }
+        NF != 5 || $1 !~ /^[a-z]+(-[a-z]+)+$/ || seen[$1]++ || $3 == "" { exit 1 }
+        $2 !~ /^(T[0-9]{4}|T[0-9]{4}\.[0-9]{3}|CWE-[0-9]+)$/ { exit 1 }
         $4 != "settings-only" && $4 != "never" { exit 1 }
-        END { if (NR != 25) exit 1 }
-    ' "$rules" || { fail "expected the C1 TSV header and 24 distinct, well-formed rule rows"; return 1; }
+        length($5) > 90 || $5 !~ /^[!-~]([ -~]*[!-~])?$/ { exit 1 }
+        END { if (NR != 24) exit 1 }
+    ' "$rules" || { fail "expected the C1 TSV header and 23 distinct, well-formed rule rows, each with a short summary"; return 1; }
 
     LC_ALL=C awk -F ' [|] ' 'BEGIN { OFS = "\t" }
         /^## / && NF == 3 {
@@ -21,7 +22,7 @@ check_llm_rule_table() {
             print substr($1, 4), code, name, $3
         }
     ' "$prompt" >prompt-rules.tsv || return 1
-    tail -n +2 -- "$rules" >catalogue-rules.tsv || return 1
+    tail -n +2 -- "$rules" | cut -f 1-4 >catalogue-rules.tsv || return 1
     cmp -s -- prompt-rules.tsv catalogue-rules.tsv || { fail "C1 rows differ from the pinned prompt headings"; return 1; }
     cut -f 1 catalogue-rules.tsv >catalogue-ids.txt
 }
@@ -106,10 +107,24 @@ test_the_llm_catalogue_matches_c1_and_c4() {
     prompt="$assets/llm-prompt.md"
     assert_file "$prompt" "benchmark prompt" || return 1
     hash="$(sha256sum <"$prompt")" || return 1
-    # ^ invariant prompt bytes = #133 benchmark run; a change requires rerunning the #132 C5 benchmark
-    assert_eq "${hash%% *}" 646e30ea15a29ef5d6e3c112a1d8797ef3f0e9f21a9851bb18e7634a65c9d7b0 "benchmark prompt SHA-256" || return 1
+    # ^ invariant prompt bytes = #147 narrowed prompt, benchmarked in #147; a change requires rerunning the #132 C5 benchmark
+    assert_eq "${hash%% *}" 5f4015df8497903322a44e363b846f36c4f4472340e1f2e90cfacf0d9efe0f41 "benchmark prompt SHA-256" || return 1
     check_llm_rule_table "$prompt" "$assets/llm-rules.tsv" || return 1
     check_llm_output_schema "$assets/llm-schema.json"
+}
+
+test_a_retired_rule_in_the_allow_file_is_a_no_op() {
+    printf '%s\n' '[allow]' 'conduct-unprofessional ** * # tone' 'conduct-unprofessional docs/** sample # tone' \
+        'conduct-unprofessional docs/** ~old tone rule # tone' 'host-name docs/** sample # live' >"$SANDBOX/allow" || return 1
+    # shellcheck disable=SC2016 # the child bash expands its own arguments
+    run_cap env -i "${GSG_ENV[@]}" bash -c 'set -u
+        for lib in core/common scan/exempt scan/llm-allow; do source "$1/lib/$lib.sh" || exit 9; done
+        llm_allow_parse "$2" "$1/lib/scan/llm-rules.tsv" || exit
+        printf "%s|%s\n" "${#LLM_ALLOW_A_FIELD[@]}" "${LLM_ALLOW_A_FIELD[*]}"
+        llm_allow_descriptions_header' _ "$GSG_PROJECT" "$SANDBOX/allow" </dev/null
+    assert_rc 0 "a retired rule leaves the file valid"
+    assert_empty "$ERR" "and says nothing"
+    assert_eq "$OUT" '1|host-name' "only the live entry is kept; no retired entry, no description header"
 }
 
 run_file_tests

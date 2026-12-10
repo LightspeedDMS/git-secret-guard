@@ -5,7 +5,7 @@ llm_hook_begin() {
     fresh_repo llm-hook && claude_standin_install || return 1
     local state="$SANDBOX/home/.local/state/git-secret-guard"
     mkdir -p -- "$state" || return 1
-    printf '%s\n' enabled=1 notice_rev=1 >"$state/llm-scan" || return 1
+    printf '%s\n' enabled=1 "notice_rev=$(notice_rev_current)" >"$state/llm-scan" || return 1
     set_env "PATH=$CLAUDE_STANDIN_DIR:$TEST_BASE_PATH"
 }
 

@@ -50,8 +50,7 @@
               "cloud-secret-reference",
               "artifact-pasted-output",
               "artifact-weakness-note",
-              "pii-linkable",
-              "conduct-unprofessional"
+              "pii-linkable"
             ]
           },
           "value": {
@@ -110,8 +109,7 @@
                   "cloud-secret-reference",
                   "artifact-pasted-output",
                   "artifact-weakness-note",
-                  "pii-linkable",
-                  "conduct-unprofessional"
+                  "pii-linkable"
                 ]
               },
               "value": {
@@ -177,8 +175,7 @@
                   "cloud-secret-reference",
                   "artifact-pasted-output",
                   "artifact-weakness-note",
-                  "pii-linkable",
-                  "conduct-unprofessional"
+                  "pii-linkable"
                 ]
               },
               "value": {

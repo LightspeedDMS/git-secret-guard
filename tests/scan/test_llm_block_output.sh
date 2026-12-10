@@ -34,10 +34,11 @@ test_a_finding_block_prints_pass_line_header_rows_count_guidance_and_bypass_in_o
     [[ ${LBO_LINES[0]} =~ $PASS_LINE_RE ]] || fail "line 1 is the pattern pass line: [${LBO_LINES[0]}]"
     assert_contains "${LBO_LINES[0]}" 'scanned 1 file, 1 added line (' "the pass line has the clean path's counts"
     assert_eq "${LBO_LINES[1]}" "$LBO_HEADER" "the header names the count and the CLI"
-    assert_eq "${LBO_LINES[2]}" '  app.txt:1  T1592 Gather Victim Host Information  hard-coded; move it to configuration' "indented finding row"
-    assert_eq "${LBO_LINES[3]}" '  0 exceptions accepted, 0 findings dropped by allow entries or scope' "indented count line"
+    assert_eq "${LBO_LINES[2]}" '  app.txt:1  host-name (T1592)  hard-coded; move it to configuration' "indented row: rule id, code, scope"
+    assert_eq "${LBO_LINES[3]}" '    the name of a specific internal host, server, cluster or database instance' "the rule's catalogue summary under it"
+    assert_eq "${LBO_LINES[4]}" '  0 exceptions accepted, 0 findings dropped by allow entries or scope' "indented count line"
     expected="$(printf '%s\n' "${LBO_GUIDANCE_LINES[@]}")"
-    assert_eq "$(printf '%s\n' "${LBO_LINES[@]:4}")" "$expected" "What to do, the agent line, then the bypass line last"
+    assert_eq "$(printf '%s\n' "${LBO_LINES[@]:5}")" "$expected" "What to do, the agent line, then the bypass line last"
     assert_eq "$(printf '%s\n' "$ERR" | grep -c '^To bypass')" 1 "the bypass line is printed once"
     assert_not_contains "$ERR" $'\e' "plain output has no escape byte"
     no_leak "$value"
@@ -94,6 +95,20 @@ test_the_pass_line_precedes_the_errors_of_a_bad_head_allow_file() {
     llm_hook_begin && claude_standin_scenario clean && llm_hook_base .sensitive-info-allow 'bad-entry' && stage_file app.txt added || return 1
     lbo_block_case allow-invalid 'git-secret-guard: .sensitive-info-allow line 1:' \
         'git-secret-guard: .sensitive-info-allow at HEAD is invalid (see above); the LLM check did not run; commit blocked'
+}
+
+test_a_retired_rule_in_the_head_allow_file_neither_blocks_nor_allows() {
+    llm_hook_begin && claude_standin_scenario findings &&
+        llm_hook_base .sensitive-info-allow '[allow]' 'conduct-unprofessional app.txt sample # old' \
+            'conduct-unprofessional ** * # old' 'conduct-unprofessional app.txt ~old tone rule # old' &&
+        stage_file app.txt 'endpoint sample' || return 1
+    commit_cap retired
+    assert_rc 1 "the finding of another rule still blocks"
+    lbo_lines
+    assert_eq "${LBO_LINES[1]}" "$LBO_HEADER" "the finding block, not an allow-file error"
+    assert_eq "${LBO_LINES[2]}" '  app.txt:1  host-name (T1592)  hard-coded; move it to configuration' "the finding is reported"
+    assert_eq "${LBO_LINES[4]}" '  0 exceptions accepted, 0 findings dropped by allow entries or scope' "no retired entry dropped it"
+    assert_not_contains "$ERR" '.sensitive-info-allow line' "no line of the allow file is refused"
 }
 
 test_a_clean_or_unavailable_llm_check_keeps_its_lines() {

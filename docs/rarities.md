@@ -355,3 +355,12 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **Why rare.** The checks are the same as for `/usr/local/bin`, exercised on an Intel Mac; only the folder differs.
 - **If hit.** A Homebrew folder with unusual ownership or group-write bits is refused with the locator's reason, never run.
 - **Possible fix.** Run the locator tests on an Apple Silicon machine.
+
+## LLM check: the last owner of a CRLF CODEOWNERS row
+
+- **What.** The [built-in owner exemption](llm-allow.md#walkthrough) checks the row the hook sent. A CR travels as `?`, so in
+  a CODEOWNERS file committed with CRLF line ends, the last owner on each row is not owner-shaped, and a finding on it is kept.
+- **Why rare.** Git normally stores text files with LF, also on Windows with `core.autocrlf`; a CRLF blob has to be committed
+  on purpose.
+- **If hit.** The commit is blocked as before #145 for that one owner; an allow entry or `gsg:sensitive-ok` clears it.
+- **Possible fix.** Ignore one trailing `?` on a CODEOWNERS row before splitting it.

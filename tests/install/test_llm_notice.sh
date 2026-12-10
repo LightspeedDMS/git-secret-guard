@@ -26,7 +26,7 @@ test_install_prints_the_notice_until_the_settings_file_says_it_was_shown_and_wri
     assert_contains "$OUT" "$NOTICE_HEAD" "a revision below the current one"
     assert_eq "$(cat -- "$LC_STATE/llm-scan")" "notice_rev=0" "the file is as it was"
     assert_eq "$(cat -- "$LC_STATE/state")" "$state" "the main state file is still byte-identical"
-    printf 'notice_rev=1\nenabled=0\n' >"$LC_STATE/llm-scan" || return 1
+    printf 'notice_rev=%s\nenabled=0\n' "$(notice_rev_current)" >"$LC_STATE/llm-scan" || return 1
     gsg install
     assert_rc 0 "install at the current revision"
     assert_not_contains "$OUT" "$NOTICE_HEAD" "silent once the revision is current, also when disabled"

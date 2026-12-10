@@ -2,6 +2,8 @@
 
 Keep a reviewed `.sensitive-info-allow` at the repository root. The hook uses the copy at HEAD, so commit an exemption
 before staging the change that needs it. These entries apply only to the [LLM scan](llm-scan.md).
+For what to write in a given situation (JSON and configuration files, fixtures, docs, ownership files, public names),
+see the [LLM exemption cookbook](exemptions-llm.md).
 
 ## Example `.sensitive-info-allow`
 
@@ -62,6 +64,12 @@ matches only new-name rows.
 - **`[allow]`** takes a [rule ID or code](../lib/scan/llm-rules.tsv), a path selector, and a value. The bare `*` covers
   all values of matching rules on matching paths. A parent code also covers its dotted children, so `T1590` covers
   `T1590.005`. A shared code covers all catalogue rules with that code.
+- The retired rule `conduct-unprofessional` is still accepted as a rule field, so an older allow file stays valid. Its
+  entries allow nothing, for that rule or any other, and can be removed.
+- **Built-in owner exemption:** in `CODEOWNERS`, `.github/CODEOWNERS`, `.gitlab/CODEOWNERS` and `docs/CODEOWNERS`
+  (exact paths, case-sensitive), an account, email or person-name finding is dropped when its value is an owner on an
+  owner row: `@handle`, `@org/team` or an email address after the path pattern, or a GitLab section's default owners.
+  The hook checks the row it sent. Findings in comments, path patterns, section names or malformed rows still apply.
 - Plain and double-quoted literals compare bytes and case as written. Quoting supports spaces and `#`, with `\"` and
   `\\` as the two escapes. A quoted `"*"` matches a literal asterisk. A literal uses the path selector and the
   containment test below. Its rule field is validated against the catalogue but does not narrow the match.

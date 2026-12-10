@@ -163,7 +163,7 @@ test_each_operation_rewrites_the_file_and_keeps_what_it_does_not_own() {
     assert_eq "$OUT" "rc=0" "first claim"
     ls_apply notice-claim
     assert_eq "$OUT" "rc=4" "second claim finds the revision recorded"
-    assert_contains "$(ls_file)" "notice_rev=1" "revision stored"
+    assert_contains "$(ls_file)" "notice_rev=$(notice_rev_current)" "revision stored"
     ls_apply cooldown-set claude 9999999999 quota
     assert_contains "$(ls_file)" "cooldown.claude=9999999999 quota" "cooldown stored"
     ls_apply cooldown-set claude 9999999998 timeout
@@ -294,7 +294,7 @@ test_a_notice_claim_and_a_disable_racing_keep_both() {
         ls_run 'llm_settings_apply disable & p1=$!; llm_settings_apply notice-claim & p2=$!; wait "$p1"; r1=$?; wait "$p2"; echo "r1=$r1 r2=$?"'
         assert_eq "$OUT" "r1=0 r2=0" "round $i: both saved"
         assert_contains "$(ls_file)" "enabled=0" "round $i: the disable survives the claim"
-        assert_contains "$(ls_file)" "notice_rev=1" "round $i: the claim survives the disable"
+        assert_contains "$(ls_file)" "notice_rev=$(notice_rev_current)" "round $i: the claim survives the disable"
         assert_contains "$(ls_file)" "timeout=30" "round $i: the rest is kept"
         assert_eq "$(ls_dir_extras)" "" "round $i: no lock and no temp file are left"
     done

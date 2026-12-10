@@ -6,6 +6,15 @@ set -u
 
 GSG_PROJECT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)" || exit 2
 STUBS_DIR="$GSG_PROJECT/tests/stubs"
+
+# ^ coupled lib/core/llm-settings.sh GSG_LLM_NOTICE_REV; a test seeding a claimed notice prints it, never a literal
+notice_rev_current() {
+    local line
+    while IFS= read -r line; do
+        if [[ $line == GSG_LLM_NOTICE_REV=* ]]; then printf '%s' "${line#*=}"; return 0; fi
+    done <"$GSG_PROJECT/lib/core/llm-settings.sh"
+    return 1
+}
 REAL_HOME="$HOME"
 HOOK_NAME=git-secret-guard
 

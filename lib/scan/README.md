@@ -8,7 +8,7 @@ The LLM scan step reads [llm-prompt.md](llm-prompt.md) for instructions, [llm-ru
 [llm-schema.json](llm-schema.json) for the structured output schema.
 
 - **LLM allow file:** `llm-allow.sh` reads HEAD's `.sensitive-info-allow` (through `exempt_head_blob`, so never the index or the work tree),
-  validates it against the rule catalogue `llm-rules.tsv`, and holds the one glob matcher, the built-in settings and skip lists and the
+  validates it against the rule catalogue `llm-rules.tsv`, and holds the one glob matcher, the built-in settings, skip and CODEOWNERS owner lists and the
   lookups the LLM step calls (allow entries, organization names, `~` descriptions). Tests: `tests/scan/test_llm_allow.sh`.
 - **LLM payload** uses [llm-payload.sh](llm-payload.sh) and [llm-payload.awk](llm-payload.awk) to prepare the offline context scope
   from the staged snapshot and render the private C3 blocks and citation manifest from scanner results.

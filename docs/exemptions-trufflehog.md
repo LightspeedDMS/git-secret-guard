@@ -1,0 +1,202 @@
+# Exemption cookbook: trufflehog
+
+This page shows what to do when trufflehog blocks a commit on something that is not a real credential, one situation at a time.
+The syntax reference is [exemptions.md](exemptions.md). The other cookbooks are [betterleaks](exemptions-betterleaks.md) and
+[the LLM step](exemptions-llm.md). A real credential is never exempted. Remove it from the change and rotate it.
+
+trufflehog accepts only two exemptions here:
+
+- the inline marker `trufflehog:ignore` on the line that holds the value;
+- a path in [`.secret-scan-ignore`](exemptions.md#secret-scan-ignore-skip-paths), which skips the file for every scanner and for
+  the LLM step.
+
+**trufflehog has no exemption by value or by finding.** The hook never gives trufflehog a repository configuration, so it has
+no allowlist of strings, no rule-scoped entry and no fingerprint file. betterleaks has all of these (`.gitleaks.toml`,
+`.gitleaksignore`), but they never mute trufflehog. If a value trufflehog reports sits on a line that cannot hold a marker,
+there are two choices: exempt the whole path, or change the value so it no longer looks like a credential (see
+[Placeholders instead of exemptions](#placeholders-instead-of-exemptions)).
+
+## Which mechanism?
+
+Narrowest first. Pick the first one that fits.
+
+| Mechanism | Scope | Applies in | Works for trufflehog |
+|---|---|---|---|
+| A placeholder that is not a credential shape | one value | this commit | yes: nothing to exempt |
+| Inline marker `trufflehog:ignore` | one line | this commit | yes |
+| Content or literal match | one value, every file | - | **no** (betterleaks and LLM only) |
+| Rule-scoped entry | one rule | - | **no** (betterleaks and LLM only) |
+| `.secret-scan-ignore` path or glob | the files it matches, all scanners and the LLM step | the commit after it is committed | yes |
+| `.secret-scan-ignore` on a whole folder, `**` | everything below | the commit after it is committed | yes, but it is loud and rarely right |
+
+Prefer content over line numbers: line numbers move. trufflehog has no line-number entry, but its markers stay on the line they
+mute, wherever that line moves.
+
+## What you see
+
+A trufflehog row names the detector, never the value:
+
+```text
+git-secret-guard: 2 potential secret(s) in lines this commit adds:
+  betterleaks github-pat (match)  app/config.yaml:3
+  trufflehog  Github (match)  app/config.yaml:3
+```
+
+Most credential shapes are found by both scanners, so a line usually needs both markers. The guidance under the rows names
+the markers of the scanners that reported the line. `(match)` means a pattern matched. Nothing was checked against the vendor
+([no verification](scan.md#limits)).
+
+## A file that can hold a comment (YAML, code, shell, TOML, Markdown)
+
+Recommended: both markers at the end of the line.
+
+```yaml
+token: "<fake token>"  # trufflehog:ignore betterleaks:allow
+```
+
+- A marker works in the same commit. It is not read from HEAD.
+- The marker must be on the same line as the value. A marker on the line above mutes nothing.
+- `trufflehog:ignore` alone mutes only trufflehog, so betterleaks still blocks. Write both when both rows appear.
+
+Do not: commit with `--no-verify`, or exempt the whole file when one line is the problem.
+
+## JSON and other files with no comment syntax (`package.json`, `tsconfig.json`, `composer.json`)
+
+JSON has no comments, and a marker inside the value changes the value. Options, narrowest first:
+
+1. **Replace the value with a placeholder** if nothing reads it as a real credential
+   ([Placeholders instead of exemptions](#placeholders-instead-of-exemptions)).
+2. **A sibling key on the same line** carries the markers, when the value sits in a one-line object (example below).
+   Trade-off: this adds a key to the data. npm ignores `//` keys in `package.json`. A strict schema (`tsconfig.json`,
+   `composer.json` validation, an API contract) can refuse an unknown key, so check what reads the file first.
+3. **A path entry** for files that only hold test data (example below). Trade-off: nothing in those files is scanned again,
+   by any scanner or the LLM step.
+
+```json
+"config": { "token": "<fake token>", "//": "trufflehog:ignore betterleaks:allow" },
+```
+
+```text
+tests/fixtures/api/*.json  # recorded API responses with fake tokens
+```
+
+Do not: exempt `package.json` or `composer.json` by path. They change often, and a real token added later would pass
+unscanned. Move the value to configuration or an environment variable instead.
+
+## Lockfiles, minified and generated files
+
+betterleaks skips many lockfiles by itself (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.sum`,
+[the full list](scan.md#limits)). trufflehog skips nothing, so a token in a resolved URL of `package-lock.json` is reported
+by trufflehog alone.
+
+Recommended: a path entry per generated file type, with the generator in the reason.
+
+```text
+**/package-lock.json   # generated by npm from package.json
+**/*.min.js            # minified build output, the sources are scanned
+generated/**           # code generated from the reviewed OpenAPI spec
+```
+
+- `*` does not cross `/`. Use `**/` for a file name at any depth ([globs](exemptions.md#secret-scan-ignore-skip-paths)).
+- A lockfile that holds a registry token in a URL usually means the token came from a local `.npmrc`. Remove it from the URL
+  and regenerate the lockfile. An exemption is the wrong fix there.
+
+Do not: exempt `dist/**` or `build/**` if a build step can copy configuration into them.
+
+## CSV, TSV and other data files
+
+No comment syntax. Use a path entry scoped to the data folder:
+
+```text
+tests/data/*.csv  # synthetic rows with fake tokens for the import tests
+```
+
+If one column holds the problem values, generate them in the test at run time instead of committing them.
+
+## `.env.example` and sample configuration
+
+Recommended: no exemption. Write placeholders that do not look like a credential. These all passed both scanners:
+
+```text
+GITHUB_TOKEN=<your GitHub token>
+API_KEY=${API_KEY}
+AWS_ACCESS_KEY_ID=
+DB_PASSWORD=<set in CI>
+```
+
+A placeholder that looks like a word after a password key (`DB_PASSWORD=__set_in_ci__`) was still reported by betterleaks'
+`generic-password` rule. Keep placeholders empty, in angle brackets or as a variable reference. If a sample must keep a
+realistic-looking value, the marker goes after it (`#` starts a comment in most dotenv parsers, but check yours).
+
+## Test fixtures and sample data (fake keys, recorded HTTP cassettes, golden logs, snapshots)
+
+| Situation | Recommended |
+|---|---|
+| A folder that holds only synthetic data | `tests/fixtures/**  # synthetic keys for the parser tests` |
+| Recorded HTTP traffic | `tests/cassettes/**  # recorded responses, tokens replaced by fakes` |
+| Snapshot files next to the tests | `**/__snapshots__/**  # rendered snapshots of fake data` |
+| One fake key inside ordinary test code | the inline markers on that line |
+| A fixture that needs a credential-shaped value | build it in the test at run time from fragments, so no file holds it |
+
+Scope the path to the fixture folder, never to `tests/**`: test code is where a developer pastes a real token while debugging.
+
+## Documentation and tutorials
+
+Recommended: a placeholder (`ghp_...`, `<your token>`). Both passed both scanners. If a tutorial must show a full sample from
+vendor docs, mark the line inside the code block:
+
+```text
+export GITHUB_TOKEN=<fake token>  # trufflehog:ignore betterleaks:allow
+```
+
+Do not: exempt `docs/**`. Docs get pasted shell sessions, and those can hold real tokens.
+
+## Vendored code, third-party SDK samples, OpenAPI specs
+
+```text
+third_party/**          # vendored SDK, upstream release unchanged
+api/openapi/*.yaml      # upstream spec with sample tokens in examples
+```
+
+betterleaks skips some vendor paths by itself (`vendor/github.com/...`, `node_modules/`). trufflehog does not, so a vendored
+folder usually needs the path entry. Re-check the entry when the vendored copy is updated by hand.
+
+## CI/CD and infrastructure
+
+References to secrets are not secrets and pass without an entry: `${{ secrets.DEPLOY_TOKEN }}`, `{{ .Values.db.password }}`,
+`var.db_password`, an empty Helm value. A literal credential in a Terraform variable file, Helm values or a Kubernetes manifest is
+a real finding. Move it to the secret store your pipeline reads.
+
+## One value that recurs across many files
+
+trufflehog has no value allowlist. Options:
+
+- Markers on each line, if the files can hold comments.
+- One shared fixture file that the tests read, exempted by its path, instead of copies.
+- A placeholder that is not a credential shape.
+
+betterleaks can allow one value everywhere ([betterleaks cookbook](exemptions-betterleaks.md#one-value-that-recurs-across-many-files)),
+but that never mutes trufflehog.
+
+## A finding inside `.secret-scan-ignore` itself
+
+The ignore file is always scanned, even when a pattern matches it. A value in a reason (`fixtures/**  # holds <value>`) blocks
+the commit. Describe the data in the reason, never quote it.
+
+## First commit, and committing the exemption first
+
+`.secret-scan-ignore` is read from HEAD. A repository with no commits has no HEAD, so no exemption applies to the first commit,
+and an entry staged together with the file it exempts does not apply either. Commit the entry first:
+[Committing an exemption](exemptions.md#committing-an-exemption). A marker needs no such step.
+
+## What a commit can never do
+
+A commit cannot exempt itself: the ignore file comes from HEAD, never from the index or the work tree. If a commit could add its
+own exemption, anyone could add a credential and the entry that hides it in one step, and review would see only the result.
+[HEAD only](exemptions.md#secret-scan-ignore-skip-paths).
+
+## Placeholders instead of exemptions
+
+The best exemption is none. A value that is not a credential shape passes every scanner, needs no review entry and cannot hide
+a real key later. Use `<your token>`, `${VAR}`, an empty value, or a truncated prefix such as `ghp_...`. For an AWS key ID, AWS's
+documented example ID (it ends in `EXAMPLE`) passes ([lone AWS key ID](scan.md#limits)).

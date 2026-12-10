@@ -8,6 +8,26 @@ exemption is covered by it, because HEAD already holds it (the `git commit --ame
 
 Every message quoted on this page is printed with a leading `git-secret-guard: `, left out here unless shown.
 
+This page is the syntax reference. For what to write in a given situation (a JSON file, a lockfile, test fixtures, docs,
+vendored code), see the cookbooks, one per check: [trufflehog](exemptions-trufflehog.md),
+[betterleaks](exemptions-betterleaks.md) and [the LLM step](exemptions-llm.md).
+
+## Committing an exemption
+
+`.secret-scan-ignore`, `.gitleaks.toml`, `.gitleaksignore` and `.sensitive-info-allow` are read from HEAD. An entry staged in
+the same commit as the finding it covers does not apply. Commit the entry by itself first, then the change:
+
+```bash
+git add <exemption file>
+git commit -m "<message>" <exemption file>   # commits only the exemption file
+git commit                                   # the change, still staged, now passes
+```
+
+`git commit <file>` commits only that file and leaves everything else staged. The entry is scanned like any other change, so it
+must not quote the value it exempts. The first commit of a repository has no HEAD, so no file exemption applies to it: make the
+exemption file the first commit, or start with a commit that has no finding. Inline markers (`trufflehog:ignore`,
+`betterleaks:allow`, `gsg:sensitive-ok`) are read from the line itself and work in the same commit.
+
 ## `.secret-scan-ignore`: skip paths
 
 A file at the repository root, one pattern per line:
@@ -82,7 +102,8 @@ mutes nothing. A secret that only one of the tools detects needs only that tool'
 ## LLM exemptions
 
 Use the [`.sensitive-info-allow` walkthrough](llm-allow.md) for LLM findings, LLM-only path skips and settings locations.
-It also covers [`gsg:sensitive-ok`](llm-allow.md#inline-markers) claims on individual lines.
+It also covers [`gsg:sensitive-ok`](llm-allow.md#inline-markers) claims on individual lines. Recipes by situation:
+[the LLM cookbook](exemptions-llm.md).
 
 ## Accepting a PII false positive
 

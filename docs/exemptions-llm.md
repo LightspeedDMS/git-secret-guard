@@ -136,7 +136,7 @@ T1589 tests/fixtures/people/** *         # generated people for the import tests
 pii-linkable tests/fixtures/people/** *  # generated addresses and birth dates
 ```
 
-Keep the path to the fixture folder. `T1589 tests/** *` would also pass a real colleague's address pasted into a test.
+Keep the path to the fixture folder. `T1589 tests/** *` would also pass a real colleague's name or address that a test ties to access or private data.
 
 ## Documentation and tutorials
 
@@ -171,15 +171,17 @@ api/openapi/**       # upstream specs with sample servers
 
 | File | What happens | Entry |
 |---|---|---|
-| `CODEOWNERS`, `.github/CODEOWNERS`, `.gitlab/CODEOWNERS`, `docs/CODEOWNERS` | owners (`@handle`, `@org/team`, an email) on owner rows are dropped by a built-in, no entry needed | none |
-| `AUTHORS`, `.mailmap`, `CITATION.cff` | names and emails can be reported (`id-email-personal`, `id-person-name`) | `T1589 AUTHORS *  # the list of contributors, published with every release` |
+| `CODEOWNERS` at any path | owners (`@handle`, `@org/team`, an email) only say who reviews the code and are not reported by design; the model is not deterministic, so one may still be | `T1589 **/CODEOWNERS *  # code owners: handles, teams and addresses` |
+| `AUTHORS`, `.mailmap`, `CITATION.cff` | names and emails that only say who wrote or maintains the code are not reported by design; the model is not deterministic, so one may still be (`id-email-personal`, `id-person-name`) | `T1589 AUTHORS *  # the list of contributors, published with every release` |
 | a manifest author field (`package.json`, `composer.json`) | the same | the quoted literal [above](#json-that-is-not-configuration-packagejson-composerjson-api-samples) |
 
-Verified: an email in `src/` was reported, the same email as an owner in `.github/CODEOWNERS` passed. Without entries, the model
-reported the emails in `AUTHORS` and `package.json` on one run and not on another. With the entries, both runs passed.
+The `CODEOWNERS` entry also covers names, handles and emails in the comments of every `CODEOWNERS` file, the root one included:
+a comment that ties a named person to access then passes unless another rule, such as `host-name`, reports it.
 
-The CODEOWNERS built-in covers only the four exact paths and only owner words on owner rows. A name in a comment, a path pattern
-or a section name is still checked. A `CODEOWNERS` file elsewhere (`sub/CODEOWNERS`) gets no built-in.
+Verified: without entries, `CODEOWNERS` files at the root, under `.gitlab/` and in a subfolder passed on every run, with no
+finding from the model; a comment in one that tied a person to access was still reported. With the earlier prompt and
+without entries, the model reported the emails in `AUTHORS` and `package.json` on one run and not on another; with the
+entries, both runs passed. The entries remain cheap insurance.
 
 ## The organization's public names
 

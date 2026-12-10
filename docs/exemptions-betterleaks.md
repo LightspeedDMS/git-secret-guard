@@ -155,7 +155,8 @@ Verified: a generic key under `tests/fixtures/` passed, a GitHub token in the sa
 
 The `pii-*` rules fire on checksum-valid card and IBAN numbers and on SSNs or phone numbers next to a keyword
 ([PII rules](scan.md#pii-rules)). Names and street addresses are not detected by betterleaks; the [LLM step](exemptions-llm.md#test-fixtures-and-sample-data-with-made-up-people)
-judges those.
+judges those. North American numbers in the range reserved for fiction, `555-0100` to `555-0199`, pass without an entry:
+use them in fixtures and docs.
 
 | Situation | Recommended |
 |---|---|

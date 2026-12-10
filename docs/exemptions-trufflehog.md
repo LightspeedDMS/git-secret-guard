@@ -199,4 +199,6 @@ own exemption, anyone could add a credential and the entry that hides it in one 
 
 The best exemption is none. A value that is not a credential shape passes every scanner, needs no review entry and cannot hide
 a real key later. Use `<your token>`, `${VAR}`, an empty value, or a truncated prefix such as `ghp_...`. For an AWS key ID, AWS's
-documented example ID (it ends in `EXAMPLE`) passes ([lone AWS key ID](scan.md#limits)).
+documented example ID (it ends in `EXAMPLE`) passes ([lone AWS key ID](scan.md#limits)). A match that carries no credential
+needs no entry either: a JDBC URL with no user or password part and a built-in type annotation such as `password: String!`
+pass ([Credential rules](scan.md#credential-rules)).

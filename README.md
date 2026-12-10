@@ -87,10 +87,10 @@ ends with a reminder such as `1 coverage problem still open`; it never changes t
 | Paths | Add `<glob>  # <reason>` lines to `.secret-scan-ignore` at the repository root |
 | One line | Put `trufflehog:ignore gitleaks:allow` on it (each marker mutes only its own tool) |
 | betterleaks rules or findings | Commit a `.gitleaks.toml` or `.gitleaksignore` |
+| LLM check findings or paths | Commit a `.sensitive-info-allow` ([docs/llm-allow.md](docs/llm-allow.md)) |
 | One commit | `git commit --no-verify` |
 
-Exemptions are read from the last commit (HEAD), so a commit cannot exempt itself: commit them first.
-Details: [docs/exemptions.md](docs/exemptions.md).
+Exemptions are read from the last commit (HEAD), so a commit cannot exempt itself: commit them first. Details: [docs/exemptions.md](docs/exemptions.md); recipes per scanner: [trufflehog](docs/exemptions-trufflehog.md), [betterleaks](docs/exemptions-betterleaks.md), [LLM check](docs/exemptions-llm.md).
 
 ## Limits
 
@@ -118,7 +118,7 @@ The full list: [docs/scan.md#limits](docs/scan.md#limits).
 | [docs/install.md](docs/install.md) | install, upgrade, uninstall, `status`, the `core.hooksPath` takeover, GitHub Desktop on Linux; auto-update and signed releases: [docs/auto-update.md](docs/auto-update.md); rare cases: [docs/rarities.md](docs/rarities.md) |
 | [docs/scan.md](docs/scan.md) | how a scan runs, its output, the settings file, signals, Git LFS, the scan's limits |
 | [docs/llm-scan.md](docs/llm-scan.md) | what the LLM check sends, controls, warnings and outcomes |
-| [docs/exemptions.md](docs/exemptions.md) | `.secret-scan-ignore`, inline markers, betterleaks config, local switches |
+| [docs/exemptions.md](docs/exemptions.md) | `.secret-scan-ignore`, inline markers, betterleaks config, local switches, and the per-scanner exemption recipes |
 | [docs/doctor.md](docs/doctor.md) | the coverage report, its checks and exit status, the weekly timer |
 | [docs/platforms.md](docs/platforms.md) | supported platforms and the git upgrade on Linux, macOS, Windows and WSL |
 | [docs/smartgit.md](docs/smartgit.md) | using SmartGit with a git 2.54+ instead of its bundled git, and installing Git LFS |

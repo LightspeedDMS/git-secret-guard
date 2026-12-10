@@ -18,7 +18,7 @@ for secrets. Findings from either scanner block the commit.
 
 | Platform | You need | `install` handles |
 |---|---|---|
-| Linux x86_64 / arm64 | bash, `jq`, `setsid`, `timeout`, `awk`, `curl`, `tar` | an old or missing git on RHEL, Rocky, AlmaLinux, Fedora, Ubuntu and Debian, if you agree |
+| Linux x86_64 / arm64 | bash, `jq` 1.6 or newer, `setsid`, `timeout`, `awk`, `curl`, `tar` | an old or missing git on RHEL, Rocky, AlmaLinux, Fedora, Ubuntu and Debian, if you agree |
 | macOS arm64 | Homebrew | bash 4.4+, `coreutils`, `util-linux`, `jq` and git, with Homebrew |
 | macOS x86_64 (Intel) | Homebrew, set up by hand | the same as arm64 (tested on macOS 12.7.6): [Homebrew on an Intel Mac](docs/platforms.md#homebrew-on-an-intel-mac) |
 | Windows x86_64 | [Git for Windows](https://git-scm.com/download/win) | `jq`, and an upgrade of Git for Windows if you agree |

@@ -122,6 +122,9 @@ This file is an index: each topic states what must not break and links the doc h
   [llm-scan.md#limits-and-commit-outcomes](docs/llm-scan.md#limits-and-commit-outcomes). **No model text is ever printed** (a value only deduplicates;
   reports use the rule catalogue). **`llm_scan_assets_ok`** pins the SHA-256 of `llm-prompt.md`, `llm-rules.tsv` and `llm-schema.json`: change one, update
   the digests (and `GSG_LLM_NOTICE_REV` only when what is sent changes): [llm-scan.md#orchestrator](docs/llm-scan.md#orchestrator).
+  **No `contains(` or `inside(` in the hook's jq programs**: jq 1.6 builds differ (Ubuntu 22.04's is true for a NUL argument, #143 blocked
+  every commit); a NUL test is `explode | any(. == 0)`; `test_no_jq_program_of_the_hook_calls_contains_or_inside`:
+  [llm-scan.md#answer-checker](docs/llm-scan.md#answer-checker).
   **A plain `local LC_ALL=C` is not exported**, so a child awk or sort keeps the caller's locale (#132 F1: gawk refused `[\200-\377]` under UTF-8, every
   commit blocked); use `local -x` or a `LC_ALL=C` prefix on the tool. `test_llm_gates.sh` flags only a tool at command position after such an override
   (not one named by path, behind `timeout`, in a `case` arm or inside quotes).

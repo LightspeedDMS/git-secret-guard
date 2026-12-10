@@ -389,6 +389,32 @@ CASES
     assert_empty "$OUT$ERR" "oversize is silent"
 }
 
+# ^ external Ubuntu 22.04 jq 1.6 string contains("\u0000") = true => the clean half fails there alone; #143
+test_verdict_accepts_an_answer_and_rejects_it_with_a_raw_nul_byte() {
+    LV_WORK="$SANDBOX/${FUNCNAME[0]}"
+    mkdir -p -- "$LV_WORK/payload" &&
+        printf '%s\0' file example.txt example.txt >"$LV_WORK/payload/manifest" &&
+        printf '%s\n' '=== example.txt  [code]' '@@ -0,0 +1 @@' '    1  +  example' >"$LV_WORK/payload/body.1" || return 1
+    local where before after
+    local head='{"findings":[{"file":"example.txt","line":1,"rule":"host-name","value":"exa' tail='mple"}],"exceptions":[]}'
+    printf '%s%s\n' "$head" "$tail" >"$LV_WORK/answer" || return 1
+    lv_run
+    assert_rc 0 "the answer without a NUL byte is valid"
+    assert_empty "$OUT$ERR" "the valid answer is silent"
+    rm -r -- "$LV_WORK/result" || return 1
+    while IFS='|' read -r where before after; do
+        printf '%s\0%s\n' "${before//HEAD/$head}" "${after//TAIL/$tail}" >"$LV_WORK/answer" || return 1
+        lv_run
+        assert_rc 1 "a NUL byte $where makes the same answer invalid"
+        assert_empty "$OUT$ERR" "the NUL byte $where is silent"
+        rm -rf -- "$LV_WORK/result" || return 1
+    done <<'CASES'
+in the value|HEAD|TAIL
+between tokens|{"findings":[{"file":"example.txt",|"line":1,"rule":"host-name","value":"example"}],"exceptions":[]}
+after the object|HEADTAIL|
+CASES
+}
+
 test_verdict_distinguishes_local_io_and_jq_errors() {
     LV_WORK="$SANDBOX/${FUNCNAME[0]}"
     mkdir -p -- "$LV_WORK/payload" &&

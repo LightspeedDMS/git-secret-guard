@@ -328,6 +328,15 @@ combined merge diff. See [LLM answer checker rarities](rarities.md#llm-answer-ch
 - `counts` holds the keys `accepted`, `identity`, `organization`, `literal`, `star`, and `scope` as `key=decimal` lines.
   A candidate contributes one count to the disposition that dropped it.
 
+**jq 1.6.** The filter refuses an answer holding a NUL byte with `explode | any(. == 0)`, never `contains("\u0000")`. Some jq
+1.6 builds, Ubuntu 22.04's `1.6-2.1ubuntu3.3` among them, compare strings as C strings: there `contains` and `inside` are true
+for a NUL argument and stop at a NUL in the input. git-secret-guard 1.7.0 refused every answer on such a jq and blocked every commit (#143).
+`test_no_jq_program_of_the_hook_calls_contains_or_inside` (`tests/project/test_llm_gates.sh`) refuses `contains(` and `inside(`
+in the hook and in `lib/`. Those builds also drop a trailing NUL byte under `jq -R -s`, and the byte comparison before decoding
+refuses that answer. String `index`, the regex functions with `\u0000` in a class, `gsub`, `ltrimstr`, `@tsv`, `--stream`,
+`--rawfile`, `--slurpfile`, `$ARGS` and `halt_error` behave the same on that jq and on 1.7.1. One more 1.6 difference: `try` (and `?`)
+around a generator swallows an error raised later in the pipeline. No shipped program raises one there.
+
 For reporting, call `llm_verdict_rules_load CATALOGUE` and `llm_verdict_mask_load PAYLOAD CLEAN_UNION`. The union contains the
 clean indices from completed chunks. Both loaders return 2 on local failure. Use `llm_verdict_display_path RAW_PATH` to set
 `REPLY` for warnings and `llm_verdict_report_line RAW_PATH LINE RULE REJECTED` to write a finding. The mask covers names in

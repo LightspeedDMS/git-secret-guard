@@ -364,3 +364,13 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   on purpose.
 - **If hit.** The commit is blocked as before #145 for that one owner; an allow entry or `gsg:sensitive-ok` clears it.
 - **Possible fix.** Ignore one trailing `?` on a CODEOWNERS row before splitting it.
+
+## JDBC: a credential under an unusual property name
+
+- **What.** A trufflehog `JDBC` match counts as credential-free when it is a plain `host[:port][/db]` URL whose property names hold
+  none of `user`, `pass`, `pwd`, `secret`, `token`, `key`, `cred`, `auth`, `login` ([Credential rules](scan.md#credential-rules), #151).
+  A driver property with another name that carries a secret value is dropped with it.
+- **Why rare.** JDBC drivers name their credential properties with those words (`user`, `password`, `pwd`, `sslpassword`,
+  `accessToken`, `apiKey`, `authenticationScheme`); a secret under another name is not a driver convention.
+- **If hit.** The trufflehog row is not shown; betterleaks' verdict on the same line is unchanged.
+- **Possible fix.** Add the property name to the word list in `GSG_TRUFFLEHOG_JQ_NO_CREDENTIAL`.

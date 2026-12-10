@@ -1,11 +1,22 @@
 # shellcheck shell=bash
 
+# ^ why our own parse of Raw, not Redacted == Raw; 3.99.2 leaves pwd=, secret= and accessToken= values unredacted (#151)
+# ^ security a form outside the strict shape (userinfo, @, %, a credential-named property) keeps its row
+# ^ see test:test_real_formats_a07_jdbc_urls_with_any_credential_part_still_block
+GSG_TRUFFLEHOG_JQ_NO_CREDENTIAL='def no_credential:
+    type == "object" and .DetectorName == "JDBC" and ((.RawV2 // "") == "")
+    and ((.Raw | type) == "string")
+    and (.Raw | test("^jdbc:[a-z][a-z0-9]*(:[a-z][a-z0-9]*)*://[a-z0-9._-]+(:[0-9]+)?(/[a-z0-9._-]*)*([;?&][a-z0-9._-]+=[a-z0-9._-]*)*$"; "i"))
+    and (.Raw | test("[;?&][a-z0-9._-]*(user|pass|pwd|secret|token|key|cred|auth|login)[a-z0-9._-]*="; "i") | not);
+'
+
 trufflehog_rows() {
     local results="$1" rows="$2" windows="$3" prefixes="$4" scope="$5"
     # ^ security unmatched paths go to the primary report => no scanner row is discarded
     # shellcheck disable=SC2016 # jq program, not shell
-    "$JQ_BIN" -r --argjson prefixes "$prefixes" --argjson scope "$scope" --arg windows "$windows" "$GSG_JQ_CLEAN"'
+    "$JQ_BIN" -r --argjson prefixes "$prefixes" --argjson scope "$scope" --arg windows "$windows" "$GSG_JQ_CLEAN$GSG_TRUFFLEHOG_JQ_NO_CREDENTIAL"'
         (if type == "object" then . else error("not an object") end)
+        | select(no_credential | not)
         | (.SourceMetadata.Data.Filesystem // {}) as $fs
         | ($fs.line // 0) as $line
         | ($fs.file // "?" | if $windows == "1" then gsub("\\\\"; "/") else . end) as $file
@@ -15,6 +26,14 @@ trufflehog_rows() {
            ($file | ltrimstr($prefixes[$scope]) | clean),
            (if ($line | type) == "number" and $line >= 1 then ($line | floor | tostring) else "?" end)]
         | @tsv' "$results" >"$rows" 2>/dev/null
+}
+
+# ^ invariant rc 0 only when the results file holds at least one result and every result passes no_credential
+trufflehog_all_without_credential() {
+    local verdict
+    # shellcheck disable=SC2016 # jq program, not shell
+    verdict="$("$JQ_BIN" -s "$GSG_TRUFFLEHOG_JQ_NO_CREDENTIAL"'length >= 1 and all(.[]; no_credential)' "$1" 2>/dev/null)" || return 1
+    [ "$verdict" = true ]
 }
 
 scan_trufflehog() {
@@ -77,7 +96,8 @@ scan_trufflehog() {
         printf 'trufflehog: timed out after %ss; the scan did not complete\n' "$SCAN_TIMEOUT_SECONDS" >>"$errs" || return 1
     elif [ "$rc" -eq 183 ]; then
         # ^ security preserve the exit-status marker even if no scope received a finding => the report still blocks (#31)
-        if [ "$found" -eq 0 ]; then
+        # ^ invariant no marker only when every result was read and none carries a credential (#151); an empty or unreadable file keeps it
+        if [ "$found" -eq 0 ] && ! { [ "$parse_failed" -eq 0 ] && trufflehog_all_without_credential "$results"; }; then
             : >"$out/trufflehog.found" || return 1
             if [ "$parse_failed" -eq 0 ]; then
                 printf 'trufflehog: reported findings (exit 183) but returned no readable results\n' >>"$errs" || return 1

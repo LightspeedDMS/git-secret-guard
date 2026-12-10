@@ -238,6 +238,26 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   CLI exits by itself, and the job folder stays busy until then.
 - **Possible fix.** The caller dispatches no chunk with less than about 2 s left; or a Windows job object around each job.
 
+## Windows: an interrupted scan can leave its work dir
+
+- **What.** On Windows an interrupted commit (Ctrl-C, a closed terminal, TERM) stops the scan by walking the process tree once,
+  from the supervisor and from the worker's cleanup (no process groups). A process started or exec'd while the scanners are still
+  starting can escape that walk. Two outcomes were seen on the Windows test machine. A survivor can keep a handle in the work dir
+  (the betterleaks branch runs with the scan tree as its cwd): both removal attempts fail and the hook prints its
+  `could not remove the temporary scan directory ... delete it by hand` line. Or the folder stays and nothing is printed; a 19 s
+  stop points to the worker being force-killed after the supervisor's 15 s grace, before its cleanup. Linux and macOS stop
+  process groups.
+- **Why rare.** It needs an interrupt on Windows in the sub-second window while a scanner starts: 2 in about 100 deliberately
+  timed or loaded tries on the Windows test machine, and 1 failure of
+  `test_windows_only_an_interrupted_scan_leaves_no_native_process_and_no_work_dir` in about 150 Windows CI suite runs.
+- **If hit.** The commit is blocked either way, never made. A folder `git-secret-guard.XXXXXXXX` holding a copy of the staged
+  added lines stays in the hook's temp base: `TMPDIR` when it lies inside your home folder, else `%USERPROFILE%\.tmp`
+  (`$HOME/.tmp`; Git for Windows sets `TMPDIR=/tmp`, so usually this one). It is readable only through your profile's
+  permissions. Delete it by hand once no scanner is running.
+- **Possible fix.** Repeat the tree stop until a walk finds no descendant, also stop any process whose command line names the
+  work dir, then retry the removal within the worker grace; or a Windows job object around the scan, which bash cannot create
+  without a helper program.
+
 ## A kill during an LLM check settings save leaves a lock folder or a temp file
 
 - **What.** `git-secret-guard llm-scan ...` and the hook's notice claim save the settings under a `mkdir` lock (`llm-scan.lock` in the state dir) and a temp file

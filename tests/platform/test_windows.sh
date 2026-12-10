@@ -456,12 +456,19 @@ test_stopping_a_worker_on_windows_without_descendants_runs_no_taskkill() {
     assert_contains "$(<"$SANDBOX/trap.out")" trap-ran "the worker's TERM trap ran"
 }
 
-ping_count() { "$TEST_SYSTEM32/tasklist.exe" //FI "IMAGENAME eq PING.EXE" 2>/dev/null | grep -c -i 'ping\.exe'; }
+PING_IMAGE=""
+# ^ why a sandbox-unique copy of PING.EXE, not PING.EXE; tasklist counts machine-wide, other tests start ping
+ping_count() {
+    if [ -z "$PING_IMAGE" ]; then printf '%s\n' -1; return 0; fi
+    "$TEST_SYSTEM32/tasklist.exe" //FI "IMAGENAME eq $PING_IMAGE" 2>/dev/null | grep -c -i -F -- "$PING_IMAGE"
+}
 
 test_windows_only_an_interrupted_scan_leaves_no_native_process_and_no_work_dir() {
     [ "$TEST_IS_WINDOWS" -eq 1 ] || skip_test "needs native Windows processes"
-    local stub="$SANDBOX/ping-scanner" i pid commit_pid
-    printf '#!/usr/bin/env bash\n%q -n 90 127.0.0.1 >/dev/null\n' "$TEST_SYSTEM32/PING.EXE" >"$stub" || return 1
+    local stub="$SANDBOX/ping-scanner" ping="$SANDBOX/gsgping-${SANDBOX##*.}.exe" i pid commit_pid
+    PING_IMAGE="${ping##*/}"
+    cp -- "$TEST_SYSTEM32/PING.EXE" "$ping" || return 1
+    printf '#!/usr/bin/env bash\n%q -n 90 127.0.0.1 >/dev/null\n' "$ping" >"$stub" || return 1
     chmod 755 "$stub" || return 1
     write_settings "$stub" "$stub" "$TEST_JQ"
     new_repo interrupted && stage_file a.txt one || return 1

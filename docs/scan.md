@@ -54,7 +54,8 @@ how to run the tests, and the limits of the scan. Exemptions have their own page
    then removes the temp dir, so no scanner outlives the commit. Windows has no process groups: there the hook finds every
    process below each scanner and stops them with `taskkill /T /F`, without a grace period. If the temp dir cannot be removed
    (Windows keeps a directory with an open file) the hook says so: `could not remove the temporary scan directory <dir>; it
-   holds the added lines of your staged changes, delete it by hand`. Results become rows of scanner, detector, status
+   holds the added lines of your staged changes, delete it by hand` (a rare Windows case leaves it silently:
+   [rarities.md](rarities.md#windows-an-interrupted-scan-can-leave-its-work-dir)). Results become rows of scanner, detector, status
    (always `match`: a pattern matched, nothing was verified), file and line. Only those are printed, never a value; log lines are
    reduced to their message words. No scanner tests a credential against a vendor: trufflehog runs with `--no-verification`
    and betterleaks never gets its `--validation` flag. Both also run with a dead proxy (`http://127.0.0.1:9`) in their
@@ -817,7 +818,8 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   on Git for Windows there are no groups. MSYS `exec` replaces the Windows process but keeps the MSYS pid, so a Windows pid read
   at start goes stale and `taskkill /T` stops at the gap: `proc_windows_tree` walks `/proc/*/ppid` at stop time and
   `proc_stop_group` names each current `winpid` to `taskkill /T /F` (no grace period). A survivor keeps the work dir busy, so the staged lines stay on disk
-  (`test_windows_only_an_interrupted_scan_leaves_no_native_process_and_no_work_dir`). The coverage reminder starts through plain `"$BASH"` there, because the settings hold no `SETSID_BIN`. Background jobs start with SIGINT ignored, so INT tests run
+  (`test_windows_only_an_interrupted_scan_leaves_no_native_process_and_no_work_dir`; a process started during the walk can escape it:
+  [rarities.md](rarities.md#windows-an-interrupted-scan-can-leave-its-work-dir)). The coverage reminder starts through plain `"$BASH"` there, because the settings hold no `SETSID_BIN`. Background jobs start with SIGINT ignored, so INT tests run
   git with `env --default-signal=INT`.
 - **The supervisor never blocks in `wait`.** The test `test_a_hup_right_after_ctrl_c_leaves_no_work_dir_behind` (INT to the hook's group, HUP to its pid
   right after) failed about 0.27 % of runs on bash 5.3.15 (4 in 1460): the supervisor aborted with `free(): double free detected in tcache 2` (status 134)

@@ -666,6 +666,18 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   `test_real_pii_a_commit_holding_the_samples_makes_no_connect_to_a_non_loopback_address` (skips, naming why, without strace or ptrace), and
   `test_real_a_fake_credential_blocks_even_with_network_access` skips offline. `DEAD_PROXY` arrays left in other test files
   are extra isolation only.
+- **No overseer.** trufflehog also runs `--local-dev`, a hidden flag whose only effect is to skip `jpillora/overseer`, the
+  self-update wrapper its `main()` otherwise always uses. `--no-update` only removes the update check: overseer still hashes the
+  36 MB binary, starts it again as a second process and runs the scan there, so the Go start-up (detector regexes) is paid twice.
+  Measured on 3.99.2, Linux x86_64: one scan of a small tree 1.29 CPU-s with overseer, 0.63 without; a commit through the hook
+  (`pre-commit` and `commit-msg`, LLM check off) 2.8 CPU-s and 2.8 s wall before, 1.5 CPU-s and 1.6 s after. Same exit status,
+  rows and `finished scanning` line. trufflehog also sets `SIGTERM` as overseer's restart signal: a 0.8 s `timeout` ended an
+  overseer scan of 50 MB at 1.75 s, a `--local-dev` one at 0.83 s. trufflehog's own handler exits 0 on `SIGTERM`, with or
+  without overseer; the commit still blocks because `timeout` returns 124 and an exit 0 counts only with the completion
+  line above: keep both. The flag is hidden: a trufflehog that drops it exits 1 on
+  the unknown flag (3.99.2 does so for any unknown flag), the scan fails and the commit blocks. Pinned by
+  `test_real_trufflehog_runs_without_overseer_whatever_its_probe_variable_says`: only overseer answers its sanity-check
+  variable, so the test tells an overseer run from a direct one, and fails if a newer trufflehog changes either.
 - **betterleaks 1.9.0 exit codes and logs.** Clean is 0 and `[]`. The default leak status 1 equals the fatal status, so the
   adapter passes `--exit-code 42` (`GSG_BETTERLEAKS_LEAK_RC`). `WRN skipping ...` still exits 0 or the leak status, so it
   counts as an error. Only the message words of ERR, FTL and `WRN skipping` lines are printed, cut at the first `key=`

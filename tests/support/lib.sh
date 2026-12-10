@@ -393,11 +393,22 @@ service_env() {
     fi
 }
 
+repo_enter() {
+    gitx init -q "$REPO" || return 1
+    cd -- "$REPO" || return 1
+}
+
+# ^ hazard new_repo NAME reuses an existing $SANDBOX/repos/NAME; a generated name goes through fresh_repo; test:test_no_test_names_a_new_repo_with_random
 new_repo() {
     REPO="$SANDBOX/repos/$1"
     mkdir -p -- "$REPO" || return 1
-    gitx init -q "$REPO" || return 1
-    cd -- "$REPO" || return 1
+    repo_enter
+}
+
+fresh_repo() {
+    mkdir -p -- "$SANDBOX/repos" || return 1
+    REPO="$(mktemp -d -- "$SANDBOX/repos/$1.XXXXXX")" || return 1
+    repo_enter
 }
 
 # ^ why through the index, not ln -s; on Windows ln -s writes no symlink native git can see, and the refusal of a symlink at HEAD must be tested there too

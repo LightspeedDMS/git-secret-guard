@@ -714,7 +714,7 @@ st_share_list() {
 }
 
 st_commit_probe() {
-    new_repo "probe$RANDOM" && stage_file src/ok.txt hello "nothing secret" || return 1
+    fresh_repo probe && stage_file src/ok.txt hello "nothing secret" || return 1
     commit_cap probe
 }
 

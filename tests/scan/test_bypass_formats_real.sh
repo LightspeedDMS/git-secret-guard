@@ -170,6 +170,73 @@ test_real_formats_a07_connection_strings_with_a_password_are_blocked() {
     no_leak "$pw"
 }
 
+# ^ why a commit of its own, not a batch; trufflehog exits 183 on these JDBC URLs (#151) and the dropped rows must not read as lost rows
+test_real_formats_a07_jdbc_urls_without_a_credential_commit() {
+    need_real_tools
+    local j="jdbc"":"
+    # shellcheck disable=SC2016 # a Spring placeholder, not shell
+    commit_files a07n \
+        a07n/application.yml "$(printf 'spring:\n  datasource:\n    url: ${DB_URL:%spostgresql://localhost:5432/orders}' "$j")" \
+        a07n/mysql.properties "url=${j}mysql://db:3306/app?useSSL=false" \
+        a07n/mssql.properties "url=${j}sqlserver://host;databaseName=x" \
+        a07n/pg.properties "url=${j}postgresql://db:5432/orders?ssl=true&sslmode=require" || return 1
+    catalog A07-jdbc-no-credential Allow 'git commit (JDBC URLs with no user name, password or credential property)'
+    assert_passes_scanned A07-jdbc-no-credential
+}
+
+# ^ why pwd, secret and accessToken, not password alone; trufflehog 3.99.2 leaves those values unredacted => Redacted cannot judge a credential
+test_real_formats_a07_jdbc_urls_with_any_credential_part_still_block() {
+    need_real_tools
+    local j="jdbc"":" pw f
+    pw="$(det_chars 20 "$ALNUM" 42)"
+    commit_files a07c \
+        a07c/userinfo.properties "url=${j}mysql://app"":$pw@db:3306/app" \
+        a07c/pwd.properties "url=${j}mysql://db:3306/app?pw""d=$pw" \
+        a07c/secret.properties "url=${j}mysql://db:3306/app?sec""ret=$pw" \
+        a07c/token.properties "url=${j}mysql://db:3306/app?accessTo""ken=$pw" \
+        a07c/mssql.properties "url=${j}sqlserver://host;databaseName=x;user=app;pass""word=$pw" \
+        a07c/oracle.properties "url=${j}oracle:thin:app/$pw@db:1521/ORCL" \
+        a07c/user.properties "url=${j}postgresql://db:5432/orders?user=app" \
+        a07c/free.properties "url=${j}mysql://db:3306/app" || return 1
+    assert_blocked A07-jdbc-credential
+    for f in userinfo pwd secret token mssql oracle user; do
+        catalog_sample "A07-jdbc-$f" Block "git commit (a JDBC URL with a credential part: $f)" "a07c/$f."
+        assert_row trufflehog JDBC "a07c/$f.properties" "A07-jdbc-$f"
+    done
+    assert_no_row a07c/free.properties "a credential-free JDBC URL beside them"
+    no_leak "$pw"
+}
+
+# ^ why built-in type names only, not any capitalised word; "Welcome!" under a password key has the same shape as a type (#153)
+test_real_formats_a_type_annotation_under_a_password_name_commits() {
+    need_real_tools
+    local p="pass""word" cap="Pass""word"
+    commit_files ta \
+        ta/schema.graphql "$(printf 'type Mutation {\n  login(email: String!, %s: String!): AuthPayload\n  reset(%s: [String!]!): Boolean\n}\ninput I {\n  %s: String!\n  old%s: ID!\n}' "$p" "$p" "$p" "$cap")" \
+        ta/User.kt "data class User(val $p: String?)" \
+        ta/User.cs "public string? $cap { get; set; }" \
+        ta/User.swift "var $p: String!" || return 1
+    catalog TA-type-annotation Allow 'git commit (a password field typed String!, [String!]!, String? in GraphQL, Kotlin, C# and Swift)'
+    assert_passes_scanned TA-type-annotation
+}
+
+test_real_formats_a_password_value_beside_a_type_annotation_still_blocks() {
+    need_real_tools
+    local p="pass""word" cap="Pass""word" pw word="Wel""come!"
+    pw="$(det_chars 16 "$ALNUM" 43)"
+    commit_files tv \
+        tv/schema.graphql "$(printf 'type Mutation {\n  login(email: String!, %s: String!): AuthPayload\n}' "$p")" \
+        tv/config.yml "$(printf 'db:\n  %s: %s' "$p" "$word")" \
+        tv/config.json "{\"$p\": \"$pw\"}" \
+        tv/custom.graphql "input I { $p: $cap! }" || return 1
+    assert_blocked TV-value-beside-type
+    assert_no_row tv/schema.graphql "the String! annotation beside real values"
+    assert_row betterleaks generic-password tv/config.yml "a letters-and-symbol YAML value" 2
+    assert_row betterleaks generic-password tv/config.json "a JSON value"
+    assert_row betterleaks generic-password tv/custom.graphql "a custom scalar type (a documented limit)"
+    no_leak "$pw"
+}
+
 test_real_formats_a08_a_jwt_and_bearer_headers_are_blocked() {
     need_real_tools
     local jwt bearer

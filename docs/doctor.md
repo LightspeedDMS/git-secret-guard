@@ -9,9 +9,10 @@ git-secret-guard doctor --roots ~/Dev ~/work     # only these roots (several all
 ```
 
 The default root is your home directory on every platform, so a repository is covered wherever it was cloned. The search
-goes through everything below it, hidden directories and caches included, and takes as long as your home is large; the
-repository checks then cost a few git calls each. `--roots` narrows it. **On macOS** a default run leaves out `~/Library`
-(system data, and reading it raises privacy prompts) and `~/.Trash`, and the first run still asks for access to folders such
+goes through everything below it except hidden directories (a name that starts with `.`, such as `~/.cache`) and
+`node_modules`, and takes as long as your home is large; the repository checks then cost a few git calls each. `--roots`
+narrows it, and a root it names is searched even when its own name starts with `.`. **On macOS** a default run also leaves
+out `~/Library` (system data, and reading it raises privacy prompts), and the first run still asks for access to folders such
 as Desktop, Documents and Downloads: allow it, or those folders are listed as unreadable. `--roots ~/Library` searches it anyway.
 
 `--roots` takes one or more directories (relative ones are resolved; overlapping roots count a repository once) and cannot
@@ -103,9 +104,13 @@ These are machine lines like the others: a PROBLEM is recorded in the findings r
 With no `--roots` the root is **your home directory** (`$HOME`), on Linux, macOS and Windows; `--roots` searches exactly
 the directories it names. Every directory at most **31 levels** below a root that holds a `.git` entry (directory or
 file) is a repository: `ROOT/a`, `ROOT/a/b`, ... down to `ROOT/d1/.../d31`, and the root itself. The search is bounded on purpose; a repository
-deeper than that is not found. `node_modules` directories are not entered, at any depth. Symlinks are not followed.
-**On macOS a default run leaves out `~/Library`** (system data; reading it raises privacy prompts) **and `~/.Trash`**
-(blocked without Full Disk Access, it would be a PROBLEM on every run). `doctor --roots ~/Library` or `--roots ~/.Trash`
+deeper than that is not found. `node_modules` directories are not entered, at any depth. **Hidden directories below a
+root are not entered** (a name that starts with `.`, at any depth; nobody keeps source code there, and test suites leave
+fixture repositories in such folders), so a repository inside one is not found and an unreadable one is no finding; a
+repository's own `.git` is found as before, and a root named with `--roots` is searched even when its own name starts with
+`.` (`--roots ~/.cache`). Commit scanning is unaffected: the hook scans every commit in any repository where it is enabled.
+Symlinks are not followed. **On macOS a default run also leaves out `~/Library`** (system data; reading it raises privacy
+prompts; `~/.Trash`, blocked without Full Disk Access, is hidden anyway). `doctor --roots ~/Library` or `--roots ~/.Trash`
 searches it, and a `Library` folder anywhere else (a Unity project, say) is searched. Repositories are
 deduplicated by `git rev-parse --git-common-dir`, so a **worktree** is reported once, under its main repository (shown as
 `worktrees: ...`; when the main repository is outside the roots it is still named, from its common dir). Bounds, all
@@ -115,8 +120,12 @@ shorter list. **A directory the user cannot read** (a database data dir, a folde
 `find` says `Operation not permitted`) does not stop the report: it is listed under `not searched:` as `PROBLEM  cannot
 read <dir>; repositories below it are not checked`, the rest is checked, and the exit status is 1. This holds when a second
 search names the unreadable directories (1 to 20000 of them); a permission error it cannot pin on a directory, or more
-than 20000, is a doctor error (exit status 2). A `.git` that git cannot open is **listed**
-(`cannot be inspected: ...`), not skipped; so is a `.git` entry that does not resolve to its own directory (an empty
+than 20000, is a doctor error (exit status 2). **A `.git` git says is no repository is skipped**, not reported and not
+counted: git's own verdict, read in the C locale, is `not a git repository`, `invalid gitfile format` (an empty `.git`
+file), `no path in gitfile` or `gitfile does not point to a valid repository` (a `.git` file naming a missing directory).
+No commit can run there, so there is nothing to cover. Any other refusal is **listed** as `cannot be inspected: ...`
+(dubious ownership, a config git cannot read, an unknown extension, a timeout, a gitfile git cannot open or read); so is a
+`.git` entry that does not resolve to its own directory (an empty
 `parent/fixtures/sub/.git` makes git answer for `parent`: it is reported as `sub`, `git resolves it to <parent>`, and the
 parent is judged on its own). Bare repositories have no `.git` entry and are not found; a linked worktree of a bare
 repository is, and it is reported under the bare repository's path (its common dir), like any other worktree.
@@ -194,7 +203,8 @@ quoted from a malformed state file is cut at 80 characters without `…` (the me
 **Limits.** The hook-effective check runs in every worktree, but the HEAD files (`.secret-scan-ignore`, `.gitleaks.toml`)
 are read at the HEAD of one checkout: the main checkout when the search found it, otherwise the first linked worktree it
 found. Another worktree on another branch can carry a different `.secret-scan-ignore`, which is not read. A linked worktree outside `--roots` is not checked: only `.git` entries under the roots are looked at, even when its
-main repository is inside them. Bare repositories and repositories deeper than 31 levels below a root are not found.
+main repository is inside them. Bare repositories, repositories deeper than 31 levels below a root and repositories
+inside a hidden directory below a root are not found.
 Doctor reports what the config files say: before it looks it drops every variable that `git rev-parse --local-env-vars`
 lists, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` included, so a switch-off exported in your shell (or `--no-verify`)
 is not visible to it. A git older than 2.54 shows up only as the git warning above. `doctor` does not ask systemd whether
@@ -221,7 +231,7 @@ checkout). The finding lines are sorted (C locale) with duplicates removed, and 
 caller can say "as of <time>"). A full run replaces the machine records and the records of every repository it saw, and
 keeps the rest, also under its own roots: a record under the roots is dropped only when the repository is **proven gone**
 (no `.git` there and every directory above it searchable). A repository the search cannot reach (deeper than 31 levels,
-below `node_modules`, below an unreadable directory, under `~/Library` or `~/.Trash` on a default macOS run) therefore keeps its record across full runs until a recheck reaches it. A full run that finds nothing leaves a
+below `node_modules`, below a hidden directory, below an unreadable directory, under `~/Library` on a default macOS run) therefore keeps its record across full runs until a recheck reaches it. A directory git says is no repository ([discovery](#repository-discovery)) gets no finding, so its old record ends at the next full run or recheck. A full run that finds nothing leaves a
 record with no findings of its own (kept records of repositories it did not reach stay). A repository whose path the record cannot hold (a control character) is named on stderr (`not recorded`), never
 silently lost. **Unreadable directories (`not searched:`) are listed as PROBLEMs by the full run but are not recorded**: only
 discovery finds them and a recheck never discovers, so the recheck could not confirm them.
@@ -440,9 +450,14 @@ starts with a bare environment). Stdout and stderr go to `doctor.log` in the sta
 `autoupdate_report_age` (prints nothing; needs `autoupdate_report_interval` first): it sets `AR_AGE_WHY`, `AR_AGE_SEE` and `AR_AGE_STALE`
 (1 = past the limit, 0 = not judged), `autoupdate_doctor_age` prints `timer inactive: <AR_AGE_WHY><AR_AGE_SEE>` byte for byte as before #94,
 and `autoupdate_status_lines` turns the same result into `auto-update: installed` plus one `update job:` WARNING. The older check is `autoupdate_needs_install` of `lib/autoupdate/autoupdate.sh` on `<checkout>/VERSION`, so `update` and doctor share one version-gap rule and one strict `x.y.z` test. `checked_at` must match `^YYYY-MM-DDTHH:MM:SSZ$` before `date -u -d` sees it (GNU `date -d` accepts free text such as `next year`). The linger file is `$GITUP_ROOT/var/lib/systemd/linger/<id -un>`, so tests move it with `GSG_GITUP_ROOT` like the other system paths; "now" is the real clock, and the stale cases write an old `checked_at` or `touch -d` the timer unit. The systemctl stand-in does not write the `timers.target.wants` link: `ar_begin` in the test makes it. Tests: `tests/autoupdate/test_autoupdate_report.sh` (`ar_no_tool_calls` proves no `systemctl` or `loginctl` call). `<checkout>/VERSION` is read by `autoupdate_first_line`, which opens only a regular file (a link counts when its target is one) and reads at most `GSG_UPDATE_LINE_MAX` (1024) characters of line 1: a FIFO or a device there is "no version", never a hang (`test_a_fifo_as_the_checkout_version_does_not_hang_doctor`, bounded by `timeout`). Version parts are 1 to 9 digits (`GSG_UPDATE_VERSION_RE`), so a huge one-line VERSION is no version and is never printed. A checkout path is printed cut at `GSG_UPDATE_PATH_SHOW_MAX` (200) characters with `…` (`AR_CO_SHOW`); `-d` and the VERSION read use the path as recorded.
-- **Discovery**: `find ROOT -maxdepth 32 ... -name node_modules -type d -prune -o -name .git -prune -print0` under
-  `LC_ALL=C`, bound `GSG_DOCTOR_MAX_ENTRIES`; `doctor_prune_args` adds the macOS skips (`-samefile`, see its comment) to
+- **Discovery**: `find ROOT -maxdepth 32 -mindepth 1 ... GSG_DOCTOR_SKIP_DIRS -name .git -prune -print0` under
+  `LC_ALL=C`, bound `GSG_DOCTOR_MAX_ENTRIES`; `GSG_DOCTOR_SKIP_DIRS` (prune `node_modules` and every `.*` directory but
+  `.git`) is shared by both finds, and `-mindepth 1` keeps a hidden root from being pruned (the second find then adds the
+  root to its readability check itself). `doctor_prune_args` adds the macOS skips (`-samefile`, see its comment) to
   both finds. Repositories are grouped by `--git-common-dir` (two separate `rev-parse` calls; names may hold newlines).
+  Both `rev-parse` calls run under `LC_ALL=C`, so `doctor_classify_dir` can read git's no-repository verdicts (git
+  translates them otherwise); such a directory goes to `DR_NO_REPO`, which `doctor_rec_save_full` adds to the replaced set
+  (a recheck replaces every recorded path anyway). The other `cannot be inspected` texts are therefore English too.
   `doctor_resolves_here` catches an empty `.git` that git answers for the parent (on Windows it compares in git's `C:/` long
   form, `cygpath -m -l`). A find that fails only with
   `Permission denied` or `Operation not permitted` goes to `doctor_unreadable`, which returns 1 (exit 2) unless its second

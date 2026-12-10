@@ -248,6 +248,8 @@ git-secret-guard: 2 coverage problems still open (doctor run 2026-11-03):
   `git commit --no-verify` hint, after a "nothing was scanned" block, after "no added lines to scan". The `date` is the
   `time` line of the record (the last full search). The count and the lines come from what `doctor --recheck` still finds
   broken, so a repository you fixed stops being listed on the next commit and leaves the record.
+- **At most 5 lines.** The count is always the exact number of open problems; only the first 5 are listed, in the order
+  doctor printed them, then `  ... and N more`, then the pointer to `git-secret-guard doctor`, which lists them all.
 - **How.** The hook starts `<share>/bin/git-secret-guard doctor --recheck` as a separate process (its own session, through
   the same `bash` the hook runs under), never by loading doctor code. Every recorded repository is re-checked, with no limit
   on their number and no total time limit; each git call keeps `DOCTOR_TIMEOUT_SECONDS`. The `GIT_*` variables git sets for
@@ -360,6 +362,14 @@ have rules or detectors of their own. Where a bare-key rule here matches the sam
 `DEEPSEEK_API_KEY=`), both findings are reported. A low-confidence generic built-in (`generic-password`, `generic-api-key`) on the same
 value can be left out next to ours: that is why the two `password-assignment` rules do not list the names those two already cover.
 
+**A match that carries no credential value is not a finding.** A trufflehog `JDBC` match with no credential part is dropped (#151):
+a plain `jdbc:<driver>://host[:port][/db]` whose properties have no name holding `user`, `pass`, `pwd`, `secret`, `token`, `key`,
+`cred`, `auth` or `login` (a Spring `${DB_URL:...}` default URL, `;databaseName=x`, `?useSSL=false`). Userinfo, an `@`
+or any other shape keeps the row. A built-in type name after a password key is not a value either (#153): `String!`, `[String!]!`,
+`String?`, `ID!`, any case, in GraphQL, Kotlin, Swift or C# (an `[[allowlists]]` entry for `generic-password` in our rule file). A custom
+scalar type (`Password!`) still blocks, because it has the shape of a real value (`Welcome!`): put `# betterleaks:allow` on its line.
+With a HEAD `.gitleaks.toml` that entry is off like the rest of our rule file: copy it into that config.
+
 **Not detected:** a key with no shape of its own written bare on a line (Mistral, Cohere, Together AI, Deepgram, AssemblyAI, Weights &
 Biases, Azure OpenAI, and a legacy Pinecone key, which is a plain UUID): it looks like any hash or id, so only the vendor's name, a key
 variable or a client call next to it makes it a finding (betterleaks' vendor rules, `generic-api-key`, the two Azure OpenAI rules above; the
@@ -396,7 +406,7 @@ the value is never printed. The rules are betterleaks rules of ours (`lib/scan/b
 | `pii-us-ssn-context` | the same number as 9 bare digits or `NNN NN NNNN` | an SSN keyword on the **same line** (`ssn`, `social security`, `socialSecurityNumber`, `soc sec`, `taxpayer id`, `tin`, any case) |
 | `pii-credit-card` | Visa (13, 16 or 19 digits), Mastercard (51-55, 2221-2720), Amex (34, 37), Discover (6011, 65, 644-649), with optional spaces or dashes | a passing **Luhn check**; not inside a longer alphanumeric run |
 | `pii-iban` | an IBAN, compact or in groups of four | a passing **mod-97 check**; not inside a longer alphanumeric run |
-| `pii-phone-context` | an E.164 number (`+` and 8-15 digits) or a North American number | a phone keyword (`phone`, `mobile`, `tel`, `cell`, any case) on the **same line**; for a North American number the area code and the exchange do not start with 0 or 1 |
+| `pii-phone-context` | an E.164 number (`+` and 8-15 digits) or a North American number | a phone keyword (`phone`, `mobile`, `tel`, `cell`, any case) on the **same line**; for a North American number the area code and the exchange do not start with 0 or 1, and not `555-0100` to `555-0199`, the range reserved for fiction, with any area code (#152) |
 
 A keyword on the line above does not count (`ssn:` then the number on the next line is not reported).
 
@@ -630,6 +640,10 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   line: those lines are scan errors, and only their `msg` is printed (other fields can hold verifier URLs with the
   candidate). Findings exit 183. Exit 0 or 183 counts only with `{"msg":"finished scanning","chunks":N}`, `N >= 1`, so
   `/bin/true` as `TRUFFLEHOG_BIN` is an error. `tests/scan/test_real.sh` pins this and fails if a newer version changes it.
+  A `JDBC` result with no credential part ([Credential rules](#credential-rules), `GSG_TRUFFLEHOG_JQ_NO_CREDENTIAL`) gets no row. When every
+  result of an exit 183 is one, no `trufflehog.found` marker and no error are written; an empty or unreadable results file keeps both
+  (`trufflehog_all_without_credential`). The parse reads `Raw`, never `Redacted`: 3.99.2 leaves `pwd=`, `secret=` and `accessToken=`
+  values unredacted. jq 1.6 has no `scan/2`, so the predicate uses `test` only.
 - **One canonical work dir** (#121). trufflehog reports a cleaned path (one `/`), and `trufflehog_rows` maps a row to its scope by
   the work dir prefix. A `TMPDIR` with a trailing `/` (the macOS default) or a `//` inside left the row with the absolute temp
   path (shown on 1.5.1 too). The hook replaces `work` with its physical path (`CDPATH='' cd -P` plus `pwd -P`, no `realpath`)
@@ -897,7 +911,9 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   `cleanup` like the scanners; `{ wait "$rpid"; } 2>/dev/null` hides bash's own `Killed` message. The record path comes from
   `state_dir_path` and `GSG_FINDINGS_MAGIC` (`lib/core/common.sh`, shared with doctor). The `git rev-parse --local-env-vars`
   names are unset in the child; `test_the_commits_environment_does_not_reach_the_recheck_of_other_repositories` reads them
-  from a `setsid` stand-in, because a fake `git` on `PATH` never runs inside a hook. Tests: `tests/scan/test_reminder.sh`.
+  from a `setsid` stand-in, because a fake `git` on `PATH` never runs inside a hook. The list bound is
+  `GSG_REPORT_MAX_REMINDER_LINES` (5): the awk of `report_reminder` counts every PROBLEM line, keeps the first five and prints the
+  total as its first output line (`test_the_reminder_prints_five_problems_whole_and_cuts_at_the_sixth`). Tests: `tests/scan/test_reminder.sh`.
 - **Test helpers.** `write_settings` (`tests/support/lib.sh`) writes `TEST_SETSID`/`TEST_TIMEOUT` and the versions `1.2.3`/`4.5.6`.
   Lifecycle (`tests/support/lifecycle.sh`): `lc_begin` wipes the sandbox and installs `lc_systemctl_standin` (log in
   `$SANDBOX/systemctl.log`, failures from `$SANDBOX/systemctl.fail`) and `lc_brew_standin` (`brew.map`, `brew.fail`,

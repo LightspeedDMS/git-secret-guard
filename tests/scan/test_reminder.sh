@@ -12,6 +12,7 @@ HOLD_SECONDS=600
 WAIT_TRIES=150
 POLL_SECONDS=0.1
 SETTLE_SECONDS=1
+REMINDER_LIST_MAX=5
 REMINDER_HINT="  run git-secret-guard doctor for the full report"
 RECHECK_FAILED_RE='^git-secret-guard: coverage re-check failed \(.*\); run git-secret-guard doctor$'
 
@@ -216,7 +217,7 @@ test_the_commits_environment_does_not_reach_the_recheck_of_other_repositories() 
     done
 }
 
-test_every_recorded_problem_is_rechecked_and_printed_with_no_limit() {
+test_every_recorded_problem_is_rechecked_and_counted_and_five_are_listed() {
     rem_begin || return 1
     local i
     for i in $(seq 1 "$MANY_REPOS"); do
@@ -228,7 +229,10 @@ test_every_recorded_problem_is_rechecked_and_printed_with_no_limit() {
     assert_rc 0 "the commit passes"
     assert_contains "$ERR" "git-secret-guard: $MANY_REPOS coverage problems still open (doctor run $(rec_date)):" "count line"
     assert_eq "$(grep -c "coverage problems still open" <<<"$ERR")" 1 "one header"
-    assert_eq "$(grep -c "^  $DR_REAL/r[0-9]*: disabled in local config" <<<"$ERR")" "$MANY_REPOS" "one line per problem"
+    assert_eq "$(grep -c "^  $DR_REAL/r[0-9]*: disabled in local config" <<<"$ERR")" "$REMINDER_LIST_MAX" "five problem lines"
+    assert_contains "$ERR" "
+  ... and $((MANY_REPOS - REMINDER_LIST_MAX)) more
+$REMINDER_HINT" "the rest is counted, then the pointer to the full report"
 }
 
 test_the_scan_tree_and_scanner_outputs_are_gone_before_the_recheck_starts() {
@@ -288,6 +292,20 @@ test_the_reminder_lists_machine_and_repository_problems_in_the_order_doctor_prin
   /r/c: first
   /r/c: second
 $REMINDER_HINT" "the whole reminder"
+}
+
+test_the_reminder_prints_five_problems_whole_and_cuts_at_the_sixth() {
+    local i want="" n
+    fake_record
+    for n in "$REMINDER_LIST_MAX" "$((REMINDER_LIST_MAX + 1))"; do
+        { printf 'repos with findings:\n  /r/b\n' && for ((i = 1; i <= n; i++)); do printf '    PROBLEM  p%s\n' "$i"; done; } >"$SANDBOX/recheck.out" || return 1
+        run_report_reminder "$SANDBOX/recheck.out" "$SANDBOX/rec"
+        assert_rc 0 "$n problems: formatted"
+        want="git-secret-guard: $n coverage problems still open (doctor run 2026-03-04):"
+        for ((i = 1; i <= REMINDER_LIST_MAX; i++)); do want+=$'\n'"  /r/b: p$i"; done
+        if [ "$n" -gt "$REMINDER_LIST_MAX" ]; then want+=$'\n'"  ... and $((n - REMINDER_LIST_MAX)) more"; fi
+        assert_eq "$ERR" "$want"$'\n'"$REMINDER_HINT" "$n problems: the count stays exact, at most $REMINDER_LIST_MAX lines are listed"
+    done
 }
 
 test_the_reminder_refuses_output_it_cannot_read_as_problems() {

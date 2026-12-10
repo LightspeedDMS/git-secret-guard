@@ -291,14 +291,28 @@ test_an_unreadable_directory_is_a_listed_problem_and_the_rest_is_still_checked()
     assert_contains "$OUT" "summary: 2 repos, 1 covered" "and the summary counts them"
 }
 
-test_a_dot_git_that_git_cannot_open_is_listed_never_skipped() {
-    dr_begin && dr_repo fine || return 1
-    mkdir -p -- "$DR_ROOTS/stray/.git" || return 1
+# ^ external git 2.56 empty .git dir = not a git repository; empty file = invalid gitfile format; missing target = does not point to a valid repository
+test_a_dot_git_git_says_is_no_repository_is_skipped_and_other_refusals_stay_problems() {
+    dr_begin && dr_repo fine && dr_repo garbled || return 1
+    mkdir -p -- "$DR_ROOTS/emptydir/.git" "$DR_ROOTS/emptyfile" "$DR_ROOTS/gone" || return 1
+    : >"$DR_ROOTS/emptyfile/.git" && printf 'gitdir: %s/nowhere\n' "$SANDBOX" >"$DR_ROOTS/gone/.git" || return 1
+    printf '[core\n\tbroken = (\n' >>"$DR_ROOTS/garbled/.git/config" || return 1
+    mkdir -p -- "$LC_STATE" && printf 'git-secret-guard findings 1\ntime 2026-01-01T00:00:00Z\nrepo\t%s\t-\tcannot be inspected: fatal: not a git repository\n' \
+        "$DR_REAL/emptydir" >"$LC_STATE/findings" || return 1
     doctor
-    assert_rc 1 "a broken repository"
-    assert_contains "$OUT" "  $DR_REAL/stray
-    PROBLEM  cannot be inspected: fatal: not a git repository" "listed with git's own words"
-    assert_contains "$OUT" "summary: 2 repos, 1 covered" "counted, not covered"
+    assert_rc 1 "the repository git refuses for its config is still a PROBLEM"
+    assert_contains "$OUT" "  $DR_REAL/garbled
+    PROBLEM  cannot be inspected: " "a real refusal is listed"
+    assert_not_contains "$OUT" "$DR_REAL/empty" "a .git git calls no repository is no repository: no commit runs there"
+    assert_not_contains "$OUT" "$DR_REAL/gone" "nor a gitfile naming a missing directory"
+    assert_contains "$OUT" "summary: 2 repos, 1 covered" "and none of them is counted"
+    assert_not_contains "$(<"$LC_STATE/findings")" "$DR_REAL/emptydir" "its old record is replaced, so the reminder stops naming it"
+    printf 'git-secret-guard findings 1\ntime 2026-01-01T00:00:00Z\nrepo\t%s\t-\tcannot be inspected: fatal: invalid gitfile format\n' \
+        "$DR_REAL/emptyfile" >"$LC_STATE/findings" || return 1
+    gsg doctor --recheck
+    assert_rc 0 "the recheck a commit starts finds nothing open"
+    assert_empty "$OUT" "so the reminder prints nothing"
+    assert_not_contains "$(<"$LC_STATE/findings")" "$DR_REAL/emptyfile" "and the old record is dropped"
 }
 
 # ^ external git walks up from an empty .git directory and finds the parent repository; --show-toplevel names the parent, not the asked directory

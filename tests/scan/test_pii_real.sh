@@ -273,6 +273,28 @@ test_real_pii_phone_numbers_need_a_phone_keyword_on_the_line() {
     no_leak "$intl"
 }
 
+# ^ why every separator and +1, not one form; 555-0100 to 555-0199 is the NANP range reserved for fiction, with any area code (#152)
+test_real_pii_phone_numbers_in_the_fictional_555_01xx_range_never_match() {
+    need_real_tools
+    local area=202 ex=555 first=0100 last=0199 above=0200 below=0099
+    new_repo pfict || return 1
+    CASES=()
+    case_file dashed none "phone: $area-$ex-$first"
+    case_file plus_dashed none "\"phone\": \"+1-$area-$ex-$last\""
+    case_file paren none "tel: ($area) $ex-0150"
+    case_file dots none "mobile $area.$ex.0142"
+    case_file compact none "phone: +1$area$ex$first"
+    case_file spaced none "phone: +1 $area $ex $last"
+    case_file above pii-phone-context "phone: $area-$ex-$above"
+    case_file below pii-phone-context "phone: $area-$ex-$below"
+    commit_cap "fictional phones"
+    assert_rc 1 "the numbers outside the range block"
+    check_cases
+    assert_contains "$ERR" "2 potential secret(s)" "two phone rows, no more"
+    no_leak "$area-$ex-$above"
+    no_leak "$area-$ex-$below"
+}
+
 # ^ invariant stage_samples stages one file each for a dashed SSN, a Luhn-valid card, a lone AWS key ID and a fake GitHub token
 stage_samples() {
     stage_file s/ssn.txt "employee $(ssn_dashed)" &&

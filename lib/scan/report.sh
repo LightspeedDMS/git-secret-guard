@@ -73,26 +73,36 @@ report_reminder_due() {
     return 0
 }
 
+# ^ invariant report_reminder lists <= GSG_REPORT_MAX_REMINDER_LINES PROBLEMs plus one "... and N more" line; its count line counts all
+GSG_REPORT_MAX_REMINDER_LINES=5
+
 # ^ invariant $1 = a file with doctor --recheck's stdout, $2 = the findings record; prints the reminder on stderr, rc 1 and no output = unreadable
 # ^ security only PROBLEM texts doctor already sanitised are copied, control characters mapped to "?" again here; no stderr of doctor is used
 # ^ coupled inspect/doctor_findings.sh:doctor_rec_print_machine and doctor_rec_print_kept print the shapes named in the awk BEGIN block (path, PROBLEM lines)
 report_reminder() {
-    local l1 l2 date lines n
+    local l1 l2 date out lines n
     { { IFS= read -r l1 && IFS= read -r l2; } <"$2"; } 2>/dev/null || return 1
     if [[ ! $l2 =~ ^time\ ([0-9]{4}-[0-9]{2}-[0-9]{2})T ]]; then return 1; fi
     date="${BASH_REMATCH[1]}"
-    lines="$(awk -v controls="$GSG_REPORT_CONTROL_CLASS" '
+    out="$(awk -v controls="$GSG_REPORT_CONTROL_CLASS" -v max="$GSG_REPORT_MAX_REMINDER_LINES" '
         function clean(s) { gsub(controls, "?", s); return s }
+        function emit(s) { n++; if (n <= max) listed = listed s "\n" }
         BEGIN { path_indent = "  "; machine_prefix = "  PROBLEM  "; repo_prefix = "    PROBLEM  " }
         /^machine:$/ { sec = "m"; next }
         /^repos with findings:$/ { sec = "r"; next }
         sec == "r" && /^  [^ ]/ { path = clean(substr($0, length(path_indent) + 1)); next }
-        sec == "m" && index($0, machine_prefix) == 1 { print "  machine: " clean(substr($0, length(machine_prefix) + 1)); next }
-        sec == "r" && index($0, repo_prefix) == 1 { print "  " path ": " clean(substr($0, length(repo_prefix) + 1)) }
+        sec == "m" && index($0, machine_prefix) == 1 { emit("  machine: " clean(substr($0, length(machine_prefix) + 1))); next }
+        sec == "r" && index($0, repo_prefix) == 1 { emit("  " path ": " clean(substr($0, length(repo_prefix) + 1))) }
+        END {
+            if (n == 0) exit
+            printf "%d\n%s", n, listed
+            if (n > max) print "  ... and " (n - max) " more"
+        }
     ' "$1")" || return 1
-    if [ -z "$lines" ]; then return 1; fi
-    n="$(printf '%s\n' "$lines" | wc -l)" || return 1
-    n="${n//[[:space:]]/}"
+    if [ -z "$out" ]; then return 1; fi
+    n="${out%%$'\n'*}"
+    lines="${out#*$'\n'}"
+    if [[ ! $n =~ ^[0-9]+$ ]] || [ -z "$lines" ]; then return 1; fi
     ui_prefix 2 WARNING
     printf '%s%s: %s still open (doctor run %s):\n%s\n  run %s doctor for the full report\n' "$REPLY" "$GSG_NAME" "$(_report_count "$n" "coverage problem")" "$date" "$lines" "$GSG_NAME" >&2
 }

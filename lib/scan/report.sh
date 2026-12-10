@@ -46,6 +46,13 @@ report_pass_line() {
         "$(_report_tool_label trufflehog "${TRUFFLEHOG_VERSION:-}")" "$(_report_tool_label betterleaks "${BETTERLEAKS_VERSION:-}")" "$exempt" "$4" >&2
 }
 
+# ^ invariant the one pass line after both scanners passed, on a clean commit and before an LLM block; a paths-only commit names one file
+report_scan_pass_line() {
+    local files="$GSG_EXTRACT_FILES"
+    if [ "$GSG_PATHS_ONLY" -eq 1 ]; then files=1; fi
+    report_pass_line "$files" "$GSG_EXTRACT_LINES" "$GSG_EXEMPTED" "$SECONDS"
+}
+
 # ^ invariant arg = exempted files; the scan tree held no file, no scanner ran
 report_nothing_line() {
     ui_prefix 2 ok
@@ -96,12 +103,16 @@ report_reminder_failed() {
 }
 
 GSG_REPORT_MAX_FINGERPRINTS=10
+# ^ coupled the pattern guidance and the LLM guidance print these two lines; one wording for both blocks
+GSG_REPORT_AGENT_LINE='An automated agent asks its user before adding an exemption or using --no-verify.'
+GSG_REPORT_COMMIT_FIRST='commit the entry by itself first (git add <file> && git commit -m "<message>" <file>), then commit this change.'
 
 # ^ invariant $1 = the sorted rows file, $2 = "", staged, message or identity; prints fixed words and fields of the rows, never a value
 # ^ invariant at most GSG_REPORT_MAX_FINGERPRINTS fingerprint lines and one "... and N more" line; no icon, no escape sequence; --no-verify is printed after
 # ^ why skip, not guess, the fingerprint when the line is "?", the path has "?" or "\", or it is a root ignore file; the row may not match betterleaks
 _report_guidance() {
-    awk -F'\t' -v mode="${2:-}" -v identity_mode="$GSG_IDENTITY_SCOPE" -v max_fp="$GSG_REPORT_MAX_FINGERPRINTS" '
+    awk -F'\t' -v mode="${2:-}" -v identity_mode="$GSG_IDENTITY_SCOPE" -v max_fp="$GSG_REPORT_MAX_FINGERPRINTS" \
+        -v agent="$GSG_REPORT_AGENT_LINE" -v commit_first="$GSG_REPORT_COMMIT_FIRST" '
         $6 == "path" { paths = 1; next }
         $1 == "trufflehog" { tf = 1 }
         $1 == "betterleaks" {
@@ -135,10 +146,10 @@ _report_guidance() {
                 if (tf) print "     trufflehog has no per-finding file: its finding on a line that cannot hold a marker needs this step."
                 if (listed > 0) print "  .gitleaksignore and .secret-scan-ignore are read from the last commit, never from the commit being made:"
                 else print "  .secret-scan-ignore is read from the last commit, never from the commit being made:"
-                print "  commit the entry by itself first (git add <file> && git commit -m \"<message>\" <file>), then commit this change."
+                print "  " commit_first
             }
             if (paths) print "  For a path finding, rename the file or directory to remove the value, and rotate a real credential."
-            print "An automated agent asks its user before adding an exemption or using --no-verify."
+            print agent
         }' "$1" >&2
 }
 
@@ -362,6 +373,31 @@ llm_report_warnings() {
     if [ -n "$LLM_SCAN_STATE_WARNING" ]; then printf '%s: WARNING: %s\n' "$GSG_NAME" "$LLM_SCAN_STATE_WARNING" >&2; fi
 }
 
+# ^ security bash builtins only => a PATH tool cannot drop lines of a block; $2 = the indent put before each line of file $1
+_report_replay() {
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do
+        printf '%s%s\n' "$2" "$line" >&2 || return 1
+    done <"$1" || return 1
+}
+
+# ^ invariant fixed words, the merged report's catalogue rows and counts; never a value or model text; the hook prints --no-verify after
+_llm_report_block() {
+    ui_prefix 2 PROBLEM
+    printf '%s%s: %s finding(s) from the LLM check (%s) in lines this commit adds:\n' "$REPLY" "$GSG_NAME" "$LLM_SCAN_FINDINGS" "$LLM_SCAN_DISPLAY" >&2
+    _report_replay "$LLM_SCAN_JOBS/report" '  ' || return 1
+    printf '%s\n' 'What to do:' \
+        '  1. A real value: move it to configuration or to a file git ignores, and rotate it if it is a credential.' \
+        '  2. A false positive, one line: put gsg:sensitive-ok <reason> on that same line, the reason saying what the value is.' \
+        '     A marker works in this commit.' \
+        "  3. A false positive across files or repeated: add an entry to $GSG_LLM_ALLOW_FILE at the repository root (docs/llm-allow.md)." \
+        "     $GSG_LLM_ALLOW_FILE is read from the last commit, never from the commit being made:" \
+        "     $GSG_REPORT_COMMIT_FIRST" \
+        '  4. To turn the check off: git config --local gsg.llmScan false (this repository), git-secret-guard llm-scan disable (every repository).' \
+        "$GSG_REPORT_AGENT_LINE" >&2
+}
+
+# ^ order the pass line comes first and the findings block last in a block (#140); the hook adds the --no-verify line after it
 llm_scan_finish() {
     local outcome="$1"
     if [ "$outcome" != cooldown ] && ! llm_scan_cooldown; then
@@ -375,6 +411,8 @@ llm_scan_finish() {
     LLM_SCAN_STARTED=0
     case "$outcome" in
         hook-error | invalid-answer | findings | allow-invalid)
+            report_scan_pass_line
+            if [ -n "$LLM_SCAN_ALLOW_ERRORS" ]; then _report_replay "$LLM_SCAN_ALLOW_ERRORS" '' || return 1; fi
             if [ "$outcome" = hook-error ]; then
                 printf '%s: the LLM check failed inside git-secret-guard (%s); commit blocked, run git-secret-guard doctor\n' \
                     "$GSG_NAME" "$LLM_SCAN_ERROR" >&2
@@ -383,7 +421,7 @@ llm_scan_finish() {
                 printf '%s: the LLM answer from %s broke its contract; commit blocked, retry or disable llm-scan\n' \
                     "$GSG_NAME" "$LLM_SCAN_DISPLAY" >&2
             fi
-            if [ "$LLM_SCAN_FINDINGS" -gt 0 ]; then cat -- "$LLM_SCAN_JOBS/report" >&2 || return 1; fi
-            llm_report_warnings ;;
+            llm_report_warnings
+            if [ "$LLM_SCAN_FINDINGS" -gt 0 ]; then _llm_report_block || return 1; fi ;;
     esac
 }

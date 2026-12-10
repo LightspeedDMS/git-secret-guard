@@ -9,7 +9,7 @@ LLM_SCAN_ACTIVE=0 LLM_SCAN_STARTED=0 LLM_SCAN_VERSION_ACTIVE=0 LLM_SCAN_REG='' L
 
 LLM_SCAN_COUNT=0 LLM_SCAN_CLEAN=0 LLM_SCAN_UNAVAILABLE=0 LLM_SCAN_FINISHED=0 LLM_SCAN_FINDINGS=0
 LLM_SCAN_COOLDOWN=none LLM_SCAN_RESET=0 LLM_SCAN_CAUSE=none LLM_SCAN_ERROR='' LLM_SCAN_INVALID=0
-LLM_SCAN_PAYLOAD=''
+LLM_SCAN_PAYLOAD='' LLM_SCAN_ALLOW_ERRORS=''
 declare -a LLM_SCAN_VALID=()
 # shellcheck disable=SC2034 # LLM_SCAN_MISSING is read by the report library
 declare -A LLM_SCAN_PIDS=() LLM_SCAN_GROUPS=() LLM_SCAN_DETAILS=() LLM_SCAN_UNCHECKED=() LLM_SCAN_MISSING=()
@@ -411,6 +411,23 @@ llm_scan_before_dispatch() {
     return 0
 }
 
+# ^ order the allow-file errors wait in a file => llm_scan_finish prints the pass line before them; no file => they go to stderr at once
+llm_scan_allow_load() {
+    local err="$LLM_SCAN_PAYLOAD/allow.errors" rc=0
+    if ! : >"$err" 2>/dev/null; then
+        llm_allow_load "$LLM_SCAN_PAYLOAD" "$LLM_SCAN_CATALOGUE"
+        return
+    fi
+    llm_allow_load "$LLM_SCAN_PAYLOAD" "$LLM_SCAN_CATALOGUE" 2>"$err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        # shellcheck disable=SC2034 # read by llm_scan_finish in the report library
+        LLM_SCAN_ALLOW_ERRORS="$err"
+    elif [ -s "$err" ]; then
+        _report_replay "$err" '' || return 1
+    fi
+    return "$rc"
+}
+
 # ^ order the clock starts after the clean primary verdict, including any remaining context wait
 llm_scan_step() {
     local scan_work="$1" rc=0 outcome=clean
@@ -426,7 +443,7 @@ llm_scan_step() {
         llm_scan_finish hook-error
         return 1
     fi
-    if ! llm_allow_load "$LLM_SCAN_PAYLOAD" "$LLM_SCAN_CATALOGUE"; then
+    if ! llm_scan_allow_load; then
         llm_scan_finish allow-invalid
         return 1
     fi

@@ -89,6 +89,7 @@ test_launchd_update - 13
 test_lfs 260 27
 test_lifecycle_e2e - 17
 test_llm_allow - 4
+test_llm_block_output - 5
 test_llm_catalogue - 0
 test_llm_cli_claude - 5
 test_llm_cooldown - 2

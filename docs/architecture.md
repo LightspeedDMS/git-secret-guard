@@ -61,7 +61,8 @@ What one `git commit` runs; the step-by-step page is [scan.md#how-it-works](scan
    [Scan limits](scan.md#limits).
 8. **The verdict.** `report_results` (`lib/scan/report.sh`) cross-checks each scanner's exit status and prints its
    findings without values. A scanner failure blocks before LLM dispatch. A clean `pre-commit` verdict proceeds to
-   the [LLM orchestrator](llm-scan.md#orchestrator) in `lib/scan/llm-scan.sh`, then to `report_pass_line` if allowed.
+   the [LLM orchestrator](llm-scan.md#orchestrator) in `lib/scan/llm-scan.sh`, then to `report_scan_pass_line` if allowed.
+   An LLM block prints that pass line first, then its findings and guidance.
    A clean `commit-msg` run prints nothing.
 9. **The coverage reminder** (`pre-commit` only, once the work dir exists). When doctor's record holds problems (or is damaged),
    the hook empties its work dir and starts `doctor --recheck` as a separate process; the commit's exit status never depends on

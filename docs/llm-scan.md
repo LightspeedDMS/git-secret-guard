@@ -117,7 +117,33 @@ It treats HTTP 429 as rate limiting. See [engine health](#engine-health-limits-o
 A plan usage limit also says `rate limited` with the 5-minute cooldown, because Claude Code reports it with the same
 engine fields ([a known limit](rarities.md#claude-code-a-plan-usage-limit-reads-as-a-rate-limit)).
 
-Findings use the shipped rule catalogue and report paths, lines and rule names, with values kept private. An invalid HEAD
+Findings use the shipped rule catalogue and report paths, lines and rule names, with values kept private. Every block by
+the LLM check starts with the pattern scanners' [pass line](scan.md#how-it-works), so the output shows that the pattern
+scan ran and passed. Findings follow under a header naming their count and the CLI, indented, with the count line, a fixed
+"What to do" list and the `--no-verify` line. No line holds a value or text the model wrote:
+
+```text
+git-secret-guard: scanned 1 file, 2 added lines (trufflehog <x.y.z>, betterleaks <x.y.z>): no findings, 1s
+git-secret-guard: 2 finding(s) from the LLM check (claude) in lines this commit adds:
+  src/settings.py:6  T1592 Gather Victim Host Information  hard-coded; move it to configuration
+  src/settings.py:9  T1590.005 IP Addresses  hard-coded; move it to configuration
+  0 exceptions accepted, 0 findings dropped by allow entries or scope
+What to do:
+  1. A real value: move it to configuration or to a file git ignores, and rotate it if it is a credential.
+  2. A false positive, one line: put gsg:sensitive-ok <reason> on that same line, the reason saying what the value is.
+     A marker works in this commit.
+  3. A false positive across files or repeated: add an entry to .sensitive-info-allow at the repository root (docs/llm-allow.md).
+     .sensitive-info-allow is read from the last commit, never from the commit being made:
+     commit the entry by itself first (git add <file> && git commit -m "<message>" <file>), then commit this change.
+  4. To turn the check off: git config --local gsg.llmScan false (this repository), git-secret-guard llm-scan disable (every repository).
+An automated agent asks its user before adding an exemption or using --no-verify.
+To bypass this check for one commit: git commit --no-verify
+```
+
+A row ends in `exception rejected` when a [marker or `~` description](llm-allow.md) claim for it failed. A
+warning about unchecked work comes before the header. The steps are the [inline marker](llm-allow.md#inline-markers), an
+[allow entry](llm-allow.md#example-sensitive-info-allow) and the [opt-outs](#notice-and-controls). The other blocks below
+print the pass line first too, then their own lines. An invalid HEAD
 allow file blocks before dispatch when the commit has eligible material. See [the allow-file limits](llm-allow.md#walkthrough).
 A returned answer object that breaks the contract blocks with:
 
@@ -191,6 +217,13 @@ after the primary verdict. Every other preparation failure (Git, the extract par
 `llm_scan_cooldown`; `llm_scan_step` adds the `llm-scan disable` hint to that warning only when no state warning is set
 (a lost cooldown save would make its once-a-day claim false) and empties the warning of a commit
 inside a `not-installed` cooldown, which still records the outcome `cooldown`.
+
+`llm_scan_finish` prints a block (#140) in this order: `report_scan_pass_line` (one count rule with the clean path in
+`hooks/secret-scan`), the allow-file errors `llm_scan_allow_load` held in `allow.errors` of the payload folder (straight to
+stderr only when that file cannot be made), the hook-error and contract lines, the warnings, then `_llm_report_block`.
+That function draws the header through `ui_prefix`, copies the merged report with bash builtins (`_report_replay`), and
+prints fixed guidance sharing `GSG_REPORT_AGENT_LINE` and `GSG_REPORT_COMMIT_FIRST` with the pattern guidance. The hook adds
+the `--no-verify` line last. Tests: `tests/scan/test_llm_block_output.sh`.
 
 After the primary scan passes, the worker checks HEAD's allow file if there are candidates. It applies `[skip]` before
 the notice, identity, cooldown, CLI discovery and version checks. It checks the shipped prompt, catalogue and schema

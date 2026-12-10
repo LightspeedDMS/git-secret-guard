@@ -135,7 +135,9 @@ This file is an index: each topic states what must not break and links the doc h
   [llm-scan.md#the-cli-runner](docs/llm-scan.md#the-cli-runner).
 - **Output:** a clean commit prints one pass line, then the coverage reminder only after `REMINDER_READY=1`; the commit's exit status
   never depends on the reminder: [scan.md#the-coverage-reminder](docs/scan.md#the-coverage-reminder),
-  [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). **The `commit-msg` run** (the hook has one argument, the message file) comes
+  [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). An LLM block prints that pass line first (`report_scan_pass_line`, one
+  count rule for both), then header, rows, guidance, `--no-verify` last:
+  [llm-scan.md#limits-and-commit-outcomes](docs/llm-scan.md#limits-and-commit-outcomes). **The `commit-msg` run** (the hook has one argument, the message file) comes
   before `run_reminder` and `REMINDER_READY`, prints nothing when clean (the pass line stays the only line; HEAD's betterleaks files are
   announced as in the lines run), and starts no reminder. It scans the final staged diff and identity only when `GIT_INDEX_FILE` is set.
   HEAD's `.secret-scan-ignore` applies to staged paths. The message and identity are scanned independently of path exemptions.

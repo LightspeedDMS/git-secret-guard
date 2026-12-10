@@ -129,7 +129,8 @@ To bypass this check for one commit: git commit --no-verify
    install (or a value that is not digits and dots) prints the tool names without versions. The time is whole seconds
    (`$SECONDS`, because bash 4.4 and BSD `date` have no sub-second clock), so it can be off by one. The line holds no path, no
    candidate value and no scanner text. The counts are what was handed to both scanners; betterleaks' default config still skips some
-   paths itself (`node_modules/`, lockfiles, `go.sum`, ...), see "Betterleaks' default config skips whole paths" under Limits. Findings and every block keep their output and print no pass line. The `commit-msg` run comes after
+   paths itself (`node_modules/`, lockfiles, `go.sum`, ...), see "Betterleaks' default config skips whole paths" under Limits. Pattern-scanner findings and every other block keep their output and print no pass line; a block by the
+   LLM check prints this line first, then [its own lines](llm-scan.md#limits-and-commit-outcomes). The `commit-msg` run comes after
    `pre-commit`, so its findings or errors follow any pass line. In a repository with a `.gitleaks.toml` at HEAD its
    `using .gitleaks.toml from HEAD ...` line (or, for a config betterleaks refuses, its skip WARNING) is printed again after the pass line. There is no switch
    to silence it: `settings` is rewritten by every install, so a hand edit would be lost.
@@ -888,7 +889,8 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   INT to the group; each asserts the status, under 3 s, no process of the run, work dir gone); the slow git is a script first on `PATH`, which works
   because git run by hand does not prepend its exec-path. `test_stopping_a_worker_on_windows_*` (`tests/platform/test_windows.sh`, a fake process table)
   cover the Windows stop on any host; the real Windows run is `test_windows_only_an_interrupted_scan_leaves_no_native_process_and_no_work_dir`.
-- **Pass line.** `report_pass_line` and `report_nothing_line`; tests use `assert_pass_line_only`. Finding rows print the
+- **Pass line.** `report_pass_line` and `report_nothing_line`; `report_scan_pass_line` holds the one count rule (a paths-only
+  commit names one file) for the clean commit and the start of an LLM block; tests use `assert_pass_line_only`. Finding rows print the
   scanner in an 11-character column (`betterleaks` is 11).
 - **Reminder.** `run_reminder` in the hook; `report_reminder_due`, `report_reminder` and `report_reminder_failed` in
   `lib/scan/report.sh`. It runs only once `REMINDER_READY=1` (the work dir exists). The child is `rpid`/`rpgid`, killed by

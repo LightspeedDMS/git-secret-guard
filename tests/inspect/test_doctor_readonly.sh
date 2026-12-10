@@ -70,7 +70,7 @@ test_doctor_changes_nothing_on_a_sandbox_full_of_problems() {
     doctor
     assert_rc 1 "a run with many findings"
     assert_contains "$OUT" "repos with findings:" "doctor really worked through the repos"
-    assert_contains "$OUT" "summary: 10 repos, " "all of them, the worktree and the stray .git included once"
+    assert_contains "$OUT" "summary: 9 repos, " "all of them, the worktree included once; the stray .git git calls no repository is not counted"
     assert_contains "$OUT" "WARNING  .secret-scan-ignore line 1 (pattern '**')" "the catch-all path ran"
     after="$(snapshot)" || return 1
     assert_eq "$after" "$before" "no file, directory, config, state or share entry was created, changed or touched"

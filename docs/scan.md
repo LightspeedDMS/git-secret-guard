@@ -248,6 +248,8 @@ git-secret-guard: 2 coverage problems still open (doctor run 2026-11-03):
   `git commit --no-verify` hint, after a "nothing was scanned" block, after "no added lines to scan". The `date` is the
   `time` line of the record (the last full search). The count and the lines come from what `doctor --recheck` still finds
   broken, so a repository you fixed stops being listed on the next commit and leaves the record.
+- **At most 5 lines.** The count is always the exact number of open problems; only the first 5 are listed, in the order
+  doctor printed them, then `  ... and N more`, then the pointer to `git-secret-guard doctor`, which lists them all.
 - **How.** The hook starts `<share>/bin/git-secret-guard doctor --recheck` as a separate process (its own session, through
   the same `bash` the hook runs under), never by loading doctor code. Every recorded repository is re-checked, with no limit
   on their number and no total time limit; each git call keeps `DOCTOR_TIMEOUT_SECONDS`. The `GIT_*` variables git sets for
@@ -909,7 +911,9 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   `cleanup` like the scanners; `{ wait "$rpid"; } 2>/dev/null` hides bash's own `Killed` message. The record path comes from
   `state_dir_path` and `GSG_FINDINGS_MAGIC` (`lib/core/common.sh`, shared with doctor). The `git rev-parse --local-env-vars`
   names are unset in the child; `test_the_commits_environment_does_not_reach_the_recheck_of_other_repositories` reads them
-  from a `setsid` stand-in, because a fake `git` on `PATH` never runs inside a hook. Tests: `tests/scan/test_reminder.sh`.
+  from a `setsid` stand-in, because a fake `git` on `PATH` never runs inside a hook. The list bound is
+  `GSG_REPORT_MAX_REMINDER_LINES` (5): the awk of `report_reminder` counts every PROBLEM line, keeps the first five and prints the
+  total as its first output line (`test_the_reminder_prints_five_problems_whole_and_cuts_at_the_sixth`). Tests: `tests/scan/test_reminder.sh`.
 - **Test helpers.** `write_settings` (`tests/support/lib.sh`) writes `TEST_SETSID`/`TEST_TIMEOUT` and the versions `1.2.3`/`4.5.6`.
   Lifecycle (`tests/support/lifecycle.sh`): `lc_begin` wipes the sandbox and installs `lc_systemctl_standin` (log in
   `$SANDBOX/systemctl.log`, failures from `$SANDBOX/systemctl.fail`) and `lc_brew_standin` (`brew.map`, `brew.fail`,

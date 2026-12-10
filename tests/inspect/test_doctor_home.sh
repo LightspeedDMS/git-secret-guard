@@ -163,13 +163,23 @@ test_an_unreadable_trash_beside_another_locked_folder_is_not_named() {
     assert_not_contains "$OUT" ".Trash" "the second find leaves the trash folder out too"
 }
 
-test_a_default_run_on_linux_searches_the_trash_directory() {
+test_hidden_directories_below_a_root_are_not_searched_and_roots_can_name_one() {
     local hr
-    dr_begin && home_repo .Trash/proj && home_disable .Trash/proj || return 1
+    dr_begin && home_repo .cache/fixture && home_disable .cache/fixture && home_repo work/.hidden/deep && home_disable work/.hidden/deep || return 1
+    home_repo work/proj && home_disable work/proj && mkdir -p -- "$LC_HOME/.locked" && chmod 000 "$LC_HOME/.locked" || return 1
     hr="$(home_real)"
+    record_repo "$hr/.cache/fixture" || return 1
     gsg doctor
-    assert_rc 1 "nothing is left out away from macOS"
-    assert_contains "$OUT" "  $hr/.Trash/proj" "listed"
+    assert_rc 1 "the repository outside hidden directories is still judged"
+    assert_contains "$OUT" "  $hr/work/proj" "found, its own .git included"
+    assert_not_contains "$OUT" "$hr/.cache/fixture" "a hidden directory below the root is not entered"
+    assert_not_contains "$OUT" "$hr/work/.hidden" "at any depth"
+    assert_not_contains "$OUT" "cannot read" "an unreadable hidden directory is not opened, so it is no finding"
+    assert_contains "$OUT" "summary: 1 repos, 0 covered" "one repository checked"
+    assert_contains "$(<"$LC_STATE/findings")" "repo${TAB}$hr/.cache/fixture${TAB}-${TAB}disabled in local config" "not searched is not proven gone, the record stays"
+    gsg doctor --roots "$LC_HOME/.cache"
+    assert_rc 1 "a hidden directory named as a root is searched"
+    assert_contains "$OUT" "  $hr/.cache/fixture" "the repository inside is listed"
 }
 
 test_a_recorded_repository_under_the_trash_is_kept_by_a_default_macos_run() {

@@ -114,8 +114,8 @@ commands:
         Pipes, logs and the text of this help stay plain.
   doctor [--roots DIR...]
         Coverage report: the machine (install, hook config, tools, core.hooksPath, old git)
-        and every repository under the roots (default: your home directory, on macOS without ~/Library and ~/.Trash;
-        at most 31 levels deep, node_modules skipped).
+        and every repository under the roots (default: your home directory, on macOS without ~/Library;
+        at most 31 levels deep, node_modules and hidden directories below a root skipped).
         Lists only the repositories with findings. Exit 0 = no PROBLEM, 1 = a PROBLEM, 2 = doctor error
         (a CLI startup failure exits 1 with no report).
         Changes nothing except its findings record (plus its lock and the state dir if missing),

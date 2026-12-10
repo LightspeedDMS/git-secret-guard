@@ -73,8 +73,11 @@ doctor_only_permission_denied() {
     done
 }
 
-# ^ external ~/Library holds system data and raises privacy prompts, ~/.Trash is blocked without Full Disk Access and would be a PROBLEM on every run
-GSG_DOCTOR_MAC_SKIP=(Library .Trash)
+# ^ external ~/Library holds system data and raises privacy prompts; ~/.Trash is hidden => GSG_DOCTOR_SKIP_DIRS skips it
+GSG_DOCTOR_MAC_SKIP=(Library)
+
+# ^ invariant both discovery finds skip node_modules and every hidden directory below a root except .git; a root is never pruned (-mindepth 1)
+GSG_DOCTOR_SKIP_DIRS=(-name node_modules -type d -prune -o -name '.*' ! -name .git -type d -prune -o)
 
 # ^ invariant sets DR_PRUNE = find words skipping each existing $1/<name> of GSG_DOCTOR_MAC_SKIP; only a default macOS run gets any
 # ^ why -samefile, not -path; a root holding a glob character would be read as a pattern, and a Library folder deeper down (Unity) must stay searched
@@ -96,13 +99,14 @@ doctor_unreadable() {
     doctor_only_permission_denied "$DR_WORK/find.err" || return 1
     doctor_prune_args "$1"
     # ^ why a foreground command and a file, not mapfile < <(find ...); async children start with SIGINT ignored => find outlived Ctrl-C
-    LC_ALL=C find "$1" -maxdepth "$((GSG_DOCTOR_FIND_DEPTH - 1))" "${DR_PRUNE[@]}" -name node_modules -type d -prune -o -type d -print0 >"$DR_WORK/find2.out" 2>"$DR_WORK/find2.err"
+    LC_ALL=C find "$1" -maxdepth "$((GSG_DOCTOR_FIND_DEPTH - 1))" -mindepth 1 "${DR_PRUNE[@]}" "${GSG_DOCTOR_SKIP_DIRS[@]}" -type d -print0 >"$DR_WORK/find2.out" 2>"$DR_WORK/find2.err"
     rc=$?
     if [ "$rc" -ne 0 ]; then doctor_only_permission_denied "$DR_WORK/find2.err" || return 1; fi
     if ! mapfile -d '' -t dirs <"$DR_WORK/find2.out"; then
         printf '%s: cannot read the directory list of %s\n' "$GSG_NAME" "$1" >&2
         return 1
     fi
+    dirs+=("$1")
     for dir in "${dirs[@]}"; do
         if [ ! -r "$dir" ] || [ ! -x "$dir" ]; then bad+=("$dir"); fi
     done
@@ -115,16 +119,24 @@ doctor_unreadable() {
     done
 }
 
-# ^ invariant puts checkout $1 into DR_KEYS, DR_FIRST, DR_MAIN, DR_LINKED and DR_BROKEN by its git common dir; a repository git cannot open is kept as broken
+# ^ invariant puts checkout $1 into DR_KEYS, DR_FIRST, DR_MAIN, DR_LINKED and DR_BROKEN by its git common dir; any other refusal is kept as broken
+# ^ security git's own no-repository verdict => DR_NO_REPO, no finding; no commit can run there; LC_ALL=C => git's words are never translated
 # ^ why two rev-parse calls, not one two-line answer; a directory name may hold a newline
 doctor_classify_dir() {
     local dir="$1" gitdir common key
-    if gitdir="$("$GSG_GIT" -C "$dir" rev-parse --path-format=absolute --git-dir 2>"$DR_WORK/rev.err")" \
-        && common="$("$GSG_GIT" -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>"$DR_WORK/rev.err")" \
+    if gitdir="$(LC_ALL=C "$GSG_GIT" -C "$dir" rev-parse --path-format=absolute --git-dir 2>"$DR_WORK/rev.err")" \
+        && common="$(LC_ALL=C "$GSG_GIT" -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>"$DR_WORK/rev.err")" \
         && doctor_resolves_here "$dir" "$gitdir"; then
         key="$common"
     else
         first_message "$DR_WORK/rev.err"
+        case "$REPLY" in
+            "fatal: not a git repository"* | "fatal: invalid gitfile format:"* | "fatal: no path in gitfile:"* | \
+                "fatal: gitfile does not point to a valid repository:"*)
+                DR_NO_REPO+=("$dir")
+                return 0
+                ;;
+        esac
         key="broken:$dir"
         DR_BROKEN[$key]="${REPLY:-git could not open it}"
         gitdir="" common=""
@@ -141,7 +153,7 @@ doctor_classify_dir() {
 }
 
 doctor_discover_reset() {
-    DR_KEYS=() DR_SORTED=() DR_UNREADABLE=()
+    DR_KEYS=() DR_SORTED=() DR_UNREADABLE=() DR_NO_REPO=()
     declare -gA DR_BAD_SEEN=()
     declare -gA DR_FIRST=() DR_MAIN=() DR_LINKED=() DR_BROKEN=() DR_SHOW=() DR_KEY_OF=()
 }
@@ -168,7 +180,7 @@ doctor_finish_discovery() {
 }
 
 # ^ invariant fills DR_KEYS (one per git common dir) and DR_SORTED (shown paths in order); rc 1 = bound hit or read failed
-# ^ invariant a linked worktree is grouped under its main repository by common dir; a repository git cannot open is kept, never skipped
+# ^ invariant a linked worktree is grouped under its main repository by common dir; a repository git cannot open is kept unless git says it is none
 doctor_discover() {
     local root entry dir found=0 rc
     local -a entries=()
@@ -177,7 +189,7 @@ doctor_discover() {
     for root in "${DR_ROOT_LIST[@]}"; do
         doctor_prune_args "$root"
         # ^ why a foreground command and a file, not done < <(find ...); async children start with SIGINT ignored => find outlived Ctrl-C
-        LC_ALL=C find "$root" -maxdepth "$GSG_DOCTOR_FIND_DEPTH" "${DR_PRUNE[@]}" -name node_modules -type d -prune -o -name .git -prune -print0 >"$DR_WORK/find.out" 2>"$DR_WORK/find.err"
+        LC_ALL=C find "$root" -maxdepth "$GSG_DOCTOR_FIND_DEPTH" -mindepth 1 "${DR_PRUNE[@]}" "${GSG_DOCTOR_SKIP_DIRS[@]}" -name .git -prune -print0 >"$DR_WORK/find.out" 2>"$DR_WORK/find.err"
         rc=$?
         if [ "$rc" -ne 0 ] && doctor_unreadable "$root"; then rc=0; fi
         if [ "$rc" -ne 0 ]; then

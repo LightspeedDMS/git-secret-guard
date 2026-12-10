@@ -390,6 +390,7 @@ doctor_rec_precompute_gone() {
 }
 
 # ^ invariant a full run replaces the machine records and those of every repository it saw and could record, and a record under its roots only when proven gone
+# ^ invariant a directory git calls no repository (DR_NO_REPO) is replaced too => its old record ends with no finding
 doctor_rec_save_full() {
     local show
     DR_REC_REPLACE_ROOTS=("${DR_ROOT_LIST[@]}")
@@ -397,6 +398,7 @@ doctor_rec_save_full() {
     for show in "${DR_SORTED[@]}"; do
         if [[ -z ${DR_REC_UNHELD[$show]:-} ]]; then DR_REC_REPLACE_REPOS[$show]=1; fi
     done
+    for show in "${DR_NO_REPO[@]}"; do DR_REC_REPLACE_REPOS[$show]=1; done
     doctor_rec_precompute_gone
     doctor_rec_commit 0
 }

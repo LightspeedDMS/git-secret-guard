@@ -10,9 +10,14 @@ LLM_HOOK_BASE=""
 
 # ^ invariant llm_hook_own_base NAME sets LLM_HOOK_BASE and the hook's TMPDIR to $SANDBOX/home/.tmp-NAME; no other test's work dir lands there; #160
 # ^ coupled hooks/secret-scan uses a TMPDIR under HOME on Windows too => one base form on every platform
+# ^ invariant a foreign work dir in the shared base stands for another test's leftover; llm_hook_foreign_kept checks it survives
 llm_hook_own_base() {
     LLM_HOOK_BASE="$SANDBOX/home/.tmp-$1"
-    mkdir -p -- "$LLM_HOOK_BASE" && set_env "TMPDIR=$LLM_HOOK_BASE"
+    mkdir -p -- "$LLM_HOOK_BASE" "$TEST_WORK_BASE/git-secret-guard.foreign" && set_env "TMPDIR=$LLM_HOOK_BASE"
+}
+
+llm_hook_foreign_kept() {
+    [ -d "$TEST_WORK_BASE/git-secret-guard.foreign" ] || fail "a signal test removed another test's work dir"
 }
 
 # ^ invariant llm_hook_give_up ROOT kills ROOT and every descendant, worker included, and removes only LLM_HOOK_BASE's work dirs; the caller fails the test
@@ -85,10 +90,10 @@ llm_hook_signal() {
     wait "$pid" 2>/dev/null || rc=$?
     assert_eq "$rc" "$expected" "$signal exit status"
     llm_hook_no_children "$LLM_HOOK_BASE"
+    llm_hook_foreign_kept
 }
 
-test_ctrl_c_stops_and_reaps_all_four_llm_jobs() { llm_hook_signal INT 130; }
-test_hup_stops_and_reaps_all_four_llm_jobs() { llm_hook_signal HUP 129; }
+# ^ why TERM alone, not INT and HUP too; the worker only gets TERM from the supervisor, test_hook_signals.sh pins each supervisor trap
 test_term_stops_and_reaps_all_four_llm_jobs() { llm_hook_signal TERM 143; }
 
 # ^ invariant marker holds worker or supervisor target and the active job PID; both are observed before TERM
@@ -134,6 +139,7 @@ llm_hook_interrupt_at() {
     assert_eq "$rc" 143 "hook exits for TERM"
     if [[ $child =~ ^[1-9][0-9]*$ ]]; then llm_hook_assert_pid_stopped "$child"; fi
     llm_hook_no_children "$LLM_HOOK_BASE"
+    llm_hook_foreign_kept
 }
 
 test_term_during_the_version_probe_cleans_before_writing_state() {
@@ -193,10 +199,10 @@ SH
     llm_hook_interrupt_at launch
 }
 
-# ^ invariant a given-up tree loses every process and only its own work dir; a foreign work dir in the shared base fails no signal test; #160
-test_a_given_up_hook_and_a_foreign_work_dir_leave_the_next_signal_test_clean() {
-    local foreign="$TEST_WORK_BASE/git-secret-guard.foreign" ready="$SANDBOX/hung-child" root child='' tries
-    mkdir -p -- "$foreign" && llm_hook_own_base "${FUNCNAME[0]}" && mkdir -- "$LLM_HOOK_BASE/git-secret-guard.hung" || return 1
+# ^ invariant a given-up tree loses every process and only its own work dir; the foreign dir of the shared base stays; #160
+test_a_given_up_hook_loses_its_whole_tree_and_only_its_own_work_dir() {
+    local ready="$SANDBOX/hung-child" root child='' tries
+    llm_hook_own_base "${FUNCNAME[0]}" && mkdir -- "$LLM_HOOK_BASE/git-secret-guard.hung" || return 1
     # shellcheck disable=SC2016 # the child shell expands its own variables
     bash -c 'trap "" TERM; sleep 300 & printf "%s\n" "$!" >"$1"; wait' _ "$ready" &
     root=$!
@@ -210,10 +216,7 @@ test_a_given_up_hook_and_a_foreign_work_dir_leave_the_next_signal_test_clean() {
     llm_hook_assert_pid_stopped "$root"
     llm_hook_assert_pid_stopped "$child"
     assert_no_file "$LLM_HOOK_BASE/git-secret-guard.hung" "the given-up tree's own work dir is removed"
-    [ -d "$foreign" ] || fail "giving up never removes another test's work dir"
-    llm_hook_signal TERM 143
-    [ -d "$foreign" ] || fail "a signal test never removes another test's work dir"
-    rm -r -- "$foreign"
+    llm_hook_foreign_kept
 }
 
 run_file_tests

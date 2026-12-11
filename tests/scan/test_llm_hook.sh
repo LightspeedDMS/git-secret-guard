@@ -312,10 +312,14 @@ test_an_empty_new_file_has_a_citable_name_and_is_masked_on_a_finding() {
     no_leak "$private_path"
 }
 
+# ^ invariant the cited value spans a tab exactly as on the row => a finding, never an invalid answer; #155
 test_a_flagged_value_is_absent_from_the_report() {
-    local value record="$SANDBOX/home/.local/state/git-secret-guard/llm-scan.last"
+    local value record="$SANDBOX/home/.local/state/git-secret-guard/llm-scan.last" answer="$SANDBOX/answer.json"
     value="$(new_marker)"
-    llm_hook_begin && claude_standin_scenario findings && llm_hook_base app.txt old && stage_file app.txt "endpoint $value" || return 1
+    printf '{"findings":[{"file":"app.txt","line":1,"rule":"host-name","value":"endpoint\\t%s"}],"exceptions":[]}\n' "$value" \
+        >"$answer" || return 1
+    llm_hook_begin && claude_standin_scenario answer "answer=$answer" && llm_hook_base app.txt old &&
+        stage_file app.txt "endpoint"$'\t'"$value" || return 1
     commit_cap findings
     assert_rc 1 findings
     assert_contains "$ERR" 'app.txt:1  host-name (T1592)  hard-coded; move it to configuration' "catalogue report"
@@ -327,37 +331,13 @@ test_a_flagged_value_is_absent_from_the_report() {
     assert_not_contains "$(<"$record")" 'app.txt' "outcome record keeps the path private"
 }
 
-test_the_answer_contract_blocks_each_malformed_answer_object() {
-    local mode
-    llm_hook_begin || return 1
-    for mode in duplicate-answer duplicate-envelope oversize bad-citation; do
-        claude_standin_scenario "$mode" && stage_file app.txt 'ordinary content' || return 1
-        commit_cap "$mode"
-        assert_rc 1 "$mode rejected"
-        assert_contains "$ERR" 'the LLM answer from claude broke its contract; commit blocked, retry or disable llm-scan' "$mode diagnostic"
-        assert_not_contains "$ERR" 'failed inside' "validation is a contract failure"
-    done
-}
-
-# ^ invariant a tab value copied from its row = finding; the same tab value off the row = invalid-answer; #155
-test_a_tab_spanning_value_is_a_finding_only_when_it_is_on_the_row() {
-    local left right value want answer="$SANDBOX/answer.json" contract='the LLM answer from claude broke its contract'
-    left="$(new_marker)" right="$(new_marker)"
-    llm_hook_begin || return 1
-    while IFS='|' read -r value want; do
-        value="${value//LEFT/$left}" value="${value//RIGHT/$right}"
-        printf '{"findings":[{"file":"routes.tsv","line":1,"rule":"host-name","value":"%s"}],"exceptions":[]}\n' "$value" \
-            >"$answer" && claude_standin_scenario answer "answer=$answer" && stage_file routes.tsv "$left"$'\t'"$right" || return 1
-        commit_cap tsv
-        assert_rc 1 "a tab value blocks: $want"
-        assert_contains "$ERR" "$want" "the tab value's outcome"
-        if [ "$want" != "$contract" ]; then assert_not_contains "$ERR" "$contract" "a tab value on its row keeps the contract"; fi
-        no_leak "$left"
-        no_leak "$right"
-    done <<'CASES'
-LEFT\tRIGHT|routes.tsv:1  host-name (T1592)  hard-coded; move it to configuration
-RIGHT\tLEFT|the LLM answer from claude broke its contract
-CASES
+# ^ why one runner-rejected mode, not all four; test_llm_run.sh covers each mode, test_llm_block_output.sh the checker's rc 1
+test_the_answer_contract_blocks_a_malformed_answer_object() {
+    llm_hook_begin && claude_standin_scenario duplicate-envelope && stage_file app.txt 'ordinary content' || return 1
+    commit_cap duplicate-envelope
+    assert_rc 1 "duplicate-envelope rejected"
+    assert_contains "$ERR" 'the LLM answer from claude broke its contract; commit blocked, retry or disable llm-scan' "contract diagnostic"
+    assert_not_contains "$ERR" 'failed inside' "validation is a contract failure"
 }
 
 test_broken_and_logged_out_engines_pass_with_their_fixed_warnings() {

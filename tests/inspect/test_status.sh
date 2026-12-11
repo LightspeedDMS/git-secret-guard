@@ -26,6 +26,19 @@ test_status_shows_the_installation() {
     assert_eq "$ERR" "git-secret-guard: note: GIT_CONFIG_GLOBAL is set; the global git config used is $SANDBOX/gitconfig" "stderr is only the one-line note"
 }
 
+test_an_invalid_reenable_record_is_one_warning_in_status_and_doctor_never_a_problem() {
+    fresh_install
+    printf 're-enabled\tno header above this line\n' >"$LC_STATE/reenabled" || return 1
+    gsg status
+    assert_rc 0 "a WARNING never changes the status of status"
+    assert_contains "$OUT" "  WARNING  last install: the record of the last install ($LC_STATE/reenabled) is not valid (line 1 is not its header); the next install replaces it" "one WARNING"
+    assert_contains "$OUT" "summary: 0 problems, 1 warning" "counted as a warning"
+    assert_not_contains "$OUT" "no header above this line" "its lines are not shown"
+    gsg doctor --roots "$SANDBOX/repos"
+    assert_rc 0 "nor the status of doctor"
+    assert_contains "$OUT" "last install: the record of the last install ($LC_STATE/reenabled) is not valid" "doctor says it too"
+}
+
 # ^ coupled issue #72 lc_begin keeps the CLI folder off PATH; status reports it as information only, never as a PROBLEM or a WARNING
 test_status_says_when_the_cli_folder_is_not_on_path_as_information_only() {
     fresh_install

@@ -11,6 +11,7 @@ lib/scan/extract.sh <<<"$REPLY" <<<"${meta#:}"
 lib/install/hookspath.sh <<<"$tail" <<<"$vars"
 lib/inspect/doctor.sh <<<"$ST_PLACED" <<<"$ST_REPLACED" <<<"$ST_TOOLS" <<<"$res" <<<"$vars" <<<"${hashes[$tool]:-}"
 lib/inspect/status.sh <<<"$res"
+lib/install/install_reenable.sh <<<"$res"
 
 # cut on purpose (GSG_MSG_WORDS_MAX, GSG_VERSION_OUTPUT_MAX), four numbers, a pid list, a cksum line, our own lock line
 lib/core/common.sh <<<"${line:0:GSG_MSG_WORDS_MAX}"

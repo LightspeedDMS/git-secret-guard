@@ -238,10 +238,16 @@ For a repository you do not control, where an in-repo file is not an option:
 
 - `git config hook.git-secret-guard.enabled false` inside that repository disables only this hook there (the
   repository's own hooks still run). [`doctor`](doctor.md) reports every repository that does this, with
-  the config file that holds the key.
+  the config file that holds the key. **It lasts only until the next install**: every install, the automatic
+  update's included, removes it again and lists the removal ([install.md](install.md#what-install-does)).
+  The same holds for `hook.pre-commit.enabled false`, `hook.commit-msg.enabled false` and the LLM opt-out
+  `gsg.llmScan false`, in the repository, its worktree config, the global config and any file they include.
 - Automation can do the same for one process without touching any file:
   `GIT_CONFIG_PARAMETERS="'hook.git-secret-guard.enabled'='false'"`.
 - `git commit --no-verify` skips the scan for one commit.
+
+Use `--no-verify` (one commit) or `GIT_CONFIG_PARAMETERS` (one process) when a skip is meant; a key in a config
+file is not a lasting way out.
 
 ## Maintainer notes
 

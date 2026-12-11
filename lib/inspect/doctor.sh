@@ -133,6 +133,7 @@ doctor_check_state() {
     doctor_machine_line ok "installed: version $ST_VERSION (state $GSG_STATE_FILE)"
     if ! install_path_has_dir "$GSG_BIN_DIR"; then doctor_machine_line info "CLI folder: $(install_path_missing_text)"; fi
     doctor_check_state_records
+    reen_record_emit reen_doctor_line
 }
 
 # ^ invariant a tools_placed word = <tool>:<sha256> of a managed tool; two hashes for one tool = an unfinished install
@@ -346,19 +347,26 @@ doctor_rule_file_line() {
     esac
 }
 
+# ^ invariant after load_settings; DR_TIMEOUT_OK = 1 when the settings' timeout is usable; rc 1 = DOCTOR_TIMEOUT_SECONDS is no positive integer
+# ^ invariant DR_LIMIT = seconds per git call and per betterleaks pre-flight; the shim also needs DR_TIMEOUT_OK=1 or runs no git
+doctor_git_limits() {
+    DR_TIMEOUT_OK=0
+    if ! tool_unusable timeout "$(settings_tool_bin timeout)" >/dev/null; then DR_TIMEOUT_OK=1; fi
+    DR_LIMIT="${DOCTOR_TIMEOUT_SECONDS-$GSG_DOCTOR_TIMEOUT_DEFAULT}"
+    [[ $DR_LIMIT =~ ^[1-9][0-9]{0,5}$ ]]
+}
+
 doctor_check_tools() {
-    local tool bin msg pinned timeout_ok=0
+    local tool bin msg pinned timeout_ok=0 limits_ok=1
     DR_BETTERLEAKS_OK=0 DR_TIMEOUT_OK=0 DR_LIMIT=""
     if ! load_settings "$GSG_SHARE/settings" 2>"$DR_WORK/settings.err"; then
         first_message "$DR_WORK/settings.err"
         doctor_machine_line PROBLEM "settings: ${REPLY:-$GSG_SHARE/settings is invalid}; run git-secret-guard install"
         return 0
     fi
-    if ! tool_unusable timeout "$(settings_tool_bin timeout)" >/dev/null; then timeout_ok=1; fi
-    DR_TIMEOUT_OK="$timeout_ok"
-    # ^ invariant DR_LIMIT = seconds per git call and per betterleaks pre-flight, empty = invalid setting; the shim also needs DR_TIMEOUT_OK=1 or runs no git
-    DR_LIMIT="${DOCTOR_TIMEOUT_SECONDS-$GSG_DOCTOR_TIMEOUT_DEFAULT}"
-    if [[ ! $DR_LIMIT =~ ^[1-9][0-9]{0,5}$ ]]; then
+    doctor_git_limits || limits_ok=0
+    timeout_ok="$DR_TIMEOUT_OK"
+    if [ "$limits_ok" -eq 0 ]; then
         trunc_text "$DR_LIMIT" 40
         doctor_machine_line PROBLEM "settings: DOCTOR_TIMEOUT_SECONDS must be a positive integer, got [$REPLY]; fix or remove it in $GSG_SHARE/settings"
         DR_LIMIT=""

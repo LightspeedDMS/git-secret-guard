@@ -83,6 +83,7 @@ test_install_noexec_tmp - 4
 test_install_old_git - 2
 test_install_other_gits - 0
 test_install_path - 12
+test_install_reenable - 11
 test_install_written_files - 2
 test_jq_wrapper - 4
 test_launchd - 17

@@ -374,6 +374,19 @@ test_a_failed_child_install_keeps_the_old_copy_and_the_next_run_retries() {
     assert_file "$SANDBOX/au-child.args" "the installer was started again"
 }
 
+test_the_update_child_install_turns_a_disabled_hook_back_on_and_logs_it() {
+    au_setup && au_release 1.1.0 && au_publish || return 1
+    gitx config --global hook.git-secret-guard.enabled false || return 1
+    upd
+    assert_rc 0 "update exits 0"
+    assert_record updated "" "updated"
+    assert_eq "$(gitx config --global --get-all hook.git-secret-guard.enabled)" "" "the global switch is gone"
+    assert_contains "$OUT" "git-secret-guard: re-enabled by the 1.1.0 install: hook.git-secret-guard.enabled=false removed from the global config (" \
+        "the child's line reaches the update output, the journal or update.log"
+    gsg status
+    assert_contains "$OUT" "last install: re-enabled by the 1.1.0 install: hook.git-secret-guard.enabled=false" "status lists it"
+}
+
 # ^ invariant update runs the installed share code; the test edits the constant in the sandbox copy of autoupdate.sh, no environment knob exists
 test_the_one_switch_for_unattended_runs_puts_the_off_flags_on_the_child_install() {
     local f text

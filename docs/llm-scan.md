@@ -46,7 +46,9 @@ git-secret-guard llm-scan timeout 120
 git-secret-guard llm-scan cli claude
 ```
 
-`enable` turns the check on and clears cooldowns. `disable` turns it off across repositories. The timeout defaults to 60 seconds
+`enable` turns the check on and clears cooldowns. `disable` turns it off across repositories until the next install:
+every install, the automatic update's included, turns it back on, keeps the cooldowns and lists the change in its
+output, `status` and `doctor` ([install.md](install.md#what-install-does)). The timeout defaults to 60 seconds
 and accepts whole seconds from 10 to 600. `cli` takes a registered adapter name. The default and only registered name is
 `claude`. An unregistered name exits 1 and lists the registered names. A setting that cannot be saved exits 1 and reports
 the write failure.
@@ -59,6 +61,8 @@ git config --local --unset gsg.llmScan
 ```
 
 Only the repository-local key counts. The pattern scanners keep running with either opt-out in place.
+The next install removes a `gsg.llmScan false` it can reach, like the hook switches
+([exemptions.md](exemptions.md#local-switches)).
 Install's GitHub Desktop and SmartGit self-checks set it in their scratch repositories, so their probe commits never
 show the first-use notice, warn or start a cooldown.
 If the settings file is unreadable or malformed, or Git cannot read the local key as a boolean, the hook warns and sends
@@ -113,7 +117,7 @@ own warning.
 Cooldowns apply per adapter. If an adapter reports a future reset time, the hook uses it, capped at 24 hours. While the
 cooldown holds, the hook skips discovery and dispatch and appends `retrying after <HH:MM>, or now with git-secret-guard llm-scan enable`
 to the warning. A cooldown that ends on another local day shows its date, `<YYYY-MM-DD HH:MM>`, here and in status. A missing CLI is the exception: its warning appears on the first eligible commit and then at most once a day,
-and while its cooldown holds a commit passes without a warning. `git-secret-guard llm-scan disable` silences it for good,
+and while its cooldown holds a commit passes without a warning. `git-secret-guard llm-scan disable` silences it until the next install,
 and `llm-scan enable` clears the cooldown: run it after [installing Claude Code](#status-and-doctor). If
 the hook cannot save that cooldown, it says `could not save the LLM cooldown`, leaves out the once-a-day hint and warns
 again on the next commit. A malformed or out-of-range cooldown is ignored.

@@ -501,8 +501,18 @@ doctor_bound_git() {
             "$GSG_NAME" "${sb//[^[:print:]]/?}" "$why" >&2
         return 1
     fi
-    gsg_exec_dir gsg-doctor existing || return 1
-    bindir="$REPLY"
+    # ^ perf $1 (optional) = a probed folder still in GSG_EXEC_DIRS => no state dir checks, no probe, no second folder (install's re-enable pass)
+    if [ -n "${1:-}" ]; then
+        bindir="$1/gsg-doctor"
+        # ^ security a new folder of mode 700 in a folder a program already ran from; an existing name or a failed mkdir runs no git
+        gsg_exec_mkdir "$bindir" || {
+            printf '%s: doctor cannot create its git shim folder %s\n' "$GSG_NAME" "${bindir//[[:cntrl:]]/?}" >&2
+            return 1
+        }
+    else
+        gsg_exec_dir gsg-doctor existing || return 1
+        bindir="$REPLY"
+    fi
     shim="$bindir/git"
     if [ "$DR_TIMEOUT_OK" -eq 1 ] && [ -n "$DR_LIMIT" ]; then
         # shellcheck disable=SC2016
@@ -543,7 +553,7 @@ doctor_repo_loop() {
 
 doctor_repos() {
     local dir queued
-    doctor_bound_git || return 1
+    doctor_bound_git "" || return 1
     doctor_discover || return 1
     if [ "${#DR_UNREADABLE[@]}" -gt 0 ]; then
         printf 'not searched:\n'

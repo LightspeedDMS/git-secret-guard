@@ -15,6 +15,10 @@ REEN_HOME=""
 REEN_REPO=""
 REEN_ROOTS=()
 REEN_GLOBALS=()
+REEN_GLOBAL_RAW=()
+REEN_START_DIR="" REEN_BOUNDS_SET=0
+REEN_ROOTS_RAW=()
+REEN_ROOTS_SET=1
 REEN_CHANGED=0 REEN_SKIPPED=0
 # ^ invariant -1 = this pass made no gsg_exec_dir folder; else the index in GSG_EXEC_DIRS of the first one it made
 REEN_EXEC_BASE=-1
@@ -104,7 +108,7 @@ reen_llm() {
 
 # ^ invariant rc 0 = doctor's protections are set and every git call runs through its bounded shim; rc 1 = one WARNING says why nothing else is checked
 reen_start() {
-    local why="" f
+    local why="" f reuse=""
     if ! doctor_start; then why="the checks could not start (see the message above)"; fi
     trap reen_exit EXIT
     if [ -z "$why" ] && ! load_settings "$GSG_SHARE/settings" 2>/dev/null; then why="the settings file cannot be read"; fi
@@ -113,7 +117,12 @@ reen_start() {
     fi
     if [ -z "$why" ]; then
         REEN_EXEC_BASE="${#GSG_EXEC_DIRS[@]}"
-        if ! doctor_bound_git 2>"$DR_WORK/shim.err"; then
+        # ^ perf install's own probed folder (staging) holds the shim when there is one; install_cleanup removes it with the shim inside
+        for f in "${GSG_EXEC_DIRS[@]}"; do
+            reuse="$f"
+            break
+        done
+        if ! doctor_bound_git ${reuse:+"$reuse"} 2>"$DR_WORK/shim.err"; then
             first_message "$DR_WORK/shim.err"
             why="${REPLY#"$GSG_NAME: "}"
         fi
@@ -122,11 +131,39 @@ reen_start() {
         reen_warn "the global git config and the repositories were not checked: $why"
         return 1
     fi
-    REEN_HOME="$(reen_real "$HOME")" || REEN_HOME=""
+    REEN_START_DIR="$PWD" REEN_BOUNDS_SET=0 REEN_GLOBAL_RAW=()
+    while IFS= read -r f; do REEN_GLOBAL_RAW+=("$f"); done < <(install_global_config_files)
+}
+
+# ^ invariant REPLY = $1 made absolute from the folder install started in; reen_global and reen_checkout cd away before reen_bounds runs
+reen_from_start() {
+    REPLY="$1"
+    if [[ $REPLY == /* ]] || { gsg_is_windows && [[ $REPLY == [A-Za-z]:* ]]; }; then return 0; fi
+    REPLY="$REEN_START_DIR/$REPLY"
+}
+
+# ^ perf resolved on the first false value only => an install finding none runs no realpath; see tests/install/test_install_reenable.sh
+reen_bounds() {
+    local f
+    if [ "$REEN_BOUNDS_SET" -eq 1 ]; then return 0; fi
+    REEN_BOUNDS_SET=1
+    reen_from_start "$HOME"
+    REEN_HOME="$(reen_real "$REPLY")" || REEN_HOME=""
     REEN_GLOBALS=()
-    while IFS= read -r f; do
-        if [ -e "$f" ] && f="$(reen_real "$f")"; then REEN_GLOBALS+=("$f"); fi
-    done < <(install_global_config_files)
+    for f in "${REEN_GLOBAL_RAW[@]}"; do
+        reen_from_start "$f"
+        if [ -e "$REPLY" ] && f="$(reen_real "$REPLY")"; then REEN_GLOBALS+=("$f"); fi
+    done
+}
+
+# ^ invariant REEN_ROOTS = the resolved REEN_ROOTS_RAW of the current checkout, once per checkout; a folder realpath refuses is left out
+reen_roots() {
+    local f
+    if [ "$REEN_ROOTS_SET" -eq 1 ]; then return 0; fi
+    REEN_ROOTS_SET=1
+    for f in "${REEN_ROOTS_RAW[@]}"; do
+        if f="$(reen_real "$f")"; then REEN_ROOTS+=("$f"); fi
+    done
 }
 
 # ^ external Windows paths come in three forms => one form for every comparison, cygpath -m -l, lower case (doc:platforms.md#maintainer-notes)
@@ -155,6 +192,8 @@ reen_file_ok() {
     if [ ! -f "$real" ]; then REPLY="the file is not a regular file"; return 1; fi
     if ! gsg_is_windows && [ ! -O "$real" ]; then REPLY="the file is not yours"; return 1; fi
     if [ ! -w "$real" ] || [ ! -w "${real%/*}" ]; then REPLY="the file is not writable"; return 1; fi
+    reen_bounds
+    reen_roots
     for root in "$REEN_HOME" "${REEN_ROOTS[@]}"; do
         if reen_under "$real" "$root"; then inside=1; fi
     done
@@ -233,7 +272,7 @@ reen_entry() {
     esac
 }
 
-# ^ invariant runs in the current directory; REEN_REPO names the checkout (empty for the machine pass), REEN_ROOTS its real folders
+# ^ invariant runs in the current directory; REEN_REPO names the checkout (empty for the machine pass), REEN_ROOTS_RAW its folders
 reen_scan() {
     local rc i
     local -a recs=()
@@ -263,7 +302,7 @@ reen_global() {
         reen_warn "the global git config was not checked: / cannot be entered"
         return 0
     fi
-    REEN_REPO="" REEN_ROOTS=()
+    REEN_REPO="" REEN_ROOTS=() REEN_ROOTS_RAW=() REEN_ROOTS_SET=1
     reen_scan || return 0
     if [ "$REEN_CHANGED" -eq 0 ] || [ "$REEN_SKIPPED" -gt 0 ]; then return 0; fi
     res="$(hooklist_probe_line "$DR_WORK")"
@@ -308,15 +347,14 @@ reen_recorded() {
     done
 }
 
-# ^ invariant args = checkout, real git common dir; after a removal both events must be effective in the checkout
+# ^ invariant args = checkout, git common dir; after a removal both events must be effective in the checkout
 reen_checkout() {
-    local dir="$1" real event rc
+    local dir="$1" event rc
     if ! cd -- "$dir"; then
         reen_warn "$dir was not checked: it cannot be entered"
         return 0
     fi
-    REEN_REPO="$dir" REEN_ROOTS=("$2")
-    if real="$(reen_real "$dir")"; then REEN_ROOTS+=("$real"); fi
+    REEN_REPO="$dir" REEN_ROOTS=() REEN_ROOTS_RAW=("$2" "$dir") REEN_ROOTS_SET=0
     reen_scan || return 0
     if [ "$REEN_CHANGED" -eq 0 ] || [ "$REEN_SKIPPED" -gt 0 ]; then return 0; fi
     for event in "${GSG_HOOK_EVENTS[@]}"; do
@@ -332,7 +370,7 @@ reen_checkout() {
 
 # ^ invariant every checkout of the repository is scanned; extensions.worktreeConfig and includeIf gitdir differ per checkout
 reen_repo() {
-    local key="$1" show="$2" run tree common
+    local key="$1" show="$2" run tree
     local -a trees=()
     if [[ -n ${DR_BROKEN[$key]:-} ]]; then
         reen_warn "${show//[[:cntrl:]]/?} skipped: git cannot open it (${DR_BROKEN[$key]//[[:cntrl:]]/?})"
@@ -346,8 +384,7 @@ reen_repo() {
             if [ "$tree" != "$run" ]; then trees+=("$tree"); fi
         done
     fi
-    common="$(reen_real "$key")" || common=""
-    for tree in "${trees[@]}"; do reen_checkout "$tree" "$common"; done
+    for tree in "${trees[@]}"; do reen_checkout "$tree" "$key"; done
 }
 
 # ^ invariant known repositories = doctor's discovery under HOME (its bounds and skips) plus those of doctor's findings record

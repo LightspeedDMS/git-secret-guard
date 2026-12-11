@@ -482,6 +482,8 @@ and `autoupdate_status_lines` turns the same result into `auto-update: installed
   `"$TIMEOUT_BIN" -k 5 $DR_LIMIT` **without `--foreground`**, so the whole group dies
   (`test_a_timed_out_doctor_run_leaves_no_process_behind`); the hook adapters keep `--foreground` on purpose.
   The shim directory comes from `gsg_exec_dir gsg-doctor existing` (`lib/core/state.sh`, [staging](install.md#maintainer-notes-git-upgrade)).
+  Install's re-enable pass instead passes a folder install still holds in `GSG_EXEC_DIRS` (its download staging folder), when there is one:
+  the shim goes into a new `gsg-doctor` folder inside it (one `gsg_exec_mkdir`, mode 700; a failure runs no git), and install's cleanup removes it with that folder.
   The `existing` mode preserves the state-directory ownership and execution checks and never creates its parents.
   The EXIT trap calls `gsg_exec_cleanup` for registered folders, including after HUP, INT or TERM.
   `test_doctor_noexec.sh` checks the normal verdict on noexec temp storage, refusal without state, and TERM cleanup.

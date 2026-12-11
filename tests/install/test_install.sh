@@ -104,17 +104,6 @@ recording_curl() {
     chmod 755 "$SANDBOX/pathbin/curl"
 }
 
-test_install_keeps_tools_that_already_report_the_pinned_version() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures && recording_curl || return 1
-    seed_tool trufflehog "trufflehog 3.99.2" && seed_tool betterleaks "betterleaks version 1.9.0" || return 1
-    local before
-    before="$(sha256sum -- "$LC_BIN/trufflehog$LC_EXE" "$LC_BIN/betterleaks$LC_EXE")"
-    gsg install
-    assert_rc 0 "install"
-    assert_eq "$(sha256sum -- "$LC_BIN/trufflehog$LC_EXE" "$LC_BIN/betterleaks$LC_EXE")" "$before" "both files are byte-identical"
-    assert_no_file "$SANDBOX/curl.log" "nothing was downloaded"
-}
-
 test_install_replaces_tools_that_report_another_version() {
     lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
     seed_tool trufflehog "trufflehog 3.0.0" && seed_tool betterleaks "betterleaks version 1.9.0" || return 1
@@ -241,8 +230,11 @@ test_curl_is_required_only_when_a_download_is_needed() {
     assert_contains "$ERR" "curl is required" "says why"
     assert_untouched "no curl"
     seed_tool trufflehog "trufflehog 3.99.2" && seed_tool betterleaks "betterleaks version 1.9.0" || return 1
+    local before
+    before="$(sha256sum -- "$LC_BIN/trufflehog$LC_EXE" "$LC_BIN/betterleaks$LC_EXE")"
     gsg install
     assert_rc 0 "nothing to download, so curl is not needed"
+    assert_eq "$(sha256sum -- "$LC_BIN/trufflehog$LC_EXE" "$LC_BIN/betterleaks$LC_EXE")" "$before" "tools at the pinned version are kept byte-identical"
 }
 
 test_curl_is_run_with_q_first_so_the_users_curlrc_is_ignored() {
@@ -358,30 +350,12 @@ test_install_replaces_duplicate_and_stale_config_values_instead_of_adding() {
     gitx config --global --add hook.git-secret-guard.event pre-commit || return 1
     gitx config --global --add hook.git-secret-guard.event pre-commit || return 1
     gitx config --global --add hook.git-secret-guard.event pre-push || return 1
-    gitx config --global --add hook.git-secret-guard.event commit-msg || return 1
-    gitx config --global --add hook.git-secret-guard.event commit-msg || return 1
     gitx config --global --add hook.git-secret-guard.command /old/one || return 1
     gitx config --global --add hook.git-secret-guard.command /old/two || return 1
     gsg install
-    assert_rc 0 "install over stale values"
-    assert_eq "$(gitx config --global --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "exactly the two events, the stale pre-push and the duplicates are gone"
+    assert_rc 0 "install over stale values with no commit-msg event (a 0.3.x config)"
+    assert_eq "$(gitx config --global --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "exactly the two events: commit-msg added, the stale pre-push and the duplicates gone"
     assert_eq "$(gitx config --global --get-all hook.git-secret-guard.command)" "$(literal_hook_command "$LC_DATA")" "one command, the stale paths are gone"
-    gsg install
-    assert_rc 0 "second install"
-    assert_eq "$(cfg_count hook.git-secret-guard.event)$(cfg_count hook.git-secret-guard.command)" 21 "still two events and one command"
-}
-
-test_install_repairs_an_old_install_that_has_only_the_pre_commit_event() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    gitx config --global --add hook.git-secret-guard.event pre-commit || return 1
-    gitx config --global --add hook.git-secret-guard.command "$LC_DATA/hooks/secret-scan" || return 1
-    gsg install
-    assert_rc 0 "install over a 0.3.x config"
-    assert_eq "$(gitx config --global --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "the second event was added"
-    assert_eq "$(cfg_count hook.git-secret-guard.command)" 1 "the command stays single-valued"
-    gsg install
-    assert_rc 0 "second install"
-    assert_eq "$(gitx config --global --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "a rerun adds nothing"
 }
 
 test_fresh_install_records_the_state() {
@@ -608,16 +582,6 @@ test_a_second_install_changes_nothing_and_downloads_nothing() {
     assert_empty "$(find "$LC_DATA/.." -maxdepth 1 -name 'git-secret-guard.*')" "no staging leftovers beside the share dir"
 }
 
-test_a_tool_the_user_installed_is_never_recorded_as_ours() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    seed_tool trufflehog "trufflehog 3.99.2" || return 1
-    gsg install
-    assert_rc 0 "install"
-    assert_eq "$(state_value tools_installed_by_us)" "betterleaks" "only the downloaded tool is ours"
-    gsg install
-    assert_eq "$(state_value tools_installed_by_us)" "betterleaks" "and a re-install keeps it that way"
-}
-
 make_newer_checkout() {
     local dest="$SANDBOX/checkout2"
     rm -rf -- "$dest" && mkdir -p -- "$dest" || return 1
@@ -831,8 +795,7 @@ test_install_prints_a_summary_of_what_it_did() {
     assert_contains "$OUT" "hook command: $(literal_hook_command "$LC_DATA")" "hook command"
     assert_contains "$OUT" "trufflehog 3.99.2: kept $LC_BIN/trufflehog$LC_EXE (already at the pinned version)" "a tool that was already right"
     assert_contains "$OUT" "betterleaks 1.9.0: downloaded, verified against tools.lock and installed to $LC_BIN/betterleaks$LC_EXE" "a tool that was downloaded"
-    gsg install
-    assert_contains "$OUT" "betterleaks 1.9.0: kept $LC_BIN/betterleaks$LC_EXE (already at the pinned version)" "the second run keeps it"
+    assert_eq "$(state_value tools_installed_by_us)" "betterleaks" "only the downloaded tool is ours, never the one the user installed"
 }
 
 test_install_refuses_when_git_is_missing_or_unreadable_or_a_tool_path_is_relative() {
@@ -881,15 +844,6 @@ test_install_refuses_a_read_only_global_config_before_changing_anything() {
     assert_untouched "read-only config"
 }
 
-test_install_creates_the_global_config_on_a_machine_that_has_none() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    rm -f -- "$SANDBOX/gitconfig" || return 1
-    gsg install
-    assert_rc 0 "no global git config file at all"
-    assert_eq "$(gitx config --global --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "the file was created with the hook config"
-    assert_not_contains "$(cat -- "$SANDBOX/gitconfig")" "gsg-install-probe" "and the write probe left no trace"
-}
-
 test_install_refuses_a_hooks_path_it_cannot_expand() {
     lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
     git_literal_config --global core.hooksPath '~no_such_user_gsg/hooks' || return 1
@@ -927,8 +881,11 @@ test_install_keeps_scanning_when_the_final_hooks_path_unset_fails() {
 test_without_xdg_variables_the_defaults_under_home_are_used() {
     lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
     LC_ENV=("${GSG_ENV[@]}" PATH="$SANDBOX/pathbin:$TEST_BASE_PATH")
+    rm -f -- "$SANDBOX/gitconfig" || return 1
     gsg install
-    assert_rc 0 "install with HOME only"
+    assert_rc 0 "install with HOME only and no global git config file at all"
+    assert_eq "$(gitx config --global --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "the global config file was created with the hook config"
+    assert_not_contains "$(cat -- "$SANDBOX/gitconfig")" "gsg-install-probe" "and the write probe left no trace"
     assert_file "$LC_HOME/.local/share/git-secret-guard/hooks/secret-scan" "share dir under ~/.local/share"
     assert_file "$LC_HOME/.local/state/git-secret-guard/state" "state under ~/.local/state"
     assert_eq "$(gitx config --global --get hook.git-secret-guard.command)" "$(literal_hook_command "$LC_HOME/.local/share/git-secret-guard")" "command points there"

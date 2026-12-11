@@ -12,7 +12,9 @@ hp_records() {
     "$GSG_GIT" "$@" >"$outf" 2>"$errf"
     rc=$?
     mapfile -d '' -t GSG_HP_OUT <"$outf" || map_rc=$?
-    GSG_HP_ERR="$(head -n 1 -- "$errf" | head -c 2000)"
+    # ^ perf a builtin read, not head piped to head; the same first line of at most 2000 bytes (LC_ALL=C counts bytes) without a fork per git call
+    GSG_HP_ERR=""
+    LC_ALL=C IFS= read -r -n 2000 GSG_HP_ERR <"$errf" || :
     GSG_HP_ERR="${GSG_HP_ERR//[^[:print:]]/?}"
     trunc_text "$GSG_HP_ERR" 200
     GSG_HP_ERR="$REPLY"

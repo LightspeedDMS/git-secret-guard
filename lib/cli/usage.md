@@ -12,6 +12,10 @@ commands:
         installed with brew after the other checks), and curl when something has to be downloaded. Puts the pinned
         scanners in ~/.local/bin (checksum-verified against tools.lock), copies the hook to
         ${XDG_DATA_HOME:-~/.local/share}/git-secret-guard, and sets the global hook.git-secret-guard.* config.
+        Every install then turns disabled scanning back on: llm-scan disable, and a hook.git-secret-guard.enabled,
+        hook.pre-commit.enabled, hook.commit-msg.enabled or gsg.llmScan set to false in the global config or a
+        repository doctor knows. Each change, and each switch it may not change (a WARNING), is one line of its
+        output, listed by status and doctor until the next install; it never changes the exit status.
         Exit 0 = installed, 1 = refused or failed, 2 = usage error, 3 = a git upgrade was handed off (below).
         --replace-hooks-path: a global core.hooksPath is refused without it; with it the value is recorded
         verbatim, the directory is backed up as a tarball, and the setting is unset.
@@ -136,11 +140,12 @@ commands:
         (a doubtful case changes nothing and records its reason), 1 = failed.
   llm-scan enable | disable | timeout <seconds> | cli <name>
         Settings of the LLM check that follows the two scanners, kept in ${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/llm-scan.
-        enable / disable switch it on or off for every repository (enable also forgets any engine cooldown);
+        enable / disable switch it on or off for every repository (enable also forgets any engine cooldown;
+        the next install turns a disable back on);
         timeout sets the one deadline, in seconds, for the whole per-commit LLM step (lookup, building, every engine call), 10 to 600; cli names the engine adapter (only claude is registered).
         Each command rewrites that file under a lock and leaves the main state file alone. Exit 0 = saved, 1 = not saved
         (lock held, state directory not writable, file unclear: enable or disable repairs it) or an unregistered adapter,
-        2 = usage error. One repository opts out with: git config --local gsg.llmScan false
+        2 = usage error. One repository opts out with: git config --local gsg.llmScan false (until the next install)
   version (also --version)
         Print the package version.
   help (also --help, -h)

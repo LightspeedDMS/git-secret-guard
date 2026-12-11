@@ -12,6 +12,7 @@ hooks_path_is_unset() {
 test_uninstall_removes_what_install_added_and_keeps_the_tools() {
     fresh_install
     assert_eq "$(gitx config --global --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "install wrote both events"
+    printf 'git-secret-guard re-enable record 1\n' >"$LC_STATE/reenabled" && : >"$LC_STATE/reenabled.tmp.abc123" || return 1
     gsg uninstall
     assert_rc 0 "uninstall"
     assert_eq "$(gitx config --global --get-regexp '^hook\.git-secret-guard\.' | wc -l)" 0 "no hook.git-secret-guard keys, so neither event is left"

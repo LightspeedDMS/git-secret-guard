@@ -150,6 +150,10 @@ A checkout whose `.git` is a file (a linked worktree or a submodule) is recorded
    Linux, `update.log` on macOS and Windows) and does not fail the child, so the run is `updated` and the following runs
    are `current`: the step is tried again by the next install only, the one of the next release or one you run. Of these
    steps only an undo that did not finish, or a failed refresh of an existing Desktop link, fails the child (`install-failed`).
+   Like every install, the child turns disabled scanning back on ([install.md](install.md#what-install-does), Re-enable): each
+   `re-enabled by the X install:` or `WARNING: not re-enabled by the X install:` line is in the output of that run (the journal on Linux,
+   `update.log` on macOS and Windows, stamped there like every line of the run), and `status` and `doctor` list them until the next install.
+   A skip never fails the child.
 8. The record is written, one line is printed (`update: updated 1.0.0 -> 1.1.0`, `update: current, 1.0.0 is installed`,
    `update: skipped (dirty):  M lib/cli/usage.md`; a failure goes to stderr), and the lock is released. The installer's own
    output and git's error lines are in the journal too.

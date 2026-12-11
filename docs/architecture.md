@@ -17,7 +17,7 @@ takes the place of the default shown.
 | Global git config | `git config --global` | `hook.git-secret-guard.event` (`pre-commit`, `commit-msg`) and `hook.git-secret-guard.command`, which checks the recorded bash and `exec`s it with the installed hook |
 | Tools | `~/.local/bin/` | `trufflehog` and `betterleaks` (`.exe` on Windows, where a missing `jq` is downloaded too), kept when one reports the pinned version, else downloaded and checked against the SHA-256 of `tools.lock` ([install.md](install.md#pinned-tools-toolslock)) |
 | CLI | `~/.local/bin/git-secret-guard` | a link to `<share>/bin/git-secret-guard` (a wrapper and a `.cmd` on Windows); install puts the folder on `PATH` on macOS and Windows |
-| State dir | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/` | among them `state` (what install did, read by `status` and `uninstall`), `findings` (doctor's record), `update` (the last auto-update decision), the locks, `update.log` (macOS, Windows), `update-task.cmd` (Windows) and `smartgit/` (SmartGit backups) |
+| State dir | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/` | among them `state` (what install did, read by `status` and `uninstall`), `findings` (doctor's record), `update` (the last auto-update decision), `reenabled` (what the last install turned back on or could not, read by `status` and `doctor`), the locks, `update.log` (macOS, Windows), `update-task.cmd` (Windows) and `smartgit/` (SmartGit backups) |
 | Scheduled jobs | systemd user units, LaunchAgents, a Task Scheduler task | the weekly doctor (`--with-timer`) and the hourly update (`--auto-update`); only files with our marker line are rewritten or removed |
 
 ```mermaid
@@ -93,7 +93,7 @@ loads the CLI libraries listed in the script and dispatches. The commands:
 
 | Command | Reads | Writes |
 |---|---|---|
-| `install` | platform, git, `core.hooksPath`, state, `tools.lock`, the checkout | in this order: the checks that can refuse (an accepted git upgrade runs among them), the hooks-dir backup, the state, tools, share tree, CLI link, global git config, `core.hooksPath` unset last of the hook changes; then the `PATH` change, the timer, auto-update, SmartGit and Desktop steps ([install.md#maintainer-notes](install.md#maintainer-notes)) |
+| `install` | platform, git, `core.hooksPath`, state, `tools.lock`, the checkout | in this order: the checks that can refuse (an accepted git upgrade runs among them), the hooks-dir backup, the state, tools, share tree, CLI link, global git config, `core.hooksPath` unset last of the hook changes; then the `PATH` change, the re-enable pass (disabled scanning turned back on, [install.md#what-install-does](install.md#what-install-does)), the timer, auto-update, SmartGit and Desktop steps ([install.md#maintainer-notes](install.md#maintainer-notes)) |
 | `status` | state, settings, share, global config, git's own hook listing, job files | nothing; exit 1 when not installed or on any `MISMATCH` or `MISSING` ([install.md#status-and-version](install.md#status-and-version)) |
 | `doctor` | the machine and every repository under the roots (default: home) | only its findings record ([doctor.md](doctor.md)) |
 | `update` | state, the recorded checkout | the owner's fetch and fast-forward, a tag export, a child `install`, the update record ([install.md](auto-update.md#what-one-run-does)) |

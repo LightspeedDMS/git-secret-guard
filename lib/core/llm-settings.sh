@@ -256,7 +256,8 @@ llm_drop_cooldowns() {
     LLM_S_KEYS=("${keys[@]}") LLM_S_VALS=("${vals[@]}")
 }
 
-# ^ invariant llm_settings_mutate OP [ARGS] changes the arrays only; rc 0 = changed, 2 = unknown operation or invalid argument, 4 = notice already claimed
+# ^ invariant llm_settings_mutate OP [ARGS] changes the arrays only; rc 0 = changed, 2 = unknown operation or invalid argument
+# ^ invariant rc 4 = nothing to do; notice-claim with the revision already recorded, reenable when the step is not off
 # ^ why a case over named operations, not a callback passed in; no dispatch on a name from outside (foundations 17)
 llm_settings_mutate() {
     case "$1" in
@@ -265,6 +266,11 @@ llm_settings_mutate() {
             llm_drop_cooldowns
             ;;
         disable) llm_set_key enabled 0 ;;
+        # ^ why its own operation, not enable; enable drops every cooldown and install must keep them (#148)
+        reenable)
+            if [ "$LLM_S_ENABLED" -ne 0 ]; then return 4; fi
+            llm_set_key enabled 1
+            ;;
         timeout)
             llm_settings_key_ok timeout "${2:-}" || return 2
             llm_set_key timeout "$2"
@@ -303,7 +309,7 @@ llm_settings_write() {
 }
 
 # ^ invariant llm_settings_apply OP [ARGS]; rc 0 = saved, 1 = lock held after 5 s, 2 = not saved (write failed, bad OP), 3 = unclear file, OP not enable/disable
-# ^ invariant rc 4 = nothing to do (notice-claim, revision already recorded); the lock and the temp file are gone on every return
+# ^ invariant rc 4 = nothing to do (notice-claim with the revision recorded, reenable when not off); the lock and the temp file are gone on every return
 # ^ order lock before re-read before write => a notice claim never overwrites a concurrent disable (C6)
 llm_settings_apply() {
     local rc=0 read_rc=0

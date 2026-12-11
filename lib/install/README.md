@@ -9,7 +9,11 @@ Windows `.cmd` front end text written at install time) and `install_release_key.
 release-tag check, record and report, every git and ssh-keygen call bounded). `allowed_signers` is data, not code: the project's
 public release key or keys, which install records and checks a release tag at HEAD with
 ([install.md](../../docs/auto-update.md#signed-releases)). `install_llm_notice.sh` holds `install_llm_notice` (the first-use notice of the LLM check, printed while the
-settings file records an older revision, nothing written) and `uninstall_llm_files` (removes only the LLM check's settings file and outcome record; a lock folder or temp file is kept, [rarities.md](../../docs/rarities.md) says why).
+settings file records an older revision, nothing written) and `uninstall_llm_files` (removes only the LLM check's settings file and outcome record; a lock folder or temp file is kept, [rarities.md](../../docs/rarities.md) says why). `install_reenable.sh` (#148) holds `install_reenable`, the
+last step of a successful install: it turns a machine-wide `llm-scan disable` back on (cooldowns kept) and removes every disabling switch git reads
+as false from the global config and the repositories doctor knows (reusing doctor's discovery, findings record and bounded git), writes
+`<state dir>/reenabled`, and holds its reader for `status` and `doctor` and `uninstall_reenable_record`
+([install.md](../../docs/install.md#what-install-does), Re-enable).
 
 - **May depend on:** `lib/core/` and the other CLI contexts as `bin/git-secret-guard` loads them.
 - **Never loaded by the hook.**

@@ -518,10 +518,16 @@ lc_expected_jq() {
 }
 
 # ^ order seed the installed hook state after a successful install; failure and pre-install cases observe an untouched state directory
+# ^ why the seed leaves before each install, not stays; install turns a machine-wide enabled=0 back on and reports it (#148)
 gsg() {
+    local seeded=0
+    if [ "${1:-}" = install ] && [ "${LC_KEEP_LLM_DEFAULT:-0}" -eq 0 ] && [ -f "$LC_STATE/llm-scan" ] && [ "$(<"$LC_STATE/llm-scan")" = enabled=0 ]; then
+        rm -f -- "$LC_STATE/llm-scan" || fail "could not lift the installed LLM settings fixture"
+        seeded=1
+    fi
     run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$GSG_PROJECT/bin/git-secret-guard" "$@"
-    if [ "${1:-}" = install ] && [ "$RC" -eq 0 ] && [ "${LC_KEEP_LLM_DEFAULT:-0}" -eq 0 ] &&
-        [ -f "$LC_STATE/state" ] && [ ! -e "$LC_STATE/llm-scan" ] && [ ! -L "$LC_STATE/llm-scan" ]; then
+    if [ "${1:-}" = install ] && [ "${LC_KEEP_LLM_DEFAULT:-0}" -eq 0 ] && { [ "$seeded" -eq 1 ] || { [ "$RC" -eq 0 ] && [ -f "$LC_STATE/state" ]; }; } &&
+        [ ! -e "$LC_STATE/llm-scan" ] && [ ! -L "$LC_STATE/llm-scan" ]; then
         sandbox_llm_off "${LC_STATE%/*}" || fail "could not seed the installed LLM settings fixture"
     fi
 }

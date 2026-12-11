@@ -186,6 +186,13 @@ This file is an index: each topic states what must not break and links the doc h
   before its `mkdir`; `gsg_exec_drop` forgets it only after `rm` succeeded; the EXIT trap is `install_exit` (`install_cleanup` runs
   `gsg_exec_cleanup`, `gsg_exec_prune` runs last and only after a good lock release; a folder left or a lock kept turns status 0 into 1):
   [install.md#what-install-does](docs/install.md#what-install-does).
+- **Every install re-enables** (#148, `lib/install/install_reenable.sh`, last call of `install_run`'s summary line, only after a success, in a subshell):
+  machine-wide `enabled=0` -> 1 through `llm_settings_apply reenable` (cooldowns kept, never `enable`); the four keys of `GSG_REEN_KEYS_RE` git reads as
+  false are unset only as that exact key and value in the file `--show-origin` names (`--fixed-value --unset-all`), never the system scope, never a
+  file outside HOME and the repository (global config files excepted); repositories = doctor's discovery plus its findings record, every git call
+  through doctor's bounded shim; a skip is a WARNING, never install's status; the record `<state dir>/reenabled` is replaced by every install and
+  listed by `status` and `doctor`. The harness lifts its `enabled=0` seed before each `gsg install` (`tests/support/lifecycle.sh`):
+  [install.md#what-install-does](docs/install.md#what-install-does).
 - **One verdict, git's:** `status` and doctor share `hooklist_probe_line` (a bare repo written by hand, never `git init`; one `git hook list` per
   event of `GSG_HOOK_EVENTS`, `pre-commit` and `commit-msg`); `status` exits 1 on any `MISMATCH`/`MISSING`, also a missing or disabled `commit-msg`;
   `install` writes the exact two-event set and leaves a set that is already exact untouched: [install.md#maintainer-notes](docs/install.md#maintainer-notes).

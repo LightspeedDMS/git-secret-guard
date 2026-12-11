@@ -1045,7 +1045,9 @@ do not count a second scan. Facts measured on git 2.56.0 in a scratch `HOME` and
 
 Code: `commit_msg_scans_trufflehog`, `run_scanners` and `trufflehog_before_dispatch` in `hooks/secret-scan`; `report_results` takes the
 names of the scanners that ran (`collect` and `_report_cross_check` judge only those); `report_pass_line`. Tests:
-`tests/scan/test_trufflehog_deferral.sh`, the `test_real_a_trufflehog_only_line_*` tests of `tests/scan/test_message_real.sh` (#161).
+`tests/scan/test_trufflehog_deferral.sh`; the deferred pass line in `tests/scan/test_message.sh`; a plain commit and a merge resolution
+with real scanners in `tests/scan/test_message_real.sh` (`test_real_a_trufflehog_only_line_blocks_at_commit_msg_in_a_plain_commit`,
+`test_real_commit_msg_blocks_a_secret_added_in_a_merge_conflict_resolution`) (#161).
 
 - **Why.** A TruffleHog start costs about 0.6 CPU-s and 200 MB, a Betterleaks start about 0.03 CPU-s. Whenever `pre-commit` runs,
   `commit-msg` runs too, with `GIT_INDEX_FILE` set (probed on git 2.56 for every command of [the table](#the-commit-message)), unless our

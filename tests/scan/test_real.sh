@@ -271,12 +271,6 @@ test_real_betterleaks_default_path_allowlist_hides_a_key_id_but_trufflehog_still
     stage_file src/k.txt "key = \"$(fake_aws_key)\""
     commit_cap "control"
     assert_rc 1 "control: the same key at a normal path is blocked"
-    new_repo realallowtf || return 1
-    stage_file node_modules/x/t.txt "token = \"$(fake_github_token)\""
-    commit_cap "trufflehog kind"
-    assert_rc 1 "trufflehog has no such allowlist and blocks under node_modules/"
-    assert_contains "$ERR" "trufflehog" scanner
-    assert_contains "$ERR" "node_modules/x/t.txt:1" "file and line"
 }
 
 test_real_utf16_and_nul_byte_files_commit_unscanned_a_documented_limit() {
@@ -598,6 +592,7 @@ test_real_a_trufflehog_only_finding_gets_its_marker_and_the_path_step_and_both_w
     stage_file node_modules/x/t.txt "token = \"$(fake_github_token)\"" || return 1
     commit_cap "blocked"
     assert_rc 1 "trufflehog alone reports a path betterleaks allowlists"
+    assert_contains "$ERR" "  trufflehog  Github (match)  node_modules/x/t.txt:1" "trufflehog has no such allowlist: its row, file and line"
     assert_contains "$ERR" $'       trufflehog: trufflehog:ignore\n' "only the trufflehog marker is named"
     assert_not_contains "$ERR" "betterleaks:allow" "no betterleaks marker"
     assert_not_contains "$ERR" ".gitleaksignore" "no fingerprint file"

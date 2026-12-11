@@ -25,23 +25,16 @@ seeded_pinned_scanners() {
 commit_secret() {
     new_repo "$1" || return 1
     stage_file src/leak.txt one "token = \"$(fake_github_token)\"" || return 1
-    commit_cap "leak $1"
+    # ^ why commit-msg off, not on; one commit where both installed scanners report at pre-commit (#161 defers trufflehog; the clean pass line proves that)
+    run_cap gitx -c hook.commit-msg.enabled=false commit -q -m "leak $1"
 }
 
-# ^ why two commits, not one; betterleaks blocks src/leak.txt at pre-commit, only commit-msg trufflehog sees the node_modules copy (#161)
 assert_blocked_by_both_scanners() {
     local token
     token="$(fake_github_token)"
     assert_rc 1 "$1: the commit is blocked"
-    assert_contains "$ERR" "  betterleaks github-pat (match)  src/leak.txt:2" "$1: betterleaks reported the real file and line at pre-commit"
-    assert_not_contains "$ERR" "no findings" "$1: pre-commit blocked, no pass line"
-    no_leak "$token"
-    no_leak "${token:4}"
-    gitx rm -q --cached src/leak.txt && stage_file node_modules/x/t.txt "token = \"$token\"" || return 1
-    commit_cap "leak $1 in node_modules"
-    assert_rc 1 "$1: the commit-msg run blocks"
-    assert_contains "$ERR" "(betterleaks 1.9.0; trufflehog 3.99.2 at commit-msg): no findings" "$1: pre-commit left trufflehog to commit-msg"
-    assert_contains "$ERR" "  trufflehog  Github (match)  node_modules/x/t.txt:1" "$1: trufflehog reported the real file and line"
+    assert_contains "$ERR" "  trufflehog  Github (match)  src/leak.txt:2" "$1: trufflehog reported the real file and line"
+    assert_contains "$ERR" "  betterleaks github-pat (match)  src/leak.txt:2" "$1: betterleaks reported the real file and line"
     no_leak "$token"
     no_leak "${token:4}"
     assert_eq "$(gitx rev-parse -q --verify HEAD 2>/dev/null | wc -l)" 0 "$1: no commit was created"

@@ -69,7 +69,7 @@ llm_scan_state() {
     esac
 }
 
-# ^ invariant a deadline from LLM step entry, re-armed once before dispatch; a clock reading smaller than its predecessor ends dispatch permanently
+# ^ invariant a deadline from LLM step entry, re-armed after the deferred trufflehog and before dispatch; a backward clock reading ends dispatch for good
 llm_scan_time_left() {
     local now="$SECONDS"
     if [ "$now" -lt "$LLM_SCAN_LAST" ]; then LLM_SCAN_EXPIRED=1; fi
@@ -437,7 +437,7 @@ llm_scan_allow_load() {
     return "$rc"
 }
 
-# ^ order the first clock starts after the clean primary verdict and bounds lookup, version probe and context wait; dispatch gets a fresh one
+# ^ order the clock starts after the clean primary verdict for lookup and version probe, restarts after the deferred trufflehog, again before dispatch
 llm_scan_step() {
     local scan_work="$1" rc=0 outcome=clean
     [ "$LLM_SCAN_ACTIVE" -eq 1 ] || return 0
@@ -512,6 +512,8 @@ llm_scan_step() {
         LLM_SCAN_STARTED=0
         return 1
     fi
+    # ^ order re-arm after the deferred trufflehog, before the context wait => its time is taken from no LLM clock (#161)
+    llm_scan_rearm
     if ! llm_context_finish 2>/dev/null; then
         LLM_SCAN_ERROR='context results'
         llm_scan_finish hook-error

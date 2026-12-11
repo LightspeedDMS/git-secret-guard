@@ -22,34 +22,42 @@ try_commit() {
 }
 
 test_install_records_the_sha256_of_the_rule_file_it_installed() {
+    local before
     dr_begin || return 1
     assert_eq "$(recorded)" "$(file_sha "$GSG_PROJECT/$RULE_REL")" "the settings record the hash of the checkout's rule file"
     assert_eq "$(recorded)" "$(file_sha "$LC_DATA/$RULE_REL")" "which is the installed copy's hash"
     gsg status
     assert_rc 0 "status"
     assert_contains "$OUT" "  ok       rule file: $LC_DATA/$RULE_REL matches the SHA-256 install recorded" "status says so"
+    before="$(recorded)"
+    gsg_installed install
+    assert_rc 0 "install from the unedited installed copy"
+    assert_eq "$(recorded)" "$before" "keeps the same hash"
+    assert_eq "$(file_sha "$LC_DATA/$RULE_REL")" "$before" "of the same file"
 }
 
-test_a_commit_is_blocked_when_the_share_rule_file_was_edited_after_install() {
+# ^ order blocked commit, refused install from the installed copy, recovering install from the checkout; each step starts from what the one before left
+test_an_edited_share_rule_file_blocks_commits_is_refused_by_the_installed_copy_and_replaced_by_a_checkout_install() {
     dr_begin || return 1
     edit_share_rule_file || return 1
     try_commit edited
     assert_rc 1 "blocked"
     assert_contains "$ERR" "betterleaks: the shipped rule file $LC_DATA/lib/scan/scanners/../betterleaks-rule.toml does not match the SHA-256 install recorded; nothing was scanned" "says what and why"
     assert_contains "$ERR" "reinstall git-secret-guard from a checkout or a release" "says how to recover"
-}
-
-test_an_install_run_from_the_installed_copy_refuses_an_edited_rule_file_and_changes_nothing() {
-    dr_begin || return 1
-    edit_share_rule_file || return 1
     cp -p -- "$LC_DATA/settings" "$SANDBOX/settings.before" && cp -p -- "$LC_DATA/$RULE_REL" "$SANDBOX/rule.before" && cp -p -- "$LC_STATE/state" "$SANDBOX/state.before" || return 1
     gsg_installed install
-    assert_rc 1 "install refused"
+    assert_rc 1 "install from the installed copy refused"
     assert_contains "$ERR" "$LC_DATA/$RULE_REL" "names the file"
     assert_contains "$ERR" "install from a checkout or a release" "says what to do"
     cmp -s -- "$SANDBOX/settings.before" "$LC_DATA/settings" || fail "the settings changed"
     cmp -s -- "$SANDBOX/rule.before" "$LC_DATA/$RULE_REL" || fail "the rule file changed (blessed or replaced)"
     cmp -s -- "$SANDBOX/state.before" "$LC_STATE/state" || fail "the state file changed, so the refusal came after a lasting change"
+    gsg install
+    assert_rc 0 "the install from the checkout"
+    assert_eq "$(file_sha "$LC_DATA/$RULE_REL")" "$(file_sha "$GSG_PROJECT/$RULE_REL")" "the shipped file is back"
+    assert_eq "$(recorded)" "$(file_sha "$GSG_PROJECT/$RULE_REL")" "and recorded"
+    try_commit recovered
+    assert_not_contains "$ERR" "the shipped rule file" "the hook no longer complains"
 }
 
 test_an_install_run_from_the_installed_copy_refuses_a_rule_file_it_cannot_read() {
@@ -81,30 +89,14 @@ test_an_install_run_from_a_checkout_whose_rule_file_cannot_be_read_refuses_befor
     assert_no_file "$LC_DATA" "nothing was installed"
 }
 
-test_an_install_run_from_a_checkout_replaces_an_edited_rule_file_and_records_the_shipped_hash() {
-    dr_begin || return 1
-    edit_share_rule_file || return 1
-    gsg install
-    assert_rc 0 "the install from the checkout"
-    assert_eq "$(file_sha "$LC_DATA/$RULE_REL")" "$(file_sha "$GSG_PROJECT/$RULE_REL")" "the shipped file is back"
-    assert_eq "$(recorded)" "$(file_sha "$GSG_PROJECT/$RULE_REL")" "and recorded"
-    try_commit recovered
-    assert_not_contains "$ERR" "the shipped rule file" "the hook no longer complains"
-}
-
-test_an_install_run_from_the_unedited_installed_copy_keeps_the_recorded_hash() {
-    dr_begin || return 1
-    local before
-    before="$(recorded)"
-    gsg_installed install
-    assert_rc 0 "install from the installed copy"
-    assert_eq "$(recorded)" "$before" "the same hash"
-    assert_eq "$(file_sha "$LC_DATA/$RULE_REL")" "$before" "of the same file"
-}
-
 # ^ why an old install is built by deleting the line, not by installing an old release; the missing line is the whole difference between the two settings files
+# ^ security the first record after an upgrade trusts the share as it is (documented, docs/scan.md); from the installed copy it hashes the file on disk
 test_an_install_from_before_the_check_keeps_scanning_is_reported_and_is_recorded_by_the_next_install() {
     dr_begin || return 1
+    sed -i "/^$KEY=/d" "$LC_DATA/settings" || return 1
+    gsg_installed install
+    assert_rc 0 "install from the installed copy of an old install"
+    assert_eq "$(recorded)" "$(file_sha "$LC_DATA/$RULE_REL")" "the hash of the file on disk"
     sed -i "/^$KEY=/d" "$LC_DATA/settings" || return 1
     try_commit upgrade
     assert_not_contains "$ERR" "the shipped rule file" "the hook keeps scanning, it cannot judge a file without a record"
@@ -121,15 +113,6 @@ test_an_install_from_before_the_check_keeps_scanning_is_reported_and_is_recorded
     gsg status
     assert_rc 0 "status is clean"
     assert_contains "$OUT" "  ok       rule file: " "on that line"
-}
-
-# ^ security the first record after an upgrade trusts the share as it is (documented, docs/scan.md); from the installed copy it hashes the file on disk
-test_an_install_from_the_installed_copy_of_an_old_install_records_the_file_on_disk() {
-    dr_begin || return 1
-    sed -i "/^$KEY=/d" "$LC_DATA/settings" || return 1
-    gsg_installed install
-    assert_rc 0 "install from the installed copy of an old install"
-    assert_eq "$(recorded)" "$(file_sha "$LC_DATA/$RULE_REL")" "the hash of the file on disk"
 }
 
 run_file_tests

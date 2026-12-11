@@ -28,13 +28,26 @@ uc_run() {
     assert_rc 0 "$*"
 }
 
+UC_TEMPLATE=lc-bare-profile-template
+
+# ^ invariant uc_installed leaves the bare profile after a plain install; the first call per file installs and saves a copy, later calls restore it
+# ^ invariant the copy holds what fresh_install holds (LC_TEMPLATE_ITEMS); everything this install writes is below the sandbox home
+uc_installed() {
+    uc_bare_profile || return 1
+    if [ -d "$SANDBOX/$UC_TEMPLATE" ]; then
+        lc_template_restore "$UC_TEMPLATE" "${LC_TEMPLATE_ITEMS[@]}" && lc_use_fixtures || return 1
+        return 0
+    fi
+    uc_run install || return 1
+    lc_template_save "$UC_TEMPLATE" "${LC_TEMPLATE_ITEMS[@]}"
+}
+
 uc_home_listing() { (cd -- "$LC_HOME" && find . -mindepth 1 | LC_ALL=C sort | tr '\n' ' '); }
 
 uc_assert_home_empty() { assert_eq "$(uc_home_listing)" "" "$1"; }
 
 test_uninstall_with_remove_tools_leaves_a_bare_profile_as_it_was() {
-    uc_bare_profile || return 1
-    uc_run install
+    uc_installed || return 1
     assert_file "$LC_HOME/.gitconfig" "install brought ~/.gitconfig into being"
     assert_file "$UC_STATE" "and the state in ~/.local/state"
     assert_eq "$(uc_record)" "file:$LC_HOME/.gitconfig dir:$LC_HOME/.local/state dir:$LC_HOME/.local dir:$LC_HOME/.local/share dir:$LC_HOME/.local/bin" \
@@ -46,8 +59,7 @@ test_uninstall_with_remove_tools_leaves_a_bare_profile_as_it_was() {
 }
 
 test_uninstall_keeps_the_bin_dir_with_the_tools_and_removes_the_rest() {
-    uc_bare_profile || return 1
-    uc_run install
+    uc_installed || return 1
     uc_run uninstall
     assert_no_file "$LC_HOME/.gitconfig" "the empty ~/.gitconfig install created is gone"
     assert_eq "$(ls -A -- "$LC_HOME/.local")" "bin" "the share and state dirs of ~/.local are gone, ~/.local/bin stays with the tools"
@@ -66,8 +78,7 @@ test_a_config_file_and_directories_that_existed_before_install_stay_even_when_em
 }
 
 test_what_install_created_stays_when_it_holds_anything_else_at_uninstall() {
-    uc_bare_profile || return 1
-    uc_run install
+    uc_installed || return 1
     printf '[user]\n\tname = Someone Else\n' >>"$LC_HOME/.gitconfig" || return 1
     : >"$LC_HOME/.local/share/other" && : >"$LC_HOME/.local/state/other" || return 1
     uc_run uninstall --remove-tools
@@ -81,8 +92,7 @@ test_what_install_created_stays_when_it_holds_anything_else_at_uninstall() {
 
 test_an_install_over_an_install_keeps_the_record() {
     local first
-    uc_bare_profile || return 1
-    uc_run install
+    uc_installed || return 1
     first="$(uc_record)"
     assert_contains "$first" "file:$LC_HOME/.gitconfig" "the first install recorded the file"
     uc_run install
@@ -92,8 +102,7 @@ test_an_install_over_an_install_keeps_the_record() {
 }
 
 test_an_install_over_an_older_install_records_nothing_it_found_in_place() {
-    uc_bare_profile || return 1
-    uc_run install
+    uc_installed || return 1
     grep -v '^created_by_install=' "$UC_STATE" >"$UC_STATE.old" && mv -f -- "$UC_STATE.old" "$UC_STATE" || return 1
     uc_run install
     assert_eq "$(uc_record)" "" "over the state of an older install, which recorded nothing, what exists now is not install's to remove"

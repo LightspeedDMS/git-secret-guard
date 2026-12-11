@@ -35,31 +35,37 @@ test_install_in_plain_mode_prints_no_escape_sequence_and_no_extra_line() {
 assert_the_hooks_path_refusal_alone() {
     local want="git-secret-guard: the global core.hooksPath is set to [$LC_HOME/hooks-elsewhere]; install changes nothing and refuses.
 git-secret-guard: run install --replace-hooks-path to record it, back up the directory it points to, and unset it."
-    assert_rc 1 "refused without --replace-hooks-path"
-    assert_eq "$(tail -n 2 <<<"$ERR")" "$want" "the refusal says why and what to run, and ends there (no trailer line)"
-    assert_empty "$OUT" "nothing on stdout"
-    assert_not_contains "$ERR" "$ESC" "no escape sequence"
-    assert_no_file "$LC_STATE" "a refused install leaves no state"
+    assert_rc 1 "refused without --replace-hooks-path [$1]"
+    assert_eq "$(tail -n 2 <<<"$ERR")" "$want" "the refusal says why and what to run, and ends there (no trailer line) [$1]"
+    assert_empty "$OUT" "nothing on stdout [$1]"
+    assert_not_contains "$ERR" "$ESC" "no escape sequence [$1]"
+    assert_no_file "$LC_STATE" "a refused install leaves no state [$1]"
 }
 
-test_a_refused_install_adds_no_line_in_terminal_mode() {
+# ^ why one sandbox for both modes, not one each; a refused install changes nothing => the terminal run starts where the plain one did
+test_a_refused_install_adds_no_line_in_terminal_mode_and_has_no_trailer_in_plain_mode() {
     lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
     git_literal_config --global core.hooksPath "$LC_HOME/hooks-elsewhere" || return 1
+    gsg install
+    assert_the_hooks_path_refusal_alone plain
     ui_force_terminal
     gsg install
-    assert_the_hooks_path_refusal_alone
+    assert_the_hooks_path_refusal_alone terminal
 }
 
-test_a_refused_install_in_plain_mode_has_no_trailer() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    git_literal_config --global core.hooksPath "$LC_HOME/hooks-elsewhere" || return 1
-    gsg install
-    assert_the_hooks_path_refusal_alone
-}
-
+# ^ order the nothing-to-do commands first, uninstall last; each runs on the restored install the one before left unchanged
 test_uninstall_marks_its_removed_the_state_line_and_adds_no_line() {
-    fresh_install
+    fresh_install || return 1
     ui_force_terminal
+    gsg unlink-desktop-git
+    assert_rc 0 "unlink"
+    assert_eq "$OUT" "$OK_ICON git-secret-guard: nothing to unlink, install has not changed anything here" "unlink"
+    gsg restore-smartgit
+    assert_rc 0 "restore-smartgit"
+    assert_eq "$OUT" "$OK_ICON git-secret-guard: nothing to restore: git-secret-guard has not changed SmartGit" "restore-smartgit"
+    gsg update
+    assert_rc 0 "update"
+    assert_eq "$OUT" "$OK_ICON git-secret-guard: auto-update is off" "update with auto-update off: one line with the icon"
     gsg uninstall
     assert_rc 0 "uninstall"
     assert_contains "$OUT" "$OK_ICON git-secret-guard: removed the state" "the existing final line carries the icon"
@@ -69,27 +75,8 @@ test_uninstall_marks_its_removed_the_state_line_and_adds_no_line() {
     assert_eq "$OUT" "$OK_ICON git-secret-guard: nothing to do, git-secret-guard is not installed" "the existing line"
 }
 
-test_unlink_and_restore_smartgit_nothing_to_do_lines_get_the_ok_icon() {
-    fresh_install
-    ui_force_terminal
-    gsg unlink-desktop-git
-    assert_rc 0 "unlink"
-    assert_eq "$OUT" "$OK_ICON git-secret-guard: nothing to unlink, install has not changed anything here" "unlink"
-    gsg restore-smartgit
-    assert_rc 0 "restore-smartgit"
-    assert_eq "$OUT" "$OK_ICON git-secret-guard: nothing to restore: git-secret-guard has not changed SmartGit" "restore-smartgit"
-}
-
-test_update_with_auto_update_off_puts_the_ok_icon_on_its_line() {
-    fresh_install
-    ui_force_terminal
-    gsg update
-    assert_rc 0 "update"
-    assert_eq "$OUT" "$OK_ICON git-secret-guard: auto-update is off" "one line with the icon"
-}
-
 test_no_color_keeps_the_lifecycle_output_plain() {
-    fresh_install
+    fresh_install || return 1
     ui_force_terminal
     set_env NO_COLOR=1
     gsg uninstall

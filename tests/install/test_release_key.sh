@@ -10,20 +10,49 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lifecycle.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/release_key.sh"
 
 RI_CO="" RI_CONFIG_SUM="" RI_MAIN=""
+# ^ invariant what install and the checkout setup change; a restored copy needs GSG_TOOLS_* back (lc_use_fixtures)
+RI_ITEMS=(home xdg gitconfig fixtures ri-co)
+
+# ^ invariant ri_restore NAME = a fresh lifecycle sandbox with template NAME copied back over RI_ITEMS
+ri_restore() {
+    RI_CO="$SANDBOX/ri-co"
+    rk_require
+    lc_begin && lc_template_restore "$1" "${RI_ITEMS[@]}" && lc_use_fixtures
+}
 
 # ^ invariant ri_checkout KEY makes a fresh lifecycle sandbox and a checkout of the project's files with key KEY in its key file, one commit, no tag
+# ^ why built once per file and restored, not made per test; each test runs in its own subshell and only the sandbox files outlast it
 ri_checkout() {
     local item
-    RI_CO="$SANDBOX/ri-co"
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    rk_require
-    rm -rf -- "$RI_CO" && gitx init -q "$RI_CO" || return 1
-    for item in bin lib hooks tools.lock VERSION; do cp -a -- "$GSG_PROJECT/$item" "$RI_CO/" || return 1; done
-    rk_put "$RI_CO" "$1" && gitx -C "$RI_CO" add -A && gitx -C "$RI_CO" commit -q --no-verify -m release || return 1
+    if [ -d "$SANDBOX/ri-co-$1" ]; then
+        ri_restore "ri-co-$1" || return 1
+    else
+        RI_CO="$SANDBOX/ri-co"
+        lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
+        rk_require
+        rm -rf -- "$RI_CO" && gitx init -q "$RI_CO" || return 1
+        for item in bin lib hooks tools.lock VERSION; do cp -a -- "$GSG_PROJECT/$item" "$RI_CO/" || return 1; done
+        rk_put "$RI_CO" "$1" && gitx -C "$RI_CO" add -A && gitx -C "$RI_CO" commit -q --no-verify -m release || return 1
+        lc_template_save "ri-co-$1" "${RI_ITEMS[@]}" || return 1
+    fi
     RI_CONFIG_SUM="$(cksum <"$SANDBOX/gitconfig")"
 }
 
 ri_install() { run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$RI_CO/bin/git-secret-guard" install "$@" </dev/null; }
+
+# ^ invariant ri_installed = ri_checkout alpha plus its first install, built once per file; its stdout is kept in $SANDBOX/ri-first.out
+# ^ invariant RI_CONFIG_SUM = "" on both paths; ri_unchanged judges a refusal from a fresh checkout, never after an install
+ri_installed() {
+    if [ -d "$SANDBOX/ri-installed" ]; then
+        ri_restore ri-installed || return 1
+    else
+        ri_checkout alpha || return 1
+        ri_install
+        assert_rc 0 "setup: alpha is recorded" || return 1
+        printf '%s\n' "$OUT" >"$SANDBOX/ri-first.out" && lc_template_save ri-installed "${RI_ITEMS[@]}" || return 1
+    fi
+    RI_CONFIG_SUM=""
+}
 
 # ^ invariant ri_unchanged LABEL; no share, no state file, no recorded key and the global git config byte for byte as ri_checkout left it
 ri_unchanged() {
@@ -34,12 +63,15 @@ ri_unchanged() {
 }
 
 test_an_install_not_at_a_release_tag_records_the_trees_key_and_says_it_is_no_verified_release() {
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "install from a checkout whose HEAD is no release tag"
+    ri_installed || return 1
     assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers alpha)" "the key line of the tree is recorded, alone"
-    assert_contains "$OUT" "release signing key $(rk_fpr alpha) recorded in $LC_STATE/allowed_signers" "the fingerprint is printed"
-    assert_contains "$OUT" "not a verified release (HEAD is not at a release tag)" "and why the release is not verified"
+    assert_contains "$(<"$SANDBOX/ri-first.out")" "release signing key $(rk_fpr alpha) recorded in $LC_STATE/allowed_signers" "the fingerprint is printed"
+    assert_contains "$(<"$SANDBOX/ri-first.out")" "not a verified release (HEAD is not at a release tag)" "and why the release is not verified"
+    assert_contains "$(<"$LC_DATA/settings")" "SSH_KEYGEN_BIN=$RK_KEYGEN" "the settings name the ssh-keygen install found"
+    run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$LC_DATA/bin/git-secret-guard" uninstall </dev/null
+    assert_rc 0 "uninstall"
+    assert_no_file "$LC_STATE/allowed_signers" "the recorded key is removed"
+    assert_no_file "$LC_STATE" "and the state dir with it"
 }
 
 test_an_install_at_a_tag_signed_by_the_trees_key_is_a_verified_release() {
@@ -76,16 +108,14 @@ test_a_checkout_at_a_release_tag_with_changes_is_no_verified_release_and_install
     assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers alpha)" "the key is recorded"
 }
 
-test_a_pinned_fingerprint_that_differs_refuses_before_any_change_and_an_equal_one_installs() {
+# ^ see test_a_pinned_key_must_sign_the_tag_itself_and_is_the_only_key_recorded; a pin naming the tree's key installs
+test_a_pinned_fingerprint_that_differs_refuses_before_any_change() {
     ri_checkout alpha || return 1
     ri_install --signing-key-fingerprint "$(rk_fpr beta)"
     assert_rc 1 "a pin naming another key"
     assert_contains "$ERR" "the release key of $RI_CO is $(rk_fpr alpha), not the $(rk_fpr beta) given with --signing-key-fingerprint" "names both"
     assert_contains "$ERR" "nothing was changed" "and the claim"
     ri_unchanged "pin of another key"
-    ri_install --signing-key-fingerprint "$(rk_fpr alpha)"
-    assert_rc 0 "a pin naming the tree's key"
-    assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers alpha)" "the key is recorded"
 }
 
 test_a_signing_key_fingerprint_without_a_valid_value_is_a_usage_error() {
@@ -176,9 +206,7 @@ test_an_auto_update_install_without_a_usable_ssh_keygen_refuses_before_any_chang
 
 test_a_plain_install_keeping_a_recorded_auto_update_refuses_without_ssh_keygen() {
     local before
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: a first install" || return 1
+    ri_installed || return 1
     ri_state_set auto_update yes || return 1
     before="$(cksum <"$LC_STATE/state")$(cksum <"$LC_DATA/VERSION")"
     lc_path_without ssh-keygen || return 1
@@ -243,9 +271,7 @@ test_a_first_install_holds_the_update_lock_while_it_copies_the_share() {
 # ^ security a TERM between the record and the share is acted on after both => the old record goes with the old share, or the new with the new
 test_a_term_during_the_share_copy_leaves_the_record_and_the_share_matching() {
     local mark="$SANDBOX/ri-term"
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: alpha is recorded" || return 1
+    ri_installed || return 1
     rk_put "$RI_CO" alpha beta && printf 'x\n' >"$RI_CO/lib/ri-marker" && ri_commit transition && rk_tag "$RI_CO" alpha v1.1.0 || return 1
     rm -f -- "$mark" || return 1
     lc_standin cp "case \" \$* \" in *\"$LC_DATA.new.\"*) if [ ! -e $(printf %q "$mark") ]; then : >$(printf %q "$mark"); kill -TERM \$PPID; fi ;; esac" || return 1
@@ -259,7 +285,7 @@ test_a_term_during_the_share_copy_leaves_the_record_and_the_share_matching() {
 }
 
 # ^ invariant ri_record_race; the first realpath of the checkout (after the precheck, before the lock) writes gamma into the record, once per call
-# ^ hazard the marker outlives a test (one sandbox per file) and the C sort runs the hooks-path test first (W2) => removed on every call
+# ^ hazard the marker outlives a test (one sandbox per file) => removed on every call (W2)
 ri_record_race() {
     rm -f -- "$SANDBOX/ri-moved" || return 1
     lc_standin realpath "if [ \"\$2\" = $(printf %q "$RI_CO") ] && [ ! -e $(printf %q "$SANDBOX/ri-moved") ]; then : >$(printf %q "$SANDBOX/ri-moved"); printf '%s\\n' $(printf %q "$(rk_signers gamma)") >$(printf %q "$LC_STATE/allowed_signers"); fi"
@@ -267,15 +293,17 @@ ri_record_race() {
 
 # ^ security the record is read, judged and written under the update lock; a record another run wrote since the precheck is never overwritten
 # ^ invariant the refusal comes before any publication => state, tools and share stay as they were, also with another VERSION (round 3)
+# ^ invariant a refusal at the record compare leaves the state dir as it was, a hooks path backup included (Codex r4 finding 3)
 test_a_record_changed_between_the_precheck_and_the_lock_is_not_overwritten() {
-    local before
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: alpha is recorded" || return 1
-    ri_transition && before="$(au_share_state)" || return 1
+    local before entries
+    ri_installed || return 1
+    mkdir -p -- "$SANDBOX/ri-hooks" && printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/ri-hooks/pre-commit" || return 1
+    gitx config --global core.hooksPath "$SANDBOX/ri-hooks" || return 1
+    ri_transition && before="$(au_share_state)" && entries="$(ls -A -- "$LC_STATE")" || return 1
     ri_record_race || return 1
-    ri_install
+    ri_install --replace-hooks-path
     assert_rc 1 "the record changed under the install"
+    assert_eq "$(ls -A -- "$LC_STATE")" "$entries" "the state dir holds the same entries, no hooks path backup"
     assert_contains "$ERR" "the recorded release key changed during this install" "says so"
     assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers gamma)" "the other run's record stays"
     assert_eq "$(au_share_state)" "$before" "state, tools, share and the global config are as they were"
@@ -425,9 +453,7 @@ test_an_unpinned_transition_tree_signed_by_the_old_key_is_a_verified_release_and
 
 # ^ security trust on first use only; a recorded key is replaced only from a tag signed by a recorded key, never from a tree's own word
 test_a_reinstall_keeps_the_recorded_key_unless_a_tag_signed_by_it_brings_the_new_one() {
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: alpha is recorded" || return 1
+    ri_installed || return 1
     rk_put "$RI_CO" beta && ri_commit beta || return 1
     ri_install
     assert_rc 0 "an unverified tree with another key installs"
@@ -502,24 +528,11 @@ test_the_tag_check_runs_before_the_git_offers_and_every_lasting_change() {
     [ "$at" -lt "$(grep -n -m1 'install_prepare_update' <<<"$body" | cut -d: -f1)" ] || fail "and before the update lock is taken"
 }
 
-test_the_settings_name_ssh_keygen_and_uninstall_removes_the_recorded_key() {
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "install"
-    assert_contains "$(<"$LC_DATA/settings")" "SSH_KEYGEN_BIN=$RK_KEYGEN" "the settings name the ssh-keygen install found"
-    run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$LC_DATA/bin/git-secret-guard" uninstall </dev/null
-    assert_rc 0 "uninstall"
-    assert_no_file "$LC_STATE/allowed_signers" "the recorded key is removed"
-    assert_no_file "$LC_STATE" "and the state dir with it"
-}
-
 # ^ invariant contract a (round 4 decision); a KILL between the two renames leaves no share, the timer's command changes nothing, install restores
 # ^ why a stand-in mv, not a mock; the real mv renames, a real KILL to install follows => the only way to stop one process between two renames
 test_a_kill_between_the_two_renames_leaves_no_share_until_install_runs_again() {
     local before done="$SANDBOX/ri-mv-done"
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: alpha is recorded" || return 1
+    ri_installed || return 1
     ri_transition && rm -f -- "$done" || return 1
     lc_standin mv "case \" \$* \" in *\"$LC_DATA.old.\"*) if [ ! -e $(printf %q "$done") ]; then : >$(printf %q "$done"); kill -KILL \$PPID; fi ;; esac" after || return 1
     ri_install
@@ -539,9 +552,7 @@ test_a_kill_between_the_two_renames_leaves_no_share_until_install_runs_again() {
 
 # ^ security contract c; a leftover goes only when provably ours (this user's directory, the mktemp name beside the share); nothing is restored from it
 test_a_leftover_beside_the_share_is_removed_only_when_provably_ours() {
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: a first install" || return 1
+    ri_installed || return 1
     mkdir -p -- "$LC_DATA.old.Ab12Cd/previous" "$SANDBOX/ri-elsewhere" "$LC_DATA.old.my-copy" || return 1
     printf '9.9.9\n' >"$LC_DATA.old.Ab12Cd/previous/VERSION" && ln -s -- "$SANDBOX/ri-elsewhere" "$LC_DATA.new.Zz99Yy" || return 1
     ri_install
@@ -551,22 +562,6 @@ test_a_leftover_beside_the_share_is_removed_only_when_provably_ours() {
     [ -L "$LC_DATA.new.Zz99Yy" ] || fail "a link is not ours and stays"
     assert_contains "$ERR" "left $LC_DATA.new.Zz99Yy in place: a symbolic link" "and install says so"
     [ -d "$LC_DATA.old.my-copy" ] || fail "a name install never makes is not touched"
-}
-
-# ^ invariant a refusal at the record compare leaves the state dir as it was, a hooks path backup included (Codex r4 finding 3)
-test_a_record_change_refusal_leaves_no_hooks_path_backup() {
-    local before
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: alpha is recorded" || return 1
-    mkdir -p -- "$SANDBOX/ri-hooks" && printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/ri-hooks/pre-commit" || return 1
-    gitx config --global core.hooksPath "$SANDBOX/ri-hooks" || return 1
-    ri_transition && before="$(ls -A -- "$LC_STATE")" || return 1
-    ri_record_race || return 1
-    ri_install --replace-hooks-path
-    assert_rc 1 "the record changed under the install"
-    assert_contains "$ERR" "the recorded release key changed during this install" "says so"
-    assert_eq "$(ls -A -- "$LC_STATE")" "$before" "the state dir holds the same entries, no hooks path backup"
 }
 
 
@@ -658,12 +653,13 @@ test_a_signal_during_a_polled_key_check_ends_the_verifier_and_removes_the_check_
 
 # ^ invariant ssh-keygen exiting 0 with an empty or malformed public key line is unusable, never an unbound expansion (finding 6)
 # ^ why a wrapper, not a mock; the real ssh-keygen makes the probe key, the wrapper rewrites its .pub line after it
+# ^ see test_an_auto_update_install_without_a_usable_ssh_keygen_refuses_before_any_change for the plain install after a failed probe
 test_an_ssh_keygen_printing_an_empty_or_malformed_key_line_is_unusable() {
     local body
+    ri_checkout alpha || return 1
+    set_env GSG_OS_RELEASE="$SANDBOX/ri-os-release"
+    printf '%s\n' 'NAME="Ubuntu"' 'ID=ubuntu' 'ID_LIKE=debian' >"$SANDBOX/ri-os-release" || return 1
     for body in ': >"$k.pub"' 'printf "ssh-ed25519\n" >"$k.pub"'; do
-        ri_checkout alpha && rk_tag "$RI_CO" alpha v1.0.0 || return 1
-        set_env GSG_OS_RELEASE="$SANDBOX/ri-os-release"
-        printf '%s\n' 'NAME="Ubuntu"' 'ID=ubuntu' 'ID_LIKE=debian' >"$SANDBOX/ri-os-release" || return 1
         lc_standin ssh-keygen "case \" \$* \" in *\" -t ed25519 \"*) for k; do :; done; $body ;; esac" after || return 1
         ri_install --auto-update
         assert_rc 1 "[$body] auto-update with an ssh-keygen printing a bad key line"
@@ -671,9 +667,6 @@ test_an_ssh_keygen_printing_an_empty_or_malformed_key_line_is_unusable() {
         if [ "$(uname -s)" = Linux ]; then assert_contains "$ERR" "sudo apt install openssh-client" "[$body] names the package"; fi
         assert_not_contains "$ERR" "unbound variable" "[$body] no shell error"
         ri_unchanged "[$body] auto-update refused"
-        ri_install
-        assert_rc 0 "[$body] a plain install carries on"
-        assert_contains "$OUT" "not a verified release (tag v1.0.0 at HEAD cannot be checked:" "[$body] and warns"
     done
 }
 
@@ -682,9 +675,7 @@ test_an_ssh_keygen_printing_an_empty_or_malformed_key_line_is_unusable() {
 test_an_int_to_the_whole_group_during_the_shielded_rename_exits_130_consistent() {
     local done="$SANDBOX/ri-int-done"
     if [ "$TEST_IS_WINDOWS" -eq 1 ] || ! command -v setsid >/dev/null; then skip_test "needs setsid for a process group of its own"; fi
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: alpha is recorded" || return 1
+    ri_installed || return 1
     ri_transition && rm -f -- "$done" || return 1
     lc_standin mv "case \" \$* \" in *\"$LC_DATA.new.\"*) if [ ! -e $(printf %q "$done") ]; then : >$(printf %q "$done"); kill -INT 0; sleep 2; fi ;; esac" || return 1
     run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" setsid -w "$RI_CO/bin/git-secret-guard" install </dev/null
@@ -699,9 +690,7 @@ test_an_int_to_the_whole_group_during_the_shielded_rename_exits_130_consistent()
 test_an_int_to_the_whole_group_while_the_record_temp_file_is_made_changes_neither_share_nor_record() {
     local done="$SANDBOX/ri-int-tmp-done" left
     if [ "$TEST_IS_WINDOWS" -eq 1 ] || ! command -v setsid >/dev/null; then skip_test "needs setsid for a process group of its own"; fi
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: alpha is recorded" || return 1
+    ri_installed || return 1
     ri_transition && rm -f -- "$done" || return 1
     lc_standin mktemp "case \" \$* \" in *allowed_signers.*) if [ ! -e $(printf %q "$done") ]; then : >$(printf %q "$done"); kill -INT 0; fi ;; esac" after || return 1
     run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" setsid -w "$RI_CO/bin/git-secret-guard" install </dev/null
@@ -717,9 +706,7 @@ test_an_int_to_the_whole_group_while_the_record_temp_file_is_made_changes_neithe
 # ^ why a wrapper of the real mv, not a mock; the real rename runs first, the KILL to install follows once
 test_uninstall_right_after_a_killed_install_removes_the_staged_record_file() {
     local done="$SANDBOX/ri-kill-b-done"
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: alpha is recorded" || return 1
+    ri_installed || return 1
     ri_transition && rm -f -- "$done" || return 1
     lc_standin mv "case \" \$* \" in *\"$LC_DATA.new.\"*) if [ ! -e $(printf %q "$done") ]; then : >$(printf %q "$done"); kill -KILL \$PPID; fi ;; esac" after || return 1
     ri_install
@@ -733,9 +720,7 @@ test_uninstall_right_after_a_killed_install_removes_the_staged_record_file() {
 
 # ^ security only a regular file of this user with a mktemp name is removed; a link or another type is named and left (as install_share_tidy)
 test_the_next_install_removes_only_a_staged_record_file_provably_its_own() {
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: alpha is recorded" || return 1
+    ri_installed || return 1
     (umask 077 && rk_signers alpha >"$LC_STATE/allowed_signers.staged.Ab12Cd") && mkdir -- "$LC_STATE/allowed_signers.staged.Dir000" || return 1
     if [ "$TEST_IS_WINDOWS" -eq 0 ]; then ln -s -- "$LC_STATE/allowed_signers" "$LC_STATE/allowed_signers.staged.Lnk000" || return 1; fi
     ri_install
@@ -753,9 +738,7 @@ test_the_next_install_removes_only_a_staged_record_file_provably_its_own() {
 # ^ security a copy the user names allowed_signers.backup is never a staged file; neither sweep takes it (review r7 N3, maintainer decision to close it)
 test_a_record_copy_named_allowed_signers_backup_survives_install_and_uninstall() {
     local backup
-    ri_checkout alpha || return 1
-    ri_install
-    assert_rc 0 "setup: alpha is recorded" || return 1
+    ri_installed || return 1
     backup="$LC_STATE/allowed_signers.backup"
     cp -p -- "$LC_STATE/allowed_signers" "$backup" || return 1
     ri_install

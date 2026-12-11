@@ -141,7 +141,7 @@ test_a_blocked_commit_prints_its_findings_then_the_reminder_and_stays_blocked() 
     rem_begin_with_b_open || return 1
     local marker
     marker="$(new_marker)"
-    set_env STUB_TF_FINDINGS="AWS|true|f.txt|2" STUB_MARKER="$marker"
+    set_env STUB_GL_FINDINGS="aws-access-token|f.txt|2" STUB_MARKER="$marker"
     rem_commit a
     assert_rc 1 "the commit is refused as before"
     assert_contains "$ERR" "potential secret(s) in lines this commit adds" "findings block"
@@ -187,7 +187,7 @@ test_a_failing_recheck_never_changes_a_passing_commit_and_prints_one_line() {
 test_a_recheck_that_exits_2_on_a_damaged_record_leaves_a_blocked_commit_blocked() {
     rem_begin_with_b_open || return 1
     printf 'not a record\n' >"$(rec_file)" || return 1
-    set_env STUB_TF_FINDINGS="AWS|true|f.txt|2"
+    set_env STUB_GL_FINDINGS="aws-access-token|f.txt|2"
     rem_commit a
     assert_rc 1 "still refused with its own exit"
     assert_contains "$ERR" "potential secret(s)" "findings block printed"

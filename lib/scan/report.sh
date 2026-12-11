@@ -3,13 +3,18 @@
 LLM_SCAN_WARNING='' LLM_SCAN_STATE_WARNING=''
 
 GSG_SCANNERS=(trufflehog betterleaks)
+# ^ invariant GSG_TRUFFLEHOG_DEFERRED = 1 => pre-commit left trufflehog to commit-msg (hooks/secret-scan); report_scan_pass_line names it
+GSG_TRUFFLEHOG_DEFERRED=0
 
 # ^ security only rows (scanner, detector, status, file, line) and error messages are ever printed => adapters never write a value into these files
+# ^ invariant args = dir, rows|errors, scanner names (none = GSG_SCANNERS)
 collect() {
     local s
     case "$2" in rows | errors) ;; *) return 1 ;; esac
     [ -d "$1" ] || return 1
-    for s in "${GSG_SCANNERS[@]}"; do
+    local -a scanners=("${@:3}")
+    if [ "${#scanners[@]}" -eq 0 ]; then scanners=("${GSG_SCANNERS[@]}"); fi
+    for s in "${scanners[@]}"; do
         if [ -f "$1/$s.$2" ]; then
             cat -- "$1/$s.$2" || return 1
         elif [ "$2" = errors ]; then
@@ -36,21 +41,24 @@ _report_tool_label() {
     fi
 }
 
-# ^ invariant args = files, added lines, exempted files, elapsed whole seconds; all four are numbers the hook counted, no scanner text is used
+# ^ invariant args = files, added lines, exempted files, elapsed whole seconds, 1 = trufflehog left to commit-msg; numbers the hook counted, no scanner text
 # ^ invariant one line on stderr; the exempted count appears only when above 0
 report_pass_line() {
-    local exempt=""
+    local exempt="" tools tf gl
     if [ "$3" -gt 0 ]; then exempt=", $(_report_count "$3" file) exempted"; fi
+    tf="$(_report_tool_label trufflehog "${TRUFFLEHOG_VERSION:-}")" gl="$(_report_tool_label betterleaks "${BETTERLEAKS_VERSION:-}")"
+    tools="$tf, $gl"
+    if [ "${5:-0}" -eq 1 ]; then tools="$gl; $tf at commit-msg"; fi
     ui_prefix 2 ok
-    printf '%s%s: scanned %s, %s (%s, %s): no findings%s, %ss\n' "$REPLY" "$GSG_NAME" "$(_report_count "$1" file)" "$(_report_count "$2" "added line")" \
-        "$(_report_tool_label trufflehog "${TRUFFLEHOG_VERSION:-}")" "$(_report_tool_label betterleaks "${BETTERLEAKS_VERSION:-}")" "$exempt" "$4" >&2
+    printf '%s%s: scanned %s, %s (%s): no findings%s, %ss\n' "$REPLY" "$GSG_NAME" "$(_report_count "$1" file)" "$(_report_count "$2" "added line")" \
+        "$tools" "$exempt" "$4" >&2
 }
 
-# ^ invariant the one pass line after both scanners passed, on a clean commit and before an LLM block; a paths-only commit names one file
+# ^ invariant the one pass line after the pre-commit scanners passed, on a clean commit and before an LLM block; a paths-only commit names one file
 report_scan_pass_line() {
     local files="$GSG_EXTRACT_FILES"
     if [ "$GSG_PATHS_ONLY" -eq 1 ]; then files=1; fi
-    report_pass_line "$files" "$GSG_EXTRACT_LINES" "$GSG_EXEMPTED" "$SECONDS"
+    report_pass_line "$files" "$GSG_EXTRACT_LINES" "$GSG_EXEMPTED" "$SECONDS" "$GSG_TRUFFLEHOG_DEFERRED"
 }
 
 # ^ invariant arg = exempted files; the scan tree held no file, no scanner ran
@@ -168,17 +176,19 @@ _report_guidance() {
 # ^ why the scanner's exit-status marker and its own errors file, not the merged files; the merged files are what a lying tool empties
 _report_cross_check() {
     local work="$1" rows="$2" errs="$3" s line need=" " seen=" " lost=0
-    for s in "${GSG_SCANNERS[@]}"; do
+    local -a scanners=("${@:4}")
+    if [ "${#scanners[@]}" -eq 0 ]; then scanners=("${GSG_SCANNERS[@]}"); fi
+    for s in "${scanners[@]}"; do
         if [ -e "$work/$s.found" ]; then need+="$s "; fi
     done
     if [ "$need" != " " ]; then
         while IFS= read -r line || [ -n "$line" ]; do
-            for s in "${GSG_SCANNERS[@]}"; do
+            for s in "${scanners[@]}"; do
                 if [[ $line == "$s"$'\t'* ]]; then seen+="$s "; fi
             done
         done <"$rows" || return 1
     fi
-    for s in "${GSG_SCANNERS[@]}"; do
+    for s in "${scanners[@]}"; do
         if [[ $need == *" $s "* ]] && [[ $seen != *" $s "* ]]; then
             ui_prefix 2 PROBLEM
             printf '%s%s: %s reported findings but none reached the report; nothing was decided\n' "$REPLY" "$GSG_NAME" "$s" >&2
@@ -220,8 +230,17 @@ _report_path_rows() {
     ' phase=paths "$1" phase=match "$2" phase=show "$2"
 }
 
+# ^ invariant args = work dir, mode, path scan file, names of the scanners run (none = GSG_SCANNERS); only their files are judged
 report_results() {
-    local work="${1:-}" rows errs n heading="in lines this commit adds" shown=""
+    local work="${1:-}" rows errs n heading="in lines this commit adds" shown="" s
+    local -a scanners=("${@:4}")
+    if [ "${#scanners[@]}" -eq 0 ]; then scanners=("${GSG_SCANNERS[@]}"); fi
+    for s in "${scanners[@]}"; do
+        if [[ " ${GSG_SCANNERS[*]} " != *" $s "* ]]; then
+            printf '%s: internal error: unknown scanner [%s]; failing closed\n' "$GSG_NAME" "${s//[^[:print:]]/?}" >&2
+            return 1
+        fi
+    done
     case "${2:-}" in
         "" | "$GSG_STAGED_SCOPE") ;;
         message)
@@ -243,11 +262,11 @@ report_results() {
     fi
     rows="$work/all.rows"
     errs="$work/all.errors"
-    collect "$work" rows >"$work/all.rows.unsorted" || return 1
+    collect "$work" rows "${scanners[@]}" >"$work/all.rows.unsorted" || return 1
     LC_ALL=C sort -u -- "$work/all.rows.unsorted" >"$rows" || return 1
-    collect "$work" errors >"$errs" || return 1
+    collect "$work" errors "${scanners[@]}" >"$errs" || return 1
     local lost=0
-    _report_cross_check "$work" "$rows" "$errs" || lost=1
+    _report_cross_check "$work" "$rows" "$errs" "${scanners[@]}" || lost=1
 
     if [ -s "$errs" ]; then
         ui_prefix 2 PROBLEM

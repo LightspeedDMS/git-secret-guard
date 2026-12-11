@@ -28,13 +28,20 @@ commit_secret() {
     commit_cap "leak $1"
 }
 
+# ^ why two commits, not one; betterleaks blocks src/leak.txt at pre-commit, only commit-msg trufflehog sees the node_modules copy (#161)
 assert_blocked_by_both_scanners() {
     local token
     token="$(fake_github_token)"
     assert_rc 1 "$1: the commit is blocked"
-    assert_contains "$ERR" "trufflehog" "$1: trufflehog reported"
-    assert_contains "$ERR" "betterleaks" "$1: betterleaks reported"
-    assert_contains "$ERR" "src/leak.txt:2" "$1: real file and line"
+    assert_contains "$ERR" "  betterleaks github-pat (match)  src/leak.txt:2" "$1: betterleaks reported the real file and line at pre-commit"
+    assert_not_contains "$ERR" "no findings" "$1: pre-commit blocked, no pass line"
+    no_leak "$token"
+    no_leak "${token:4}"
+    gitx rm -q --cached src/leak.txt && stage_file node_modules/x/t.txt "token = \"$token\"" || return 1
+    commit_cap "leak $1 in node_modules"
+    assert_rc 1 "$1: the commit-msg run blocks"
+    assert_contains "$ERR" "(betterleaks 1.9.0; trufflehog 3.99.2 at commit-msg): no findings" "$1: pre-commit left trufflehog to commit-msg"
+    assert_contains "$ERR" "  trufflehog  Github (match)  node_modules/x/t.txt:1" "$1: trufflehog reported the real file and line"
     no_leak "$token"
     no_leak "${token:4}"
     assert_eq "$(gitx rev-parse -q --verify HEAD 2>/dev/null | wc -l)" 0 "$1: no commit was created"
@@ -79,7 +86,7 @@ test_install_block_upgrade_uninstall_and_uninstall_again_with_the_real_scanners(
     assert_rc 0 "a clean commit passes through the installed hook"
     assert_empty "$OUT" "stdout stays empty"
     assert_pass_line_only "$ERR" "one pass line"
-    assert_contains "$ERR" "(trufflehog 3.99.2, betterleaks 1.9.0): no findings" "the versions install recorded"
+    assert_contains "$ERR" "(betterleaks 1.9.0; trufflehog 3.99.2 at commit-msg): no findings" "the versions install recorded, trufflehog left to commit-msg (#161)"
 
     assert_eq "$(state_value version)" "$(<"$GSG_PROJECT/VERSION")" "the state records the installed version"
     local co

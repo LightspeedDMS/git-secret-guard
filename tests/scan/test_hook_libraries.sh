@@ -18,7 +18,8 @@ hl_share_list() {
 
 hl_commit_probe() {
     fresh_repo probe && stage_file src/ok.txt hello "nothing secret" || return 1
-    commit_cap probe
+    # ^ why commit-msg off, not on; the fixture's betterleaks blocks pre-commit => trufflehog must run there to name trufflehog.sh (#161)
+    run_cap gitx -c hook.commit-msg.enabled=false commit -q -m probe
 }
 
 # ^ invariant hl_probe_without REL moves lib/REL of the share aside, runs one commit and puts the file back; the commit's result stays in RC, OUT and ERR

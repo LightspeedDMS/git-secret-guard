@@ -10,6 +10,8 @@ LLM_SCAN_ACTIVE=0 LLM_SCAN_STARTED=0 LLM_SCAN_VERSION_ACTIVE=0 LLM_SCAN_REG='' L
 LLM_SCAN_COUNT=0 LLM_SCAN_CLEAN=0 LLM_SCAN_UNAVAILABLE=0 LLM_SCAN_FINISHED=0 LLM_SCAN_FINDINGS=0
 LLM_SCAN_COOLDOWN=none LLM_SCAN_RESET=0 LLM_SCAN_CAUSE=none LLM_SCAN_ERROR='' LLM_SCAN_INVALID=0
 LLM_SCAN_PAYLOAD='' LLM_SCAN_ALLOW_ERRORS=''
+# ^ security GSG_TRUFFLEHOG_CLEAN = 1 only after a clean trufflehog verdict on the added lines (hooks/secret-scan:run_scanners)
+GSG_TRUFFLEHOG_CLEAN=0
 declare -a LLM_SCAN_VALID=()
 # shellcheck disable=SC2034 # LLM_SCAN_MISSING is read by the report library
 declare -A LLM_SCAN_PIDS=() LLM_SCAN_GROUPS=() LLM_SCAN_DETAILS=() LLM_SCAN_UNCHECKED=() LLM_SCAN_MISSING=()
@@ -67,12 +69,20 @@ llm_scan_state() {
     esac
 }
 
-# ^ invariant one deadline from LLM step entry; a clock reading smaller than its predecessor ends dispatch permanently
+# ^ invariant a deadline from LLM step entry, re-armed once before dispatch; a clock reading smaller than its predecessor ends dispatch permanently
 llm_scan_time_left() {
     local now="$SECONDS"
     if [ "$now" -lt "$LLM_SCAN_LAST" ]; then LLM_SCAN_EXPIRED=1; fi
     LLM_SCAN_LAST="$now"
     [ "$LLM_SCAN_EXPIRED" -eq 0 ] && [ "$((LLM_SCAN_DEADLINE - now))" -ge "$1" ]
+}
+
+# ^ security keeps LLM_SCAN_EXPIRED => a backward reading before it still ends dispatch; test:test_a_backward_clock_before_the_dispatch_deadline_sends_nothing
+llm_scan_rearm() {
+    local now="$SECONDS"
+    if [ "$now" -lt "$LLM_SCAN_LAST" ]; then LLM_SCAN_EXPIRED=1; fi
+    LLM_SCAN_LAST="$now"
+    LLM_SCAN_DEADLINE=$((now + LLM_SCAN_TIMEOUT))
 }
 
 llm_scan_configure() {
@@ -96,7 +106,6 @@ llm_scan_prepare() {
     if [ "$LLM_PAYLOAD_CANDIDATES" -eq 0 ]; then return 0; fi
     LLM_SCAN_STARTED=1
     llm_payload_context "$LLM_SCAN_PAYLOAD" || { llm_scan_prep_failed "$?" 'context preparation'; return 0; }
-    llm_context_start "$scan_work" || return 0
 }
 
 # ^ security hashes pin the shipped prompt, rule catalogue, and answer schema; no adapted data may be dispatched with changed assets
@@ -428,7 +437,7 @@ llm_scan_allow_load() {
     return "$rc"
 }
 
-# ^ order the clock starts after the clean primary verdict, including any remaining context wait
+# ^ order the first clock starts after the clean primary verdict and bounds lookup, version probe and context wait; dispatch gets a fresh one
 llm_scan_step() {
     local scan_work="$1" rc=0 outcome=clean
     [ "$LLM_SCAN_ACTIVE" -eq 1 ] || return 0
@@ -491,12 +500,26 @@ llm_scan_step() {
             llm_scan_finish unavailable
             return 0 ;;
     esac
+    # ^ order llm_context_start after a usable CLI outside cooldown => a commit sending nothing launches no context scanner (#161)
+    if ! llm_context_start "$scan_work" 2>/dev/null; then
+        llm_scan_unavailable local 'context scan'
+        llm_scan_finish unavailable
+        return 0
+    fi
+    # ^ coupled hooks/secret-scan:trufflehog_before_dispatch prints its own block; the hook adds --no-verify, no LLM outcome is recorded
+    if ! trufflehog_before_dispatch; then
+        # shellcheck disable=SC2034 # read by the worker EXIT trap
+        LLM_SCAN_STARTED=0
+        return 1
+    fi
     if ! llm_context_finish 2>/dev/null; then
         LLM_SCAN_ERROR='context results'
         llm_scan_finish hook-error
         return 1
     fi
     llm_context_stop
+    # ^ order re-arm after the deferred trufflehog and the context wait => their time is not taken from dispatch (#161)
+    llm_scan_rearm
     if ! llm_scan_time_left "$LLM_SCAN_MIN_START"; then
         llm_scan_unavailable timeout "$LLM_SCAN_TIMEOUT"
         llm_scan_finish unavailable
@@ -509,6 +532,12 @@ llm_scan_step() {
         return 1
     fi
 
+    # ^ security no chunk leaves without a clean trufflehog verdict on the added lines; only hooks/secret-scan:run_scanners sets GSG_TRUFFLEHOG_CLEAN
+    if [ "$GSG_TRUFFLEHOG_CLEAN" -ne 1 ]; then
+        LLM_SCAN_ERROR='trufflehog verdict missing'
+        llm_scan_finish hook-error
+        return 1
+    fi
     llm_scan_schedule 2>/dev/null
     if ! llm_report_merge 2>/dev/null; then LLM_SCAN_ERROR='finding report'; fi
     if [ -n "$LLM_SCAN_ERROR" ]; then outcome=hook-error

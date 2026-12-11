@@ -59,10 +59,16 @@ commit_in() {
     run "$name" env "$@" git -C "$repo" commit -q -m "$name"
 }
 
+# ^ why a node_modules copy, not one commit; betterleaks blocks leak.txt at pre-commit, only commit-msg trufflehog sees the copy (#161)
 check_blocked_by_both() {
     check_rc 1 "$2: the commit is blocked"
-    check_has "$LOGS/$1.err" "  trufflehog " "$2: trufflehog reported it"
     check_has "$LOGS/$1.err" "  betterleaks " "$2: betterleaks reported it"
+    git -C "$WORK/repo" rm -q --cached leak.txt && mkdir -p "$WORK/repo/node_modules/x" || exit 2
+    printf 'token = "%s"\n' "$(fake_token)" >"$WORK/repo/node_modules/x/t.txt" && git -C "$WORK/repo" add -f node_modules/x/t.txt || exit 2
+    commit_in "$WORK/repo" "$1-tf" "${DEAD_PROXY[@]}"
+    check_rc 1 "$2: the commit-msg run blocks"
+    check_has "$LOGS/$1-tf.err" "  trufflehog  Github (match)  node_modules/x/t.txt:1" "$2: trufflehog reported it"
+    git -C "$WORK/repo" rm -q --cached node_modules/x/t.txt && git -C "$WORK/repo" add leak.txt || exit 2
 }
 
 # shellcheck source=lib/install/install.sh
@@ -100,7 +106,8 @@ git -C "$WORK/repo" add clean.txt || exit 2
 commit_in "$WORK/repo" clean
 check_rc 0 "a clean commit passes through the installed hook"
 check_eq "$(sed -E 's/, [0-9]+s$/, Ns/' "$LOGS/clean.err")" \
-    "git-secret-guard: scanned 1 file, 1 added line (trufflehog $(pinned trufflehog), betterleaks $(pinned betterleaks)): no findings, Ns" "and prints exactly the pass line"
+    "git-secret-guard: scanned 1 file, 1 added line (betterleaks $(pinned betterleaks); trufflehog $(pinned trufflehog) at commit-msg): no findings, Ns" \
+    "and prints exactly the pass line"
 
 printf 'one\ntoken = "%s"\n' "$(fake_token)" >"$WORK/repo/leak.txt" || exit 2
 git -C "$WORK/repo" add leak.txt || exit 2

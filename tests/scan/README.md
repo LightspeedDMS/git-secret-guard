@@ -41,7 +41,10 @@ too: a refused connection (stand-in mode `connection-failed`) starts the 5-minut
 a cooldown ending on another day shows its date, and a repository with `gsg.llmScan false` (as install's self-checks set it) claims no
 notice and starts no cooldown. [test_llm_block_output.sh](test_llm_block_output.sh) pins the lines of a commit the LLM check blocks
 (#140): the pass line first, the header, the indented rows and count line, the "What to do" list, the bypass line last, terminal icons
-only through the `ui_*` helpers, and no value or model text. The four files load `llm_hook_helpers.sh` (owned here: the hook sandbox
+only through the `ui_*` helpers, and no value or model text. [test_trufflehog_deferral.sh](test_trufflehog_deferral.sh) pins
+[TruffleHog at commit-msg](../../docs/scan.md#trufflehog-at-commit-msg) (#161): each `git hook list commit-msg` outcome, the two pass
+line forms, the TruffleHog scan before any LLM dispatch and the late context scan; the real-scanner side (a TruffleHog-only line
+in a plain commit, an amend and a merge) is in `test_message_real.sh`. The four files load `llm_hook_helpers.sh` (owned here: the hook sandbox
 with the stand-in, the base commit, CLI start counts, the cooldown assertion, the expected `retrying after` time, the large-file chunk
 fixture, the stand-in wrapper and the check that no stand-in and no work dir is left).
 

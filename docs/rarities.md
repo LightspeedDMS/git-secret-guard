@@ -366,3 +366,22 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   `accessToken`, `apiKey`, `authenticationScheme`); a secret under another name is not a driver convention.
 - **If hit.** The trufflehog row is not shown; betterleaks' verdict on the same line is unchanged.
 - **Possible fix.** Add the property name to the word list in `GSG_TRUFFLEHOG_JQ_NO_CREDENTIAL`.
+
+## An LLM block before the late TruffleHog prints the deferred pass line
+
+- **What.** With TruffleHog [left to `commit-msg`](scan.md#trufflehog-at-commit-msg), an LLM block that comes before its late scan
+  (a bad HEAD `.sensitive-info-allow`, for example) prints `(betterleaks X; trufflehog Y at commit-msg)`, although the blocked commit
+  never reaches `commit-msg` and TruffleHog never runs (#161).
+- **Why rare.** It needs the LLM check on (a CLI is not needed: these checks run before the CLI lookup) and a bad HEAD
+  `.sensitive-info-allow` or an internal failure in the steps before dispatch.
+- **If hit.** The commit is blocked; only the pass line names a scan that did not happen.
+- **Possible fix.** Print the plain tool list, or none, when the LLM step blocks before `trufflehog_before_dispatch`.
+
+## A client that runs pre-commit itself and commits with --no-verify skips TruffleHog
+
+- **What.** A Git client that runs the `pre-commit` hook on its own and then commits with `--no-verify` never runs `commit-msg`, so
+  TruffleHog [left to `commit-msg`](scan.md#trufflehog-at-commit-msg) does not scan the added lines, as that client already skipped
+  our message and identity scans (#161). Betterleaks still runs at `pre-commit`.
+- **Why rare.** Git runs both events itself; such a client must bypass `commit-msg` on purpose, and `git hook list` still lists our hook.
+- **If hit.** Only Betterleaks judges the added lines.
+- **Possible fix.** A setting that keeps TruffleHog at `pre-commit` for such clients.

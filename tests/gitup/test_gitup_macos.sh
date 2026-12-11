@@ -261,7 +261,8 @@ test_after_the_accepted_install_a_commit_with_a_fake_key_is_blocked() {
     new_repo leak || return 1
     token="$(fake_github_token)"
     stage_file src/leak.txt one "token = \"$token\"" || return 1
-    commit_cap "leak"
+    # ^ why commit-msg off, not on; both installed scanners must report at pre-commit (#161 leaves trufflehog to commit-msg)
+    run_cap gitx -c hook.commit-msg.enabled=false commit -q -m leak
     assert_rc 1 "the commit is blocked"
     assert_contains "$ERR" "trufflehog" "trufflehog reported"
     assert_contains "$ERR" "betterleaks" "betterleaks reported"

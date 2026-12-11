@@ -231,6 +231,50 @@ test_real_a_reword_in_an_interactive_rebase_runs_the_event() {
     no_leak "$(fake_github_token)"
 }
 
+# ^ external betterleaks' default allowlist skips node_modules/ => only trufflehog reports this line; see test_real.sh trufflehog-only case
+tf_only_line() { stage_file node_modules/x/t.txt "$(token_line)"; }
+assert_tf_only_blocked_at_commit_msg() {
+    assert_rc 1 "$1 blocked"
+    assert_contains "$ERR" "(betterleaks $TEST_GL_VERSION; trufflehog $TEST_TF_VERSION at commit-msg): no findings" "$1: pre-commit left trufflehog to commit-msg"
+    assert_contains "$ERR" "  trufflehog  Github (match)  node_modules/x/t.txt:1" "$1: the commit-msg run found the line"
+    no_leak "$(fake_github_token)"
+}
+
+test_real_a_trufflehog_only_line_blocks_at_commit_msg_in_a_plain_commit_and_an_amend() {
+    begin_real tfdefer || return 1
+    local before
+    tf_only_line || return 1
+    commit_cap "plain"
+    assert_tf_only_blocked_at_commit_msg "a plain commit"
+    if has_head; then fail "a commit was created"; fi
+    stage_file a.txt one && gitx rm -rq --cached node_modules && gitx commit -q --no-verify -m base || return 1
+    before="$(gitx rev-parse HEAD)" && tf_only_line || return 1
+    run_cap gitx commit -q --amend -m "amended"
+    assert_tf_only_blocked_at_commit_msg "an amend"
+    assert_eq "$(gitx rev-parse HEAD)" "$before" "the amend was not made"
+}
+
+test_real_a_trufflehog_only_line_blocks_at_commit_msg_in_a_merge_resolution() {
+    begin_real tfdefermerge || return 1
+    stage_file node_modules/x/t.txt base && gitx commit -q --no-verify -m base && gitx branch side || return 1
+    stage_file node_modules/x/t.txt main && gitx commit -q --no-verify -m main || return 1
+    gitx checkout -q side && stage_file node_modules/x/t.txt side && gitx commit -q --no-verify -m side && gitx checkout -q main || return 1
+    if gitx merge -q side >/dev/null 2>&1; then fail "the merge did not conflict"; return 1; fi
+    tf_only_line || return 1
+    run_cap gitx commit -q --no-edit
+    assert_tf_only_blocked_at_commit_msg "a conflicted merge's commit"
+}
+
+test_real_with_the_commit_msg_event_disabled_pre_commit_keeps_trufflehog_and_blocks() {
+    begin_real tfnodefer || return 1
+    tf_only_line || return 1
+    run_cap gitx -c hook.commit-msg.enabled=false commit -q -m "event off"
+    assert_rc 1 "pre-commit blocks"
+    assert_contains "$ERR" "  trufflehog  Github (match)  node_modules/x/t.txt:1" "the pre-commit row"
+    assert_not_contains "$ERR" "at commit-msg" "nothing was deferred"
+    no_leak "$(fake_github_token)"
+}
+
 test_real_a_commit_after_a_squash_merge_is_scanned() {
     begin_real squash || return 1
     stage_file a.txt one && gitx commit -q --no-verify -m "one" || return 1

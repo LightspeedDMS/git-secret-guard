@@ -374,7 +374,8 @@ test_real_under_a_skipped_head_config_a_fake_secret_is_blocked_in_a_file_and_in_
     commit_unloadable_gitleaks_toml || return 1
     before="$(gitx rev-parse HEAD)"
     stage_file src/k.txt "$(token_line '')" || return 1
-    commit_cap "secret in a file"
+    # ^ why commit-msg disabled for this commit, not both events; both scanners must report at pre-commit (#161 leaves trufflehog to commit-msg)
+    run_cap gitx -c hook.commit-msg.enabled=false commit -q -m "secret in a file"
     no_leak "$(fake_github_token)" || return 1
     assert_rc 1 "blocked"
     reported_by_trufflehog || fail "trufflehog row missing: ${ERR:0:300}"

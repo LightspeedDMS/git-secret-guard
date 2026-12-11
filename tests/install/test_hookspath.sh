@@ -308,7 +308,7 @@ hp_records_probe() {
 }
 
 test_hp_records_returns_git_s_own_status_and_reads_nul_records_without_a_wait() {
-    local fake
+    local fake errgit long kind want
     lc_begin || return 1
     fake="$SANDBOX/fakegit"
     # shellcheck disable=SC2016
@@ -323,6 +323,24 @@ test_hp_records_returns_git_s_own_status_and_reads_nul_records_without_a_wait() 
     assert_rc 7 "git's own exit status, whatever it is"
     assert_eq "$(sed -n '/^hp_records()/,/^}/p' "$GSG_PROJECT/lib/install/hookspath.sh" | grep -cE 'wait |< <\(')" "0" \
         "hp_records neither waits nor reads a process substitution (the wait raced with bash's reaping)"
+    errgit="$SANDBOX/errgit"
+    cat >"$errgit" <<'EOF' || return 1
+#!/bin/sh
+cat "$0.in" >&2
+EOF
+    chmod 755 "$errgit" || return 1
+    long="$(printf '%2500s' '' | tr ' ' a)" || return 1
+    # ^ invariant want = what 4c9f51f's head -n 1 | head -c 2000 in $(...) gave; $(...) drops a NUL, a CR stays (then "?"), > 2000 bytes = 200 plus "…"
+    for kind in cr nul long; do
+        case "$kind" in
+            cr) printf ' a\\\rb\nsecond\n'; want=' a\?b' ;;
+            nul) printf 'x\0y\nsecond\n'; want='xy' ;;
+            long) printf '%s\nsecond\n' "$long"; want="${long:0:200}…" ;;
+        esac >"$errgit.in" || return 1
+        hp_records_probe "$errgit"
+        assert_rc 0 "$kind: git succeeded"
+        assert_contains "$OUT" "rc=0 n=0 err=[$want]" "$kind: the first stderr line reads as 4c9f51f read it"
+    done
 }
 
 # ^ why gitdir:/no/such/place/ as the condition, not a matching one; git lists no target of it, the static walk of ours alone reads them

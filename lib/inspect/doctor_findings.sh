@@ -543,7 +543,7 @@ doctor_rec_print_machine() {
 doctor_recheck_repos() {
     local path tree rc
     local -a trees=()
-    doctor_bound_git || return 1
+    doctor_bound_git "" || return 1
     doctor_discover_reset
     doctor_rec_recorded
     for path in "${DR_REC_REPOS[@]}"; do

@@ -202,33 +202,21 @@ test_a_64_kib_process_listing_is_read_without_hanging() {
     done
 }
 
-# ^ invariant sw_installed = sw_setup followed by a plain install (fixture scanners); the preferences file is untouched by it
-sw_installed() {
+# ^ invariant one plain install (fixture scanners) leaves the preferences untouched; status and doctor read it; the GUI's own form is written last
+test_status_and_doctor_report_the_bundled_git_of_a_windows_smartgit_and_status_reads_the_form_smartgit_writes_itself() {
     sw_setup || return 1
     gsg install </dev/null
     assert_rc 0 "plain install on the SmartGit machine"
-}
-
-test_status_reports_the_bundled_git_of_a_windows_smartgit_as_a_problem_with_the_command() {
-    sw_installed || return 1
     gsg status
     assert_rc 1 "status with a SmartGit that commits with git 2.53.0"
     assert_contains "$OUT" "SmartGit install: $SW_APP (version unknown)" "the install is listed, its version is not read on Windows"
     assert_contains "$OUT" "SmartGit settings: $SG_SETTINGS (26.1): bundled git, git 2.53.0" "the bundled git is read through executable.absolute and run"
     assert_contains "$OUT" "commits are NOT scanned MISMATCH: run: git-secret-guard install" "names the fix command"
-}
-
-test_doctor_reports_that_bundled_git_of_a_windows_smartgit_as_a_problem() {
-    sw_installed || return 1
     mkdir -p -- "$SANDBOX/roots" || return 1
     gsg doctor --roots "$SANDBOX/roots"
     assert_rc 1 "doctor with a SmartGit on git 2.53.0"
     assert_contains "$OUT" "PROBLEM  SmartGit 26.1 ($SG_SETTINGS): Git Executable is the bundled git 2.53.0" "a PROBLEM for the old bundled git"
-    assert_contains "$OUT" "run: git-secret-guard install" "with the fix command"
-}
-
-test_status_reads_the_form_smartgit_writes_itself_and_calls_a_git_of_2_56_scanned() {
-    sw_installed || return 1
+    assert_contains "$OUT" "run: git-secret-guard install" "doctor: with the fix command"
     sw_set_exec "$(cygpath -w "$SW_GFW")\\cmd\\git.exe" || return 1
     gsg status
     assert_contains "$OUT" "SmartGit settings: $SG_SETTINGS (26.1): $(sw_target_w), git 2.56.0; commits are scanned" "the drive path is read, run and shown in the Windows form"
@@ -270,11 +258,14 @@ sw_refused() {
     assert_no_file "$SG_BACKUPS" "[$1] no backup or manifest"
 }
 
-# ^ invariant one configure; its output and state, status, doctor, a second run, a refused restore and the restore follow on it
+# ^ invariant one configure under global core.autocrlf=true; output, state, status, doctor, a second run, a refused restore and the restore follow on it
 test_configure_writes_the_windows_form_keeps_the_original_in_a_backup_runs_the_written_git_records_the_filter_and_status_doctor_a_second_configure_and_the_restore_follow() {
     local mf bk line sys runs=0
-    sw_configure || return 1
-    assert_rc 0 "install --configure-smartgit on a Windows SmartGit on its bundled git"
+    sw_setup && sg_real_tools && gitx config --global core.autocrlf true || return 1
+    gsg install --configure-smartgit </dev/null
+    assert_rc 0 "install --configure-smartgit on a Windows SmartGit on its bundled git, core.autocrlf=true in the global config"
+    assert_not_contains "$OUT$ERR" "LF will be replaced" "the scratch repository sets its own core.autocrlf=false over the global true"
+    assert_not_contains "$OUT$ERR" "leak.txt" "and the scratch files have neutral names"
     assert_eq "$(sg_git_value executable "$SG_PREFS")" "$(sw_target_w)" "executable: is cmd\\git.exe of the Git for Windows in use, with backslashes"
     assert_eq "$(sg_git_value executable.absolute "$SG_PREFS")" "$(sw_target_w)" "executable.absolute: too"
     assert_eq "$(sg_others "$SG_PREFS")" "$(sg_others "$SANDBOX/prefs.orig")" "every other line is byte for byte the same"
@@ -357,19 +348,6 @@ test_every_refusal_before_any_change_leaves_a_windows_smartgit_untouched_and_the
     sw_refused "is not a Windows path made of"
 }
 
-test_a_filter_that_exists_already_is_left_alone_and_not_recorded() {
-    sw_setup || return 1
-    sg_real_tools || return 1
-    gitx config --global filter.lfs.required true || return 1
-    gsg install --configure-smartgit </dev/null
-    assert_rc 0 "configure"
-    assert_contains "$OUT" "filter.lfs.* is already set; git lfs install is not run" "the plan says so"
-    assert_no_file "$SG_BACKUPS/lfs.record" "nothing is recorded"
-    gsg restore-smartgit
-    assert_rc 0 "restore"
-    assert_eq "$(gitx config --global --get filter.lfs.required)" true "the user's own filter stays"
-}
-
 test_a_failed_verify_restores_the_original_preferences_and_says_what_was_changed() {
     sw_setup || return 1
     gsg install --configure-smartgit </dev/null
@@ -416,16 +394,6 @@ test_a_stop_after_the_edit_and_a_stop_after_the_pending_manifest_are_finished_by
     assert_no_file "$SG_BACKUPS" "after the stop before the edit: manifest, backup and record are gone"
 }
 
-test_the_scratch_commits_of_the_verify_print_no_crlf_warning_and_name_no_leak_file() {
-    sw_setup || return 1
-    sg_real_tools || return 1
-    gitx config --global core.autocrlf true || return 1
-    gsg install --configure-smartgit </dev/null
-    assert_rc 0 "configure with core.autocrlf=true in the global config"
-    assert_not_contains "$OUT$ERR" "LF will be replaced" "the scratch repository sets core.autocrlf=false"
-    assert_not_contains "$OUT$ERR" "leak.txt" "and the scratch files have neutral names"
-}
-
 test_restore_says_so_when_smartgit_set_our_own_git_again_and_dropped_the_absolute_line() {
     local h
     sw_configure || return 1
@@ -449,10 +417,14 @@ D:\Tools\Git\cmd\git.exe (git 2.56.0)
 /d/Tools/Git/cmd/git.exe, git 2.56.0' "windows converted, linux untouched"
 }
 
-test_a_rerun_finishes_a_configure_whose_file_the_user_reverted_to_the_backup() {
+# ^ invariant the user's filter.lfs.required exists before the configure; it is never recorded, and the undo of uninstall leaves it
+test_a_rerun_finishes_a_configure_whose_file_the_user_reverted_to_the_backup_and_uninstall_restores_it_keeping_a_filter_that_existed() {
     local mf bk
-    sw_configure || return 1
+    sw_setup && sg_real_tools && gitx config --global filter.lfs.required true || return 1
+    gsg install --configure-smartgit </dev/null
     assert_rc 0 "configure"
+    assert_contains "$OUT" "filter.lfs.* is already set; git lfs install is not run" "the plan says so"
+    assert_no_file "$SG_BACKUPS/lfs.record" "nothing is recorded for the user's filter"
     mf="$(echo "$SG_BACKUPS"/*.manifest)"
     bk="$(echo "$SG_BACKUPS"/*.preferences.yml)"
     cp -- "$bk" "$SG_PREFS" || return 1
@@ -460,15 +432,11 @@ test_a_rerun_finishes_a_configure_whose_file_the_user_reverted_to_the_backup() {
     assert_rc 0 "rerun after the file went back to the original while the manifest stayed"
     assert_eq "$(sg_git_value executable "$SG_PREFS")" "$(sw_target_w)" "the edit is in place again"
     assert_file "$mf" "one manifest"
-}
-
-test_uninstall_restores_a_windows_smartgit() {
-    sw_configure || return 1
-    assert_rc 0 "configure"
     gsg uninstall
     assert_rc 0 "uninstall"
     assert_eq "$(sg_hash "$SG_PREFS")" "$(sg_hash "$SANDBOX/prefs.orig")" "SmartGit is back on its original setting"
     assert_no_file "$SG_BACKUPS" "no manifest or backup is left"
+    assert_eq "$(gitx config --global --get filter.lfs.required)" true "the user's own filter stays"
 }
 
 run_file_tests

@@ -540,9 +540,10 @@ wu_prepare_handoff() {
 }
 
 # ^ invariant the sorted names in a directory on one line; the stray-file check compares two of these
+# ^ hazard "$1"/* with $1=/ => //name, a UNC host on Git Bash (LAN host names, 2.4 s per test); the trailing slash goes first
 wu_names() {
-    local f
-    for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    local f d="${1%/}"
+    for f in "$d"/* "$d"/.[!.]* "$d"/..?*; do
         if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\n' "${f##*/}"; fi
     done | LC_ALL=C sort | tr '\n' ' '
 }

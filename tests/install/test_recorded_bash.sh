@@ -24,11 +24,8 @@ rb_plain_path() { set_env PATH="$SANDBOX/pathbin:$TEST_BASE_PATH"; }
 
 rb_setting() { sed -n "s/^$1=//p" "$LC_DATA/settings"; }
 
-rb_install() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "install"
-}
+# ^ why fresh_install, not an install per test; each test changes only its restored copy of the file's one install
+rb_install() { fresh_install; }
 
 test_install_records_the_bash_that_runs_it_and_names_it_in_the_hook_command() {
     local want shown cmd

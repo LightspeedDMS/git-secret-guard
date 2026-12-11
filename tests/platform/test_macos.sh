@@ -29,25 +29,6 @@ brew_prefix() { (cd -- "$SANDBOX" && pwd -P) | sed 's|$|/brewprefix|'; }
 setting_of() { sed -n "s/^$1=//p" "$LC_DATA/settings"; }
 brew_calls() { grep -v '^--prefix' "$SANDBOX/brew.log" 2>/dev/null; }
 
-test_install_runs_brew_install_for_exactly_the_missing_prerequisites() {
-    local prefix jq
-    lc_begin && as_macos && lc_brew_reset && lc_make_fixtures && lc_use_fixtures || return 1
-    prefix="$(brew_prefix)"
-    jq="$(env -i PATH="$SANDBOX/pathbin:$TEST_BASE_PATH" bash -c 'type -P jq' </dev/null)" || {
-        printf 'test setup: jq is not on the test PATH\n' >&2
-        return 1
-    }
-    gsg install
-    assert_rc 0 "install with missing brew prerequisites"
-    assert_eq "$(brew_calls)" "install bash coreutils util-linux" "one brew install for exactly the missing formulae"
-    assert_contains "$OUT$ERR" "brew install bash coreutils util-linux" "the list is printed before brew runs"
-    assert_eq "$(setting_of BASH_BIN)" "$prefix/bin/bash" "bash recorded"
-    assert_eq "$(setting_of GNUBIN_DIR)" "$prefix/opt/coreutils/libexec/gnubin" "the GNU coreutils directory recorded"
-    assert_eq "$(setting_of TIMEOUT_BIN)" "$prefix/opt/coreutils/libexec/gnubin/timeout" "timeout recorded"
-    assert_eq "$(setting_of SETSID_BIN)" "$prefix/opt/util-linux/bin/setsid" "setsid from the keg recorded"
-    assert_eq "$(setting_of JQ_BIN)" "$jq" "jq found on PATH is recorded, brew does not install it"
-}
-
 test_nothing_missing_runs_no_brew_install() {
     lc_begin && as_macos && lc_make_fixtures && lc_use_fixtures || return 1
     gsg install
@@ -65,6 +46,7 @@ test_only_the_missing_formula_is_installed() {
     assert_eq "$(setting_of SETSID_BIN)" "$(brew_prefix)/opt/util-linux/bin/setsid" "setsid from the keg"
 }
 
+# ^ external gsg starts through the shebang under the suite's own bash 4.4 or newer; the bootstrap does not run here
 test_a_failing_brew_install_refuses_and_changes_nothing_else() {
     lc_begin && as_macos && lc_brew_reset && lc_make_fixtures && lc_use_fixtures || return 1
     : >"$SANDBOX/brew.fail"
@@ -75,6 +57,8 @@ test_a_failing_brew_install_refuses_and_changes_nothing_else() {
     assert_contains "$ERR" "brew install bash coreutils util-linux failed" "says which command failed"
     assert_contains "$ERR" "Homebrew may have installed part of bash coreutils util-linux" "says what brew may have done"
     assert_not_contains "$ERR" "nothing else was changed" "no claim that nothing changed"
+    assert_not_contains "$ERR" "changes nothing" "no claim of nothing"
+    assert_not_contains "$ERR" "nothing was changed" "no claim that nothing was changed"
     nothing_changed "brew failed"
 }
 
@@ -107,11 +91,25 @@ test_an_old_git_refuses_before_brew_installs_anything() {
     nothing_changed "old git"
 }
 
+# ^ invariant one install on a Mac missing bash, coreutils and util-linux = the one brew install, its records, the downloads after it and the timer
 test_with_timer_on_macos_installs_the_launch_agent_after_the_one_brew_install() {
-    lc_begin && as_macos && lc_brew_reset && lc_make_fixtures && lc_use_fixtures || return 1
+    local prefix jq
+    lc_begin && as_macos && lc_brew_reset && lc_make_fixtures && lc_use_fixtures && curl_order_recorder || return 1
+    prefix="$(brew_prefix)"
+    jq="$(env -i PATH="$SANDBOX/pathbin:$TEST_BASE_PATH" bash -c 'type -P jq' </dev/null)" || {
+        printf 'test setup: jq is not on the test PATH\n' >&2
+        return 1
+    }
     gsg install --with-timer
     assert_rc 0 "--with-timer on macOS with every Homebrew prerequisite missing"
     assert_eq "$(brew_calls)" "install bash coreutils util-linux" "one brew install for exactly the missing formulae"
+    assert_contains "$OUT$ERR" "brew install bash coreutils util-linux" "the list is printed before brew runs"
+    assert_eq "$(sort -u "$SANDBOX/curl.log")" "after-brew" "no bounded timeout exists before brew, so every download followed it"
+    assert_eq "$(setting_of BASH_BIN)" "$prefix/bin/bash" "bash recorded"
+    assert_eq "$(setting_of GNUBIN_DIR)" "$prefix/opt/coreutils/libexec/gnubin" "the GNU coreutils directory recorded"
+    assert_eq "$(setting_of TIMEOUT_BIN)" "$prefix/opt/coreutils/libexec/gnubin/timeout" "timeout recorded"
+    assert_eq "$(setting_of SETSID_BIN)" "$prefix/opt/util-linux/bin/setsid" "setsid from the keg recorded"
+    assert_eq "$(setting_of JQ_BIN)" "$jq" "jq found on PATH is recorded, brew does not install it"
     assert_file "$LC_HOME/Library/LaunchAgents/com.lightspeeddms.git-secret-guard.doctor.plist" "the LaunchAgent plist is written"
     assert_contains "$(<"$LC_DATA/settings")" "LAUNCHCTL_BIN=$SANDBOX/pathbin/launchctl" "launchctl is recorded"
 }
@@ -126,23 +124,10 @@ test_linux_install_never_calls_brew_and_writes_no_macos_settings() {
     assert_eq "$(setting_of GNUBIN_DIR)" "" "no GNUBIN_DIR line on Linux"
 }
 
-test_the_hook_command_names_the_recorded_bash_and_status_accepts_it() {
-    lc_begin && as_macos && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "install"
-    assert_eq "$(gitx config --global --get hook.git-secret-guard.command)" "$(lc_hook_command "$LC_DATA" "$(brew_prefix)/bin/bash")" \
-        "the command starts the hook under the recorded bash"
-    gsg status
-    assert_rc 0 "status"
-    assert_contains "$OUT" "global config: matches" "status accepts the macOS command form"
-}
-
 # shellcheck disable=SC2016
 test_the_cli_puts_the_recorded_gnu_directory_first_on_PATH() {
     local bash_bin="${TEST_BASH:-$BASH}" gnubin
-    lc_begin && as_macos && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "install"
+    mac_status_setup || return 1
     gnubin="$(brew_prefix)/opt/coreutils/libexec/gnubin"
     run_cap env -i PATH="$SANDBOX/pathbin:/usr/bin:/bin" "$bash_bin" -c \
         'source "$1/lib/core/common.sh" && source "$1/lib/platform/brew.sh" && GSG_ROOT="$2" && brew_use_gnubin && printf "%s" "$PATH"' _ "$GSG_PROJECT" "$LC_DATA" </dev/null
@@ -156,9 +141,7 @@ test_the_cli_puts_the_recorded_gnu_directory_first_on_PATH() {
 
 test_doctor_accepts_the_macos_command_form_and_checks_the_recorded_bash() {
     local roots="$SANDBOX/roots"
-    lc_begin && as_macos && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "install"
+    mac_status_setup || return 1
     mkdir -p -- "$roots" && gitx init -q "$roots/r" && gitx -C "$roots/r" commit -q --allow-empty --no-verify -m init || return 1
     gsg doctor --roots "$roots"
     assert_rc 0 "a healthy macOS machine"
@@ -175,9 +158,7 @@ test_doctor_accepts_the_macos_command_form_and_checks_the_recorded_bash() {
 installed_doctor() { run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "${TEST_BASH:-bash}" "$LC_DATA/bin/git-secret-guard" doctor; }
 
 test_a_refused_settings_file_names_the_reason_on_macos() {
-    lc_begin && as_macos && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "install"
+    mac_status_setup || return 1
     printf 'SCAN_TIMEOUT_SECONDS=00\n' >>"$LC_DATA/settings" || return 1
     installed_doctor
     assert_rc 1 "a settings file load_settings refuses"
@@ -191,10 +172,8 @@ test_a_refused_settings_file_names_the_reason_on_macos() {
 
 test_a_command_that_needs_the_gnu_tools_refuses_when_their_directory_is_missing() {
     local gnubin
-    lc_begin && as_macos && lc_make_fixtures && lc_use_fixtures || return 1
+    mac_status_setup || return 1
     gnubin="$(brew_prefix)/opt/coreutils/libexec/gnubin"
-    gsg install
-    assert_rc 0 "install"
     if [ ! -d "$gnubin" ] || [ -L "$gnubin" ]; then
         fail "test setup: $gnubin is not a plain directory"
         return 1
@@ -457,18 +436,6 @@ install coreutils util-linux" "both installs were tried"
     assert_only_brew_changed "second install failed"
 }
 
-# ^ external gsg starts through the shebang under the suite's own bash 4.4 or newer; the bootstrap does not run here
-test_a_brew_failure_under_the_current_bash_says_it_may_have_installed_part() {
-    brew_less_fixture || return 1
-    : >"$SANDBOX/brew.fail"
-    gsg install
-    assert_rc 1 "brew fails"
-    assert_contains "$ERR" "brew install bash coreutils util-linux failed" "names the failed command"
-    assert_contains "$ERR" "may have installed part of bash coreutils util-linux" "says the failed install may be partial"
-    assert_not_contains "$ERR" "changes nothing" "no claim of nothing"
-    assert_only_brew_changed "brew failed"
-}
-
 BREW_ALL_NOTE="the only change made was the Homebrew install of bash coreutils util-linux"
 
 # ^ invariant a refusal after brew names the formulae brew installed and never claims nothing was changed or installed; no state dir, config unchanged
@@ -640,14 +607,6 @@ test_with_coreutils_present_a_good_install_downloads_before_brew_and_installs_on
     assert_eq "$(setting_of TIMEOUT_BIN)" "$(brew_prefix)/opt/coreutils/libexec/gnubin/timeout" "the timeout found is recorded"
 }
 
-test_without_coreutils_the_download_waits_for_the_brew_install() {
-    brew_less_fixture && curl_order_recorder || return 1
-    gsg install
-    assert_rc 0 "install on a Mac without coreutils"
-    assert_eq "$(brew_calls)" "install bash coreutils util-linux" "one brew install of everything missing"
-    assert_eq "$(sort -u "$SANDBOX/curl.log")" "after-brew" "no bounded timeout exists before brew, so every download followed it"
-}
-
 test_a_command_that_needs_the_gnu_tools_refuses_when_no_gnu_directory_is_known() {
     local cmd
     lc_begin && as_macos && lc_path_without brew || return 1
@@ -664,9 +623,7 @@ test_a_command_that_needs_the_gnu_tools_refuses_when_no_gnu_directory_is_known()
 }
 
 test_an_installed_copy_whose_settings_name_no_gnu_directory_refuses_to_run_status() {
-    lc_begin && as_macos && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "install"
+    mac_status_setup || return 1
     grep -v '^GNUBIN_DIR=' "$LC_DATA/settings" >"$SANDBOX/settings.new" && mv -- "$SANDBOX/settings.new" "$LC_DATA/settings" || return 1
     lc_path_without brew || return 1
     run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "${TEST_BASH:-bash}" "$LC_DATA/bin/git-secret-guard" status
@@ -707,10 +664,27 @@ test_an_oversize_hooks_dir_is_refused_with_only_the_bsd_tools_on_path_and_before
 }
 
 # ^ external the macOS branch of status runs on any host through the fake uname; what it asks of a real Homebrew layout rests on these fixtures
+# ^ invariant mac_status_setup = a healthy plain macOS install; the first call installs, fails on a write outside LC_TEMPLATE_ITEMS, saves; later calls restore
+# ^ why a copy at the same paths, not one install per test; each test runs in a subshell of the one SANDBOX and the install records absolute paths
 mac_status_setup() {
-    lc_begin && as_macos && lc_make_fixtures && lc_use_fixtures || return 1
+    local before after
+    lc_begin && as_macos || return 1
+    if [ -d "$SANDBOX/mac-install" ]; then
+        lc_template_restore mac-install "${LC_TEMPLATE_ITEMS[@]}" && lc_use_fixtures
+        return
+    fi
+    lc_make_fixtures && lc_use_fixtures || return 1
+    before="$(lc_outside_listing)" || { fail "mac_status_setup: listing before install"; return 1; }
     gsg install
-    assert_rc 0 "install"
+    assert_rc 0 "install" || return 1
+    # ^ hazard the install's brew.log and dscl.log kept => the first caller sees calls a restored caller never sees; lc_begin resets both per test
+    rm -f -- "$SANDBOX/brew.log" "$SANDBOX/dscl.log" || return 1
+    after="$(lc_outside_listing)" || { fail "mac_status_setup: listing after install"; return 1; }
+    if [ "$after" != "$before" ]; then
+        fail "install changed the sandbox outside ${LC_TEMPLATE_ITEMS[*]}: $(diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | tr '\n' ' ')"
+        return 1
+    fi
+    lc_template_save mac-install "${LC_TEMPLATE_ITEMS[@]}"
 }
 
 # ^ why a copy through SANDBOX, not sed -i; BSD and GNU sed take -i differently, and the footprint test lists everything under the share
@@ -804,8 +778,11 @@ test_status_on_macos_exits_1_when_gnubin_dir_is_not_an_absolute_directory() {
     local label value gnubin
     mac_status_setup || return 1
     gnubin="$(brew_prefix)/opt/coreutils/libexec/gnubin"
+    assert_eq "$(gitx config --global --get hook.git-secret-guard.command)" "$(lc_hook_command "$LC_DATA" "$(brew_prefix)/bin/bash")" \
+        "the command starts the hook under the recorded bash"
     gsg status
     assert_rc 0 "a healthy macOS install"
+    assert_contains "$OUT" "global config: matches" "status accepts the macOS command form"
     assert_contains "$OUT" "GNUBIN_DIR: $gnubin" "the recorded directory is listed"
     printf 'x' >"$SANDBOX/not-a-dir" || return 1
     mkdir -p -- "$SANDBOX/gnubin" || return 1

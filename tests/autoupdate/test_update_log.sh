@@ -7,6 +7,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lifecycle.sh"
 # shellcheck source=tests/autoupdate/autoupdate.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/autoupdate.sh"
+AU_TEMPLATE=1
 
 # ^ coupled lib/autoupdate/autoupdate.sh stamps with the form of the record's checked_at, UTC with a Z
 STAMP='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'

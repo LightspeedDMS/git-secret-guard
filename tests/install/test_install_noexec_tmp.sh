@@ -144,9 +144,7 @@ test_a_staging_folder_install_cannot_remove_fails_an_otherwise_good_install() {
 
 # ^ invariant an update lock install cannot release turns exit status 0 into 1 => the next run is not silently locked out
 test_an_update_lock_install_cannot_release_fails_an_otherwise_good_install() {
-    nx_begin || return 1
-    gsg install
-    assert_rc 0 "the first install" || return 1
+    fresh_install || return 1
     standin_fail_on_name rm 'update.lock' || return 1
     gsg install
     assert_rc 1 "the second install fails"
@@ -156,9 +154,7 @@ test_an_update_lock_install_cannot_release_fails_an_otherwise_good_install() {
 # ^ invariant a TERM between the lock link and its bookkeeping still releases the lock => the EXIT handler knows its own lock by the pid it names
 test_a_term_right_after_the_update_lock_is_taken_releases_it() {
     local real
-    nx_begin || return 1
-    gsg install
-    assert_rc 0 "the first install" || return 1
+    fresh_install || return 1
     # shellcheck disable=SC2016 # the child shell expands its own "$1"
     real="$(env -i PATH="$TEST_BASE_PATH" bash -c 'type -P -- "$1"' _ ln </dev/null)" && [ -n "$real" ] || return 1
     # shellcheck disable=SC2016 # the stand-in expands its own "$@", $last and $PPID
@@ -183,9 +179,7 @@ test_a_wrong_version_cut_at_the_output_limit_is_refused() {
 # ^ invariant an update lock the EXIT handler cannot read is named, kept and turns 0 into 1 => an unread lock is never taken for released
 test_an_update_lock_install_cannot_read_at_exit_fails_an_otherwise_good_install() {
     local real
-    nx_begin || return 1
-    gsg install
-    assert_rc 0 "the first install" || return 1
+    fresh_install || return 1
     # shellcheck disable=SC2016 # the child shell expands its own "$1"
     real="$(env -i PATH="$TEST_BASE_PATH" bash -c 'type -P -- "$1"' _ readlink </dev/null)" && [ -n "$real" ] || return 1
     # ^ invariant the first read of update.lock (the read-back of the lock take) passes and leaves a marker; every later one fails

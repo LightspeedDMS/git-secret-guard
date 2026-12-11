@@ -393,15 +393,17 @@ su_many_rotated() {
     assert_rc 0 "$2: first run"
     assert_record updated "" "$2: the transition is found below $SU_MANY releases it cannot check"
     assert_eq "$(<"$LC_DATA/VERSION")" 1.1.0 "$2: the transition is installed"
+    assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers release && rk_signers next)" "$2: its install recorded both keys"
     "$1"
     assert_record updated "" "$2: second run"
     assert_eq "$(<"$LC_DATA/VERSION")" "1.$((SU_MANY + 1)).0" "$2: the newest release"
     assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers next)" "$2: only the new key is recorded"
 }
 
-test_a_client_away_across_a_rotation_with_more_than_five_releases_after_it_reaches_the_transition_then_the_newest() {
+# ^ why more than five releases after the transition, not one; the scan past them walks the same path a single newer release takes
+test_a_client_offline_across_a_key_rotation_installs_the_transition_first() {
     su_many || return 1
-    su_many_rotated upd owner
+    su_many_rotated upd offline
 }
 
 test_a_follower_behind_a_rotation_with_more_than_five_releases_after_it_reaches_the_transition_then_the_newest() {
@@ -420,35 +422,6 @@ test_a_client_with_no_verifiable_tag_among_many_records_the_skip_and_installs_no
     assert_contains "$(rec detail)" "tag v1.$((SU_MANY + 1)).0 is not signed by the recorded release key" "names the newest tag"
     assert_eq "$(<"$LC_DATA/VERSION")" 1.0.0 "nothing was installed"
     assert_eq "$(gitx -C "$AU_CO" rev-parse HEAD)" "$head" "the checkout did not move"
-}
-
-# ^ invariant su_rotation publishes 1.1.0 = the transition (key file = release and next, signed with release) and 1.2.0 (key file = next, signed with next)
-su_rotation() {
-    au_setup && rk_put "$AU_SRC" release next && au_release 1.1.0 release || return 1
-    rk_put "$AU_SRC" next && au_release 1.2.0 next && au_publish
-}
-
-# ^ invariant su_rotated RUNNER LABEL; two runs, the first installs the transition and records both keys, the second the release after it and records next alone
-su_rotated() {
-    "$1"
-    assert_rc 0 "$2: first run"
-    assert_record updated "" "$2: the newest tag fails the check, the transition before it passes"
-    assert_eq "$(<"$LC_DATA/VERSION")" 1.1.0 "$2: the transition is installed"
-    assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers release && rk_signers next)" "$2: its install recorded both keys"
-    "$1"
-    assert_record updated "" "$2: second run"
-    assert_eq "$(<"$LC_DATA/VERSION")" 1.2.0 "$2: the release after the transition"
-    assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers next)" "$2: only the new key is recorded"
-}
-
-test_a_client_offline_across_a_key_rotation_installs_the_transition_first() {
-    su_rotation || return 1
-    su_rotated upd offline
-}
-
-test_a_follower_behind_a_key_rotation_installs_the_transition_from_the_owners_checkout() {
-    su_rotation && gitx -C "$AU_CO" fetch -q origin && gitx -C "$AU_CO" merge -q --ff-only 'refs/tags/v1.2.0^{commit}' || return 1
-    su_rotated upd_follower follower
 }
 
 # ^ invariant su_tag_repo makes SU_RE_REPO, one commit with the annotated tag v1.0.0, and the empty work dir SU_RE_WORK

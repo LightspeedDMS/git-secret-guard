@@ -15,20 +15,33 @@ assert_scanners_recorded() {
     assert_eq "$(state_value tools_placed)" "trufflehog:$(bin_sha trufflehog) betterleaks:$(bin_sha betterleaks)" "$1: with the hashes of the files on disk"
 }
 
-adopt_chain_until_second_install() {
+KEPT_TEMPLATE=lc-kept-template
+
+# ^ invariant kept_scanners leaves the sandbox after a first install with binary hashes and a plain uninstall, the scanners kept
+# ^ why a saved copy, not the pair per test; the first call per file runs both and saves the result (LC_TEMPLATE_ITEMS), later calls restore it
+kept_scanners() {
+    lc_begin || return 1
+    if [ -d "$SANDBOX/$KEPT_TEMPLATE" ]; then
+        lc_template_restore "$KEPT_TEMPLATE" "${LC_TEMPLATE_ITEMS[@]}" && lc_use_fixtures || return 1
+        return 0
+    fi
     LC_BINSHA=1 lc_make_fixtures && lc_use_fixtures || return 1
     gsg install
-    assert_rc 0 "first install"
+    assert_rc 0 "first install" || return 1
     gsg uninstall
-    assert_rc 0 "uninstall without --remove-tools"
+    assert_rc 0 "uninstall without --remove-tools" || return 1
     assert_no_file "$LC_STATE/state" "the state is gone"
-    [ -f "$LC_BIN/trufflehog$LC_EXE" ] && [ -f "$LC_BIN/betterleaks$LC_EXE" ] || fail "the scanners were kept"
+    [ -f "$LC_BIN/trufflehog$LC_EXE" ] && [ -f "$LC_BIN/betterleaks$LC_EXE" ] || { fail "the scanners were kept"; return 1; }
+    lc_template_save "$KEPT_TEMPLATE" "${LC_TEMPLATE_ITEMS[@]}"
+}
+
+adopt_chain_until_second_install() {
+    kept_scanners || return 1
     gsg install
-    assert_rc 0 "second install"
+    assert_rc 0 "second install" || return 1
 }
 
 test_scanners_kept_by_an_uninstall_are_adopted_and_removed_by_remove_tools() {
-    lc_begin || return 1
     adopt_chain_until_second_install || return 1
     assert_scanners_recorded "after the reinstall"
     gsg uninstall --remove-tools
@@ -38,7 +51,6 @@ test_scanners_kept_by_an_uninstall_are_adopted_and_removed_by_remove_tools() {
 }
 
 test_an_adopted_scanner_is_replaced_in_place_by_a_pin_bump_never_moved_aside() {
-    lc_begin || return 1
     adopt_chain_until_second_install || return 1
     LC_BINSHA=1 lc_make_fixtures 3.99.3 1.9.1 || return 1
     gsg install
@@ -51,12 +63,7 @@ test_an_adopted_scanner_is_replaced_in_place_by_a_pin_bump_never_moved_aside() {
 }
 
 test_a_scanner_kept_at_an_older_pin_is_still_moved_aside_as_the_users() {
-    lc_begin || return 1
-    LC_BINSHA=1 lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "first install"
-    gsg uninstall
-    assert_rc 0 "uninstall"
+    kept_scanners || return 1
     LC_BINSHA=1 lc_make_fixtures 3.99.3 1.9.1 || return 1
     gsg install
     assert_rc 0 "install with a newer pin"

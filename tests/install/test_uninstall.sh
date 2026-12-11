@@ -10,9 +10,11 @@ hooks_path_is_unset() {
 }
 
 test_uninstall_removes_what_install_added_and_keeps_the_tools() {
+    local cfg dead_pid=99999999
     fresh_install
     assert_eq "$(gitx config --global --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "install wrote both events"
     printf 'git-secret-guard re-enable record 1\n' >"$LC_STATE/reenabled" && : >"$LC_STATE/reenabled.tmp.abc123" || return 1
+    seed_findings && : >"$LC_STATE/findings.AbCdEf" && ln -s "$dead_pid" "$LC_STATE/findings.lock" || return 1
     gsg uninstall
     assert_rc 0 "uninstall"
     assert_eq "$(gitx config --global --get-regexp '^hook\.git-secret-guard\.' | wc -l)" 0 "no hook.git-secret-guard keys, so neither event is left"
@@ -22,16 +24,9 @@ test_uninstall_removes_what_install_added_and_keeps_the_tools() {
     hooks_path_is_unset || fail "core.hooksPath is not unset"
     assert_no_file "$LC_DATA" "share dir removed"
     assert_no_file "$LC_BIN/git-secret-guard" "CLI link removed"
-    assert_no_file "$LC_STATE" "state removed (no backup, so the state dir goes too)"
+    assert_no_file "$LC_STATE" "state removed (no backup, so the state dir goes too), with the findings record, its temp file and the dead lock"
     assert_eq "$("$LC_BIN/trufflehog$LC_EXE" --version)" "trufflehog 3.99.2" "trufflehog left in place"
     assert_eq "$("$LC_BIN/betterleaks$LC_EXE" --version)" "betterleaks version 1.9.0" "betterleaks left in place"
-}
-
-test_uninstall_twice_reports_nothing_to_do() {
-    fresh_install
-    gsg uninstall
-    assert_rc 0 "first uninstall"
-    local cfg
     cfg="$(cat -- "$SANDBOX/gitconfig")"
     gsg uninstall
     assert_rc 0 "second uninstall"
@@ -48,17 +43,39 @@ seed_old_hooks() {
         && printf 'nested\n' >"$1/sub/data.txt"
 }
 
+TAKEOVER_TEMPLATE=lc-takeover-template TAKEOVER_DIR_NAME="old hooks"
+
+# ^ invariant takeover_install leaves the install of a takeover of core.hooksPath = "$LC_HOME/old hooks"; the first call per file installs and saves a copy
+# ^ why a saved copy, not an install per test; the copy holds what fresh_install holds (LC_TEMPLATE_ITEMS) and the install records paths under the fixed SANDBOX
+takeover_install() {
+    lc_begin || return 1
+    if [ -d "$SANDBOX/$TAKEOVER_TEMPLATE" ]; then
+        lc_template_restore "$TAKEOVER_TEMPLATE" "${LC_TEMPLATE_ITEMS[@]}" && lc_use_fixtures
+        return
+    fi
+    lc_make_fixtures && lc_use_fixtures || return 1
+    seed_old_hooks "$LC_HOME/$TAKEOVER_DIR_NAME" || return 1
+    git_literal_config --global core.hooksPath "$LC_HOME/$TAKEOVER_DIR_NAME" || return 1
+    gsg install --replace-hooks-path
+    assert_rc 0 "takeover" || return 1
+    lc_template_save "$TAKEOVER_TEMPLATE" "${LC_TEMPLATE_ITEMS[@]}"
+}
+
 test_uninstall_restores_the_recorded_hooks_path_verbatim_and_keeps_the_backup() {
     local value dir backup
     # shellcheck disable=SC2088
-    for value in '~/.config/git/hooks' "$SANDBOX/home/my hooks" ''; do
-        lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-        dir="$LC_HOME/.config/git/hooks"
+    for value in '~/.config/git/hooks' "$SANDBOX/home/$TAKEOVER_DIR_NAME" ''; do
+        dir="$SANDBOX/home/.config/git/hooks"
         case "$value" in /*) dir="$value" ;; esac
-        seed_old_hooks "$dir" || return 1
-        git_literal_config --global core.hooksPath "$value" || return 1
-        gsg install --replace-hooks-path
-        assert_rc 0 "takeover of [$value]"
+        if [ "$value" = "$SANDBOX/home/$TAKEOVER_DIR_NAME" ]; then
+            takeover_install || return 1
+        else
+            lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
+            seed_old_hooks "$dir" || return 1
+            git_literal_config --global core.hooksPath "$value" || return 1
+            gsg install --replace-hooks-path
+            assert_rc 0 "takeover of [$value]"
+        fi
         backup="$(state_value backup_path)"
         gsg uninstall
         assert_rc 0 "uninstall after the takeover of [$value]"
@@ -75,12 +92,8 @@ test_uninstall_restores_the_recorded_hooks_path_verbatim_and_keeps_the_backup() 
 
 test_uninstall_restores_core_hooks_path_before_removing_the_hook_config() {
     local old
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    old="$LC_HOME/old hooks"
-    seed_old_hooks "$old" || return 1
-    git_literal_config --global core.hooksPath "$old" || return 1
-    gsg install --replace-hooks-path
-    assert_rc 0 "takeover"
+    takeover_install || return 1
+    old="$LC_HOME/$TAKEOVER_DIR_NAME"
     # shellcheck disable=SC2016
     lc_git_wrapper '[ "$1" = config ] && [ "$3" = core.hooksPath ] && [ "$#" -eq 4 ]' || return 1
     gsg uninstall
@@ -115,23 +128,33 @@ test_remove_tools_removes_only_what_install_downloaded() {
     assert_file "$LC_BIN/trufflehog$LC_EXE" "the user's trufflehog stays"
     assert_contains "$OUT" "removed $LC_BIN/betterleaks$LC_EXE" "and the removal is reported"
 
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
+    fresh_install || return 1
     gsg uninstall --remove-tools
     assert_rc 0 "both downloaded"
     assert_eq "$(find "$LC_BIN" -mindepth 1 | wc -l)" 0 "both are removed, nothing else was in ~/.local/bin"
 }
 
-ORIG_SHA="" ORIG_MODE=""
+ORIG_SHA="" ORIG_MODE="" REPLACED_TEMPLATE=lc-replaced-template
+
+# ^ invariant replaced_install leaves an install over the user's betterleaks; the first call per file installs and saves a copy, later calls restore it
+# ^ invariant the user's file hash and mode are measured before the one install and kept beside the copy => a restore never reads the aside file
 replaced_install() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
+    lc_begin || return 1
+    if [ -d "$SANDBOX/$REPLACED_TEMPLATE" ]; then
+        lc_template_restore "$REPLACED_TEMPLATE" "${LC_TEMPLATE_ITEMS[@]}" && lc_use_fixtures || return 1
+        IFS='|' read -r ORIG_SHA ORIG_MODE <"$SANDBOX/$REPLACED_TEMPLATE.orig" || { fail "replaced_install: no recorded hash and mode"; return 1; }
+        return 0
+    fi
+    lc_make_fixtures && lc_use_fixtures || return 1
     mkdir -p -- "$LC_BIN" || return 1
     printf '#!/bin/sh\necho "betterleaks version 8.18.4"\n# user build\n' >"$LC_BIN/betterleaks$LC_EXE" || return 1
     chmod 750 "$LC_BIN/betterleaks$LC_EXE" || return 1
     ORIG_SHA="$(sha256sum <"$LC_BIN/betterleaks$LC_EXE")" || return 1
     ORIG_MODE="$(stat -c %a "$LC_BIN/betterleaks$LC_EXE")" || return 1
     gsg install
-    assert_rc 0 "install over the user's betterleaks"
+    assert_rc 0 "install over the user's betterleaks" || return 1
+    lc_template_save "$REPLACED_TEMPLATE" "${LC_TEMPLATE_ITEMS[@]}" || return 1
+    printf '%s|%s\n' "$ORIG_SHA" "$ORIG_MODE" >"$SANDBOX/$REPLACED_TEMPLATE.orig" || { fail "replaced_install: cannot record the hash and mode"; return 1; }
 }
 
 assert_original_is_back() {
@@ -169,12 +192,8 @@ test_uninstall_leaves_a_tool_changed_since_install_and_keeps_the_original_aside(
 
 test_uninstall_reads_core_hooks_path_without_touching_the_install_globals() {
     local old
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    old="$LC_HOME/old hooks"
-    seed_old_hooks "$old" || return 1
-    git_literal_config --global core.hooksPath "$old" || return 1
-    gsg install --replace-hooks-path
-    assert_rc 0 "takeover"
+    takeover_install || return 1
+    old="$LC_HOME/$TAKEOVER_DIR_NAME"
     # shellcheck disable=SC2016
     run_cap env -i "${LC_ENV[@]}" bash -c '
         for l in core/common core/state install/tools install/hookspath install/install install/uninstall; do source "$1/lib/$l.sh" || exit 10; done
@@ -280,8 +299,7 @@ test_uninstall_ignores_tampered_replaced_entries() {
 }
 
 test_remove_tools_ignores_names_it_does_not_know_and_explains_a_missing_state() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
+    fresh_install || return 1
     sed -i 's#^tools_installed_by_us=.*#tools_installed_by_us=../escape betterleaks git#' "$LC_STATE/state" || return 1
     printf 'precious\n' >"$LC_HOME/.local/escape"
     printf 'precious\n' >"$LC_BIN/git"
@@ -293,22 +311,11 @@ test_remove_tools_ignores_names_it_does_not_know_and_explains_a_missing_state() 
     assert_file "$LC_BIN/trufflehog$LC_EXE" "the one not listed stays"
     assert_file "$LC_HOME/.local/escape" "nothing outside ~/.local/bin was touched"
     assert_file "$LC_BIN/git" "and a file named like an unknown tool stays"
-
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    rm -f -- "$LC_STATE/state"
-    gsg uninstall --remove-tools
-    assert_rc 0 "uninstall without a state file"
-    assert_contains "$ERR" "no state file: cannot tell which tools install downloaded; none removed" "explains why no tool was removed"
-    assert_file "$LC_BIN/trufflehog$LC_EXE" "trufflehog stays"
-    assert_no_file "$LC_DATA" "but the rest is removed"
 }
 
 test_remove_tools_treats_gitleaks_in_the_state_as_an_unknown_tool() {
     local h
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "install" || return 1
+    fresh_install || return 1
     h="$(printf '%064d' 1)"
     sed -i "s#^tools_installed_by_us=.*#tools_installed_by_us=gitleaks betterleaks#; s#^tools_placed=.*#tools_placed=gitleaks:$h#" "$LC_STATE/state" || return 1
     printf 'precious\n' >"$LC_BIN/gitleaks$LC_EXE" || return 1
@@ -322,11 +329,7 @@ test_remove_tools_treats_gitleaks_in_the_state_as_an_unknown_tool() {
 
 test_uninstall_keeps_what_the_user_changed_since_install() {
     local other
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    seed_old_hooks "$LC_HOME/old hooks" || return 1
-    git_literal_config --global core.hooksPath "$LC_HOME/old hooks" || return 1
-    gsg install --replace-hooks-path
-    assert_rc 0 "takeover"
+    takeover_install || return 1
     other="$LC_HOME/newer hooks"
     git_literal_config --global core.hooksPath "$other" || return 1
     git_literal_config --global hook.other.command /bin/true || return 1
@@ -359,8 +362,10 @@ test_uninstall_without_a_state_file_still_removes_the_rest_and_leaves_hooks_path
     fresh_install
     rm -f -- "$LC_STATE/state" || return 1
     git_literal_config --global core.hooksPath /somewhere/else || return 1
-    gsg uninstall
-    assert_rc 0 "uninstall"
+    gsg uninstall --remove-tools
+    assert_rc 0 "uninstall --remove-tools without a state file"
+    assert_contains "$ERR" "no state file: cannot tell which tools install downloaded; none removed" "explains why no tool was removed"
+    assert_file "$LC_BIN/trufflehog$LC_EXE" "trufflehog stays"
     assert_no_file "$LC_DATA" "share dir removed"
     assert_no_file "$LC_BIN/git-secret-guard" "link removed"
     assert_eq "$(gitx config --global --get-regexp '^hook\.git-secret-guard\.' | wc -l)" 0 "hook section removed"
@@ -387,15 +392,6 @@ cfg_all_count() { gitx config --global --get-all "$1" | wc -l; }
 
 # ^ invariant writes a valid findings record with no findings into the state dir
 seed_findings() { printf 'git-secret-guard findings 1\ntime 2026-01-01T00:00:00Z\n' >"$LC_STATE/findings"; }
-
-test_uninstall_removes_the_findings_record_a_dead_lock_and_temp_leftovers() {
-    local dead_pid=99999999
-    fresh_install || return 1
-    seed_findings && : >"$LC_STATE/findings.AbCdEf" && ln -s "$dead_pid" "$LC_STATE/findings.lock" || return 1
-    gsg uninstall
-    assert_rc 0 "uninstall"
-    assert_no_file "$LC_STATE" "the record, the temp file and the dead lock went, so the state dir went too"
-}
 
 # ^ invariant $1 = a command name, $2 = the script text; the stand-in goes first on every sandbox PATH
 write_stand_in() { printf '%s' "$2" >"$SANDBOX/pathbin/$1" && chmod u+rwx,go+rx -- "$SANDBOX/pathbin/$1"; }

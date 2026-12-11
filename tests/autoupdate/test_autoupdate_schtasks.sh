@@ -23,10 +23,22 @@ sch_log() { if [ -f "$SANDBOX/schtasks.log" ]; then cat -- "$SANDBOX/schtasks.lo
 sch_win() { cygpath -w "$1"; }
 sch_calls() { sch_log | grep -c "^$1 " || true; }
 
+# ^ invariant what install --auto-update changes, the registry of the schtasks stand-in included; a restored copy needs GSG_TOOLS_* back
+SCH_ITEMS=(home xdg gitconfig fixtures co schtasks.tasks schtasks.log)
+
 # ^ invariant sch_install = au_begin plus one install --auto-update from the checkout copy; the caller asserts the exit status
+# ^ why built once per file and restored with RC, OUT and ERR of the build, not run per test; only sandbox files outlast a test's subshell
 sch_install() {
+    if [ -d "$SANDBOX/sch-template" ]; then
+        lc_begin && lc_template_restore sch-template "${SCH_ITEMS[@]}" && lc_use_fixtures || return 1
+        AU_CO="$(realpath -- "$SANDBOX/co")" && RC="$(<"$SANDBOX/sch-install.rc")" || return 1
+        OUT="$(<"$SANDBOX/sch-install.out")" && ERR="$(<"$SANDBOX/sch-install.err")"
+        return
+    fi
     au_begin || return 1
     gsg_from co install --auto-update
+    printf '%s\n' "$RC" >"$SANDBOX/sch-install.rc" && printf '%s\n' "$OUT" >"$SANDBOX/sch-install.out" && printf '%s\n' "$ERR" >"$SANDBOX/sch-install.err" || return 1
+    if [ "$RC" -eq 0 ]; then lc_template_save sch-template "${SCH_ITEMS[@]}" || return 1; fi
 }
 
 test_install_auto_update_registers_one_hourly_task_that_runs_the_wrapper() {

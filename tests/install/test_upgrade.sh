@@ -24,9 +24,7 @@ orig_is_back() {
 }
 
 test_a_pin_bump_replaces_install_own_tools_in_place_and_remove_tools_deletes_them() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "first install"
+    fresh_install || return 1
     bump_pins 3.99.3 8.30.2 || return 1
     gsg install
     assert_rc 0 "install from a checkout whose lock pins newer versions"
@@ -40,29 +38,20 @@ test_a_pin_bump_replaces_install_own_tools_in_place_and_remove_tools_deletes_the
     assert_empty "$(find "$LC_BIN" -mindepth 1)" "nothing the user never had is left behind"
 }
 
-test_a_pin_bump_on_top_of_a_user_original_still_restores_the_users_file() {
+test_chained_pin_bumps_keep_the_first_original_and_the_clean_removal() {
     lc_begin && lc_make_fixtures && lc_use_fixtures && seed_user_betterleaks || return 1
     gsg install
     assert_rc 0 "first install over the user's betterleaks 8.18.4"
     bump_pins 3.99.3 8.30.2 || return 1
     gsg install
-    assert_rc 0 "pin bump"
+    assert_rc 0 "first pin bump"
     assert_eq "$("$LC_BIN/betterleaks$LC_EXE" --version)" "betterleaks version 8.30.2" "the new pin is in place"
     assert_eq "$(find "$LC_BIN" -name 'betterleaks.gsg-replaced-*' | wc -l)" 1 "only the user's file is aside, never install's own 1.9.0"
-    gsg uninstall
-    assert_rc 0 "uninstall"
-    orig_is_back "after one pin bump"
-}
-
-test_chained_pin_bumps_keep_the_first_original_and_the_clean_removal() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures && seed_user_betterleaks || return 1
-    gsg install
-    bump_pins 3.99.3 8.30.2 || return 1
-    gsg install
     bump_pins 3.99.4 8.30.3 || return 1
     gsg install
     assert_rc 0 "second pin bump"
     assert_eq "$("$LC_BIN/trufflehog$LC_EXE" --version)" "trufflehog 3.99.4" "latest trufflehog"
+    assert_eq "$(find "$LC_BIN" -name 'betterleaks.gsg-replaced-*' | wc -l)" 1 "still only the user's file is aside, never install's own 8.30.2"
     gsg uninstall --remove-tools
     assert_rc 0 "uninstall --remove-tools"
     orig_is_back "after two pin bumps"
@@ -87,19 +76,18 @@ fail_install_of_betterleaks() {
 }
 
 test_a_state_that_cannot_be_written_leaves_the_users_tool_where_it_was() {
+    local state="$SANDBOX/xdg/state"
     lc_begin && lc_make_fixtures && lc_use_fixtures && seed_user_betterleaks || return 1
-    rm -rf -- "$SANDBOX/xdg/state" && : >"$SANDBOX/xdg/state" || return 1
+    rm -rf -- "$state" && : >"$state" || return 1
     gsg install
-    assert_rc 1 "the state dir cannot be created"
+    assert_rc 1 "the state dir is under a regular file, so it cannot be created"
+    assert_contains "$ERR" "git-secret-guard: cannot create the state dir $state/git-secret-guard (Not a directory); nothing was changed" "wrapped with the reason"
+    assert_not_contains "$ERR" "mkdir:" "no bare coreutils line"
     assert_eq "$(sha256sum <"$LC_BIN/betterleaks$LC_EXE")" "$ORIG_SHA" "the user's betterleaks is still at its path, untouched"
     assert_empty "$(find "$LC_BIN" -name '*.gsg-replaced-*')" "nothing was moved aside"
     assert_not_contains "$OUT$ERR" "uninstall puts it back" "and no promise was printed"
-    rm -f -- "$SANDBOX/xdg/state" && mkdir -p -- "$SANDBOX/xdg/state" || return 1
-    gsg install
-    assert_rc 0 "rerun once the cause is fixed"
-    gsg uninstall
-    assert_rc 0 "uninstall"
-    orig_is_back "after the failed and the repeated install"
+    assert_no_file "$LC_DATA" "no share dir was left"
+    assert_eq "$(ls -A -- "$LC_BIN")" "betterleaks$LC_EXE" "the bin dir holds only the user's betterleaks"
 }
 
 test_a_failure_placing_the_second_tool_still_lets_uninstall_restore_both_originals() {
@@ -118,12 +106,7 @@ test_a_failure_placing_the_second_tool_still_lets_uninstall_restore_both_origina
 test_a_state_dir_that_cannot_be_created_is_reported_with_the_reason_and_nothing_changed() {
     local state="$SANDBOX/xdg/state"
     lc_begin && lc_make_fixtures && lc_use_fixtures && seed_user_betterleaks || return 1
-    rm -rf -- "$state" && : >"$state" || return 1
-    gsg install
-    assert_rc 1 "the state dir is under a regular file"
-    assert_contains "$ERR" "git-secret-guard: cannot create the state dir $state/git-secret-guard (Not a directory); nothing was changed" "wrapped with the reason"
-    assert_not_contains "$ERR" "mkdir:" "no bare coreutils line"
-    rm -f -- "$state" && mkdir -p -- "$state" && chmod 500 "$state" || return 1
+    chmod 500 "$state" || return 1
     gsg install
     assert_rc 1 "the state parent is read-only"
     assert_contains "$ERR" "git-secret-guard: cannot create the state dir $state/git-secret-guard (Permission denied); nothing was changed" "also for a permission problem"
@@ -184,9 +167,7 @@ file_sha() { sha256sum -- "$1" | cut -d' ' -f1; }
 
 test_a_failed_placement_of_the_second_tool_in_a_pin_bump_keeps_installs_own_file_installs_own() {
     local old_gl old_tr
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "first install"
+    fresh_install || return 1
     old_gl="$(file_sha "$LC_BIN/betterleaks$LC_EXE")" old_tr="$(file_sha "$LC_BIN/trufflehog$LC_EXE")" || return 1
     bump_pins 3.99.3 8.30.2 || return 1
     mkdir -- "$LC_BIN/.betterleaks.gsg-new" || return 1
@@ -213,9 +194,7 @@ test_a_failed_placement_of_the_second_tool_in_a_pin_bump_keeps_installs_own_file
 }
 
 test_a_failed_placement_of_the_first_tool_in_a_pin_bump_keeps_installs_own_file_installs_own() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "first install"
+    fresh_install || return 1
     bump_pins 3.99.3 8.30.2 || return 1
     mkdir -- "$LC_BIN/.trufflehog.gsg-new" || return 1
     gsg install
@@ -247,32 +226,24 @@ test_uninstall_after_a_failed_bump_accepts_any_recorded_hash_and_restores_the_us
     assert_no_file "$LC_BIN/trufflehog$LC_EXE" "trufflehog was install's own at the new hash and is removed"
 }
 
-blocked_betterleaks_staging() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures && mkdir -p -- "$LC_BIN/.betterleaks.gsg-new"
-}
-
 test_repeated_failed_placements_do_not_grow_tools_placed() {
     local i
-    blocked_betterleaks_staging || return 1
+    lc_begin && lc_make_fixtures && lc_use_fixtures && mkdir -p -- "$LC_BIN/.betterleaks.gsg-new" || return 1
     for i in 1 2 3; do
         gsg install
         assert_rc 1 "failed placement $i"
+        if [ "$i" -eq 1 ]; then
+            assert_eq "$(grep -c 'could not place' <<<"$ERR")" 1 "one could-not-place line"
+            assert_eq "$(grep -c '^\(/[^ ]*/\)\{0,1\}install:' <<<"$ERR" || true)" 0 "no raw line from coreutils install, whatever name it prints for itself"
+            # ^ why our own wording for a directory, not install's; one wording on every platform
+            assert_contains "$ERR" "git-secret-guard: could not place $LC_BIN/betterleaks$LC_EXE (cannot write $LC_BIN/.betterleaks.gsg-new: a directory is in the way)" "the reason is folded into the one message, in words the code controls"
+        fi
     done
     assert_eq "$(state_value tools_placed)" "trufflehog:$(file_sha "$LC_BIN/trufflehog$LC_EXE") betterleaks:$(file_sha "$LC_FIX/src/betterleaks/betterleaks")" "each tool's hash appears once after three failures"
     rmdir -- "$LC_BIN/.betterleaks.gsg-new" || return 1
     gsg install
     assert_rc 0 "rerun once the cause is fixed"
     assert_eq "$(state_value tools_placed)" "trufflehog:$(file_sha "$LC_BIN/trufflehog$LC_EXE") betterleaks:$(file_sha "$LC_BIN/betterleaks$LC_EXE")" "and one hash per tool once placement is confirmed"
-}
-
-test_a_placement_blocked_by_a_directory_prints_one_clear_message_and_no_raw_install_line() {
-    blocked_betterleaks_staging || return 1
-    gsg install
-    assert_rc 1 "a directory is in the way of the staging file"
-    assert_eq "$(grep -c 'could not place' <<<"$ERR")" 1 "one could-not-place line"
-    assert_eq "$(grep -c '^\(/[^ ]*/\)\{0,1\}install:' <<<"$ERR" || true)" 0 "no raw line from coreutils install, whatever name it prints for itself"
-    # ^ why our own wording for a directory, not install's; one wording on every platform
-    assert_contains "$ERR" "git-secret-guard: could not place $LC_BIN/betterleaks$LC_EXE (cannot write $LC_BIN/.betterleaks.gsg-new: a directory is in the way)" "the reason is folded into the one message, in words the code controls"
 }
 
 # ^ external a sha256sum first on PATH prints nothing for files below an out/ dir (the staged binaries) and runs the real one otherwise

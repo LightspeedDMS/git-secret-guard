@@ -435,6 +435,9 @@ md_link_targets() {
     printf '%s\n' "$body" | { grep -o ']([^)]*)' || [ $? -eq 1 ]; } | sed 's/^](//; s/)$//'
 }
 
+# ^ perf MD_SLUGS = slugs per target file read, newline-framed; TS_RESOLVED = pwd -P per folder; one process per file or folder, not per link or line
+declare -A MD_SLUGS=() TS_RESOLVED=()
+
 # ^ why skip fenced code, web and mailto links, not check them; examples, external URLs != repository files
 md_link_problems() {
     local md="$1" targets slugs target path anchor dest
@@ -445,12 +448,12 @@ md_link_problems() {
         path="${target%%#*}"
         anchor=""
         case "$target" in *'#'*) anchor="${target#*#}" ;; esac
-        if [ -z "$path" ]; then dest="$md"; else dest="$(dirname -- "$md")/$path"; fi
+        if [ -z "$path" ]; then dest="$md"; elif [[ $md == */* ]]; then dest="${md%/*}/$path"; else dest="./$path"; fi
         if [ ! -f "$dest" ]; then
             printf '%s: [%s] points at %s, which is not a file\n' "$md" "$target" "$dest"
         elif [ -n "$anchor" ]; then
-            slugs="$(md_slugs "$dest" 2>&1)" || { printf '%s\n' "$slugs"; continue; }
-            printf '%s\n' "$slugs" | grep -qxF -- "$anchor" || printf '%s: [%s] has no heading #%s in %s\n' "$md" "$target" "$anchor" "$dest"
+            [ -n "${MD_SLUGS[$dest]+set}" ] || { slugs="$(md_slugs "$dest" 2>&1)" || { printf '%s\n' "$slugs"; continue; }; MD_SLUGS[$dest]=$'\n'"$slugs"$'\n'; }
+            [[ ${MD_SLUGS[$dest]} == *$'\n'"$anchor"$'\n'* ]] || printf '%s: [%s] has no heading #%s in %s\n' "$md" "$target" "$anchor" "$dest"
         fi
     done <<<"$targets"
 }
@@ -750,6 +753,8 @@ ts_check_path_sources() {
     done <<<"$out"
 }
 
+# ^ invariant ts_resolve_cached DIR puts pwd -P of DIR in REPLY and keeps it in TS_RESOLVED after a success only; rc 1 when DIR does not resolve
+ts_resolve_cached() { local r; if [ -z "${TS_RESOLVED[$1]+set}" ]; then r="$(cd -- "$1" 2>/dev/null && pwd -P)" || return 1; TS_RESOLVED[$1]="$r"; fi; REPLY="${TS_RESOLVED[$1]}"; }
 # ^ why GSG_PROJECT as it is, not resolved again; tests/support/lib.sh set it with pwd -P, the same form as the folders resolved below
 test_every_test_helper_source_resolves_to_tests_support_or_the_files_own_folder() {
     cd -- "$GSG_PROJECT" || return 1
@@ -763,13 +768,13 @@ test_every_test_helper_source_resolves_to_tests_support_or_the_files_own_folder(
         ts_check_path_sources "$f"
         lines="$(grep -E '^[[:space:]]*(source|\.)[[:space:]].*BASH_SOURCE' -- "$f" || { [ "$?" -eq 1 ]; })" || { fail "cannot read $f"; continue; }
         [ -n "$lines" ] || continue
-        own="$(cd -- "${f%/*}" && pwd -P)" || { fail "cannot resolve the folder of $f"; continue; }
+        if ! ts_resolve_cached "${f%/*}"; then fail "cannot resolve the folder of $f"; continue; fi; own="$REPLY"
         while IFS= read -r line; do
             n=$((n + 1))
             if ! [[ $line =~ $TS_SOURCE_RE ]]; then fail "$f has a source line this test cannot resolve: [$line]"; continue; fi
             rel="${BASH_REMATCH[1]}"
             target="$own"
-            if [[ $rel == */* ]]; then target="$(cd -- "$own/${rel%/*}" 2>/dev/null && pwd -P)" || { fail "$f sources $rel and its folder does not exist"; continue; }; fi
+            if [[ $rel == */* ]]; then if ! ts_resolve_cached "$own/${rel%/*}"; then fail "$f sources $rel and its folder does not exist"; continue; fi; target="$REPLY"; fi
             if [ "$target" != "$support" ] && [ "$target" != "$own" ]; then fail "$f sources $rel, outside tests/support/ and its own folder"; continue; fi
             [ -f "$target/${rel##*/}" ] || fail "$f sources $rel and it does not exist"
         done <<<"$lines"
@@ -809,16 +814,16 @@ test_every_folder_holding_test_files_has_a_readme() {
 test_the_runners_no_argument_list_is_every_test_file_at_any_depth() {
     cd -- "$GSG_PROJECT" || return 1
     local root="$SANDBOX/mirror" f line
-    local -a files
+    local -a files dirs=("$root/tests")
     local ran=" "
     mapfile -t files < <(ts_test_files)
     [ "${#files[@]}" -ge "$TS_MIN_TEST_FILES" ] || { fail "only ${#files[@]} test files found"; return 1; }
-    mkdir -p -- "$root/tests" || return 1
+    for f in "${files[@]}"; do dirs+=("$root/${f%/*}"); done
+    mkdir -p -- "${dirs[@]}" || return 1
     cp -- tests/run.sh "$root/tests/run.sh" || return 1
     printf '#!/usr/bin/env bash\nexit 0\n' >"$root/tests/fetch-test-tools.sh" || return 1
     chmod 755 "$root/tests/run.sh" "$root/tests/fetch-test-tools.sh" || return 1
     for f in "${files[@]}"; do
-        mkdir -p -- "$root/${f%/*}" || return 1
         printf '#!/usr/bin/env bash\nprintf "PASS    %%s::t\\n" "%s"\n' "$f" >"$root/$f" || return 1
     done
     run_cap env -i "${GSG_ENV[@]}" bash "$root/tests/run.sh"
@@ -846,15 +851,16 @@ ts_list_entries() {
 
 test_every_skip_list_entry_names_an_existing_test() {
     cd -- "$GSG_PROJECT" || return 1
-    local list id file fn path n
-    local -a paths
+    local list id file fn path n f
+    local -a paths all
+    mapfile -t all < <(find tests -name '*.sh')
     for list in "tests/windows-skips.list $TS_MIN_WINDOWS_SKIPS" "tests/macos-only.list $TS_MIN_MACOS_ONLY"; do
         n=0
         while read -r id; do
             n=$((n + 1))
             file="${id%%::*}"
             fn="${id#*::}"
-            mapfile -t paths < <(find tests -name "$file.sh")
+            paths=(); for f in "${all[@]}"; do if [ "${f##*/}" = "$file.sh" ]; then paths+=("$f"); fi; done
             if [ "${#paths[@]}" -ne 1 ]; then fail "${list%% *}: $id names ${#paths[@]} test files called $file.sh, expected one"; continue; fi
             path="${paths[0]}"
             grep -q -- "^${fn}() {" "$path" || fail "${list%% *}: $id names no function $fn in $path"

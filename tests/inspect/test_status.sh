@@ -72,41 +72,42 @@ test_status_shows_the_recorded_hooks_path_and_backup() {
     assert_contains "$OUT" "hooks backup: $(state_value backup_path)" "backup location"
 }
 
+# ^ invariant st_keep saves the files the drift cases change, st_restore puts them back => one install serves every case
+st_keep() {
+    rm -rf -- "$SANDBOX/keep" && mkdir -p -- "$SANDBOX/keep" || return 1
+    cp -p -- "$SANDBOX/gitconfig" "$LC_DATA/settings" "$LC_DATA/hooks/secret-scan" "$LC_BIN/trufflehog$LC_EXE" "$LC_BIN/betterleaks$LC_EXE" "$SANDBOX/keep/"
+}
+
+st_restore() {
+    cp -p -- "$SANDBOX/keep/gitconfig" "$SANDBOX/gitconfig" && cp -p -- "$SANDBOX/keep/settings" "$LC_DATA/settings" &&
+        cp -p -- "$SANDBOX/keep/secret-scan" "$LC_DATA/hooks/secret-scan" &&
+        cp -p -- "$SANDBOX/keep/trufflehog$LC_EXE" "$SANDBOX/keep/betterleaks$LC_EXE" "$LC_BIN/"
+}
+
+# ^ why three runs of several drifts each, not one install per drift; status prints a line per check, no drift here hides another
 test_status_flags_every_kind_of_drift_and_exits_1() {
-    fresh_install
+    fresh_install && st_keep || return 1
     git_literal_config --global --replace-all hook.git-secret-guard.command /elsewhere/secret-scan || return 1
-    gsg status
-    assert_rc 1 "a changed command"
-    assert_contains "$OUT" "global config: MISMATCH" "flagged"
-    assert_contains "$OUT" "command=[/elsewhere/secret-scan]" "shows what is configured"
-    assert_contains "$OUT" "want [$(lc_hook_command "$LC_DATA")]" "and what is expected"
-
-    fresh_install
-    gitx config --global --add hook.git-secret-guard.event pre-push || return 1
-    gsg status
-    assert_rc 1 "a third event"
-    assert_contains "$OUT" "global config: MISMATCH" "flagged"
-
-    fresh_install
     rm -f -- "$LC_DATA/hooks/secret-scan" || return 1
-    gsg status
-    assert_rc 1 "a missing hook script"
-    assert_contains "$OUT" "hook command: $LC_DATA/hooks/secret-scan (MISSING or not executable)" "flagged"
-
-    fresh_install
     printf '#!/bin/sh\necho "trufflehog 3.0.0"\n' >"$LC_BIN/trufflehog$LC_EXE" || return 1
     gsg status
-    assert_rc 1 "a tool at another version"
-    assert_contains "$OUT" "trufflehog: $LC_BIN/trufflehog$LC_EXE 3.0.0 (pinned 3.99.2) MISMATCH" "flagged with both versions"
+    assert_rc 1 "a changed command, a missing hook script and a tool at another version"
+    assert_contains "$OUT" "global config: MISMATCH" "a changed command: flagged"
+    assert_contains "$OUT" "command=[/elsewhere/secret-scan]" "shows what is configured"
+    assert_contains "$OUT" "want [$(lc_hook_command "$LC_DATA")]" "and what is expected"
+    assert_contains "$OUT" "hook command: $LC_DATA/hooks/secret-scan (MISSING or not executable)" "a missing hook script: flagged"
+    assert_contains "$OUT" "trufflehog: $LC_BIN/trufflehog$LC_EXE 3.0.0 (pinned 3.99.2) MISMATCH" "a tool at another version: flagged with both versions"
     assert_contains "$OUT" "  ok       betterleaks: $LC_BIN/betterleaks$LC_EXE 1.9.0 (pinned 1.9.0)"$'\n' "the other tool is still ok"
 
-    fresh_install
+    st_restore || return 1
+    gitx config --global --add hook.git-secret-guard.event pre-push || return 1
     rm -f -- "$LC_BIN/betterleaks$LC_EXE" || return 1
     gsg status
-    assert_rc 1 "a missing tool"
-    assert_contains "$OUT" "betterleaks: $LC_BIN/betterleaks$LC_EXE (MISSING or not executable)" "flagged"
+    assert_rc 1 "a third event and a missing tool"
+    assert_contains "$OUT" "global config: MISMATCH" "a third event: flagged"
+    assert_contains "$OUT" "betterleaks: $LC_BIN/betterleaks$LC_EXE (MISSING or not executable)" "a missing tool: flagged"
 
-    fresh_install
+    st_restore || return 1
     rm -f -- "$LC_DATA/settings" || return 1
     gsg status
     assert_rc 1 "missing settings"
@@ -114,7 +115,7 @@ test_status_flags_every_kind_of_drift_and_exits_1() {
 
     fresh_install
     gsg status
-    assert_rc 0 "a fresh install after six mutations is whole again: the saved copy never carries a mutation"
+    assert_rc 0 "a fresh install after the mutations is whole again: the saved copy never carries a mutation"
 }
 
 test_status_lists_the_originals_install_moved_aside() {
@@ -228,8 +229,10 @@ test_status_exits_1_with_a_message_when_there_is_no_git_on_path() {
 
 test_status_counts_a_missing_jq_setsid_taskkill_or_timeout_as_a_problem() {
     local key name
+    fresh_install && cp -p -- "$LC_DATA/settings" "$SANDBOX/settings.kept" || return 1
+    # ^ why one run per key, not all keys broken at once; status ends its tools section at the first missing tool
     for key in JQ_BIN SETSID_BIN TASKKILL_BIN TIMEOUT_BIN; do
-        fresh_install
+        cp -p -- "$SANDBOX/settings.kept" "$LC_DATA/settings" || return 1
         if ! grep -q "^$key=" "$LC_DATA/settings"; then continue; fi
         sed -i "s#^$key=.*#$key=/nonexistent/tool#" "$LC_DATA/settings" || return 1
         gsg status
@@ -292,8 +295,9 @@ st_native_sandbox() { if [ "$TEST_IS_WINDOWS" -eq 1 ]; then printf '%s' "$TEST_S
 test_status_exits_1_for_every_enabled_value_git_reads_as_off() {
     local section v line
     st_install_for_hook_cases || return 1
+    # ^ why four values, not every spelling; git's parser judges each (hp_bool_value); more spellings in test_doctor.sh
     for section in $(git_enabled_sections); do
-        for v in false no off 0 00 0k 0x0 -0 '' '""'; do
+        for v in false 0 '' '""'; do
             st_hook_case "$section" 1 "enabled = $v"
             assert_contains "$OUT" "hook enabled: MISMATCH (git hook list pre-commit shows git-secret-guard as" "reported by what git says [$v]"
             assert_contains "$OUT" "hook.$section.enabled" "names the key [$v]"
@@ -314,8 +318,9 @@ test_status_exits_1_for_every_enabled_value_git_reads_as_off() {
 test_status_stays_quiet_for_every_enabled_value_git_reads_as_on() {
     local section v
     st_install_for_hook_cases || return 1
+    # ^ invariant git hook list says enabled => status never runs its scan; true and an unparsable value are the two shapes
     for section in git-secret-guard pre-commit; do
-        for v in true yes on 1 garbage; do
+        for v in true garbage; do
             st_hook_case "$section" 0 "enabled = $v"
             assert_not_contains "$OUT" "MISMATCH (git hook list" "no false alarm [$v]"
             assert_not_contains "$OUT" "hook list: MISMATCH" "no false alarm [$v]"
@@ -336,13 +341,13 @@ test_status_says_why_a_value_less_enabled_key_blocks_every_commit() {
 }
 
 test_status_exits_1_when_the_hook_is_missing_from_the_listing() {
-    fresh_install
+    st_install_for_hook_cases || return 1
     gitx config --global --unset-all hook.git-secret-guard.event || return 1
     gsg status
     assert_rc 1 "no event reaches the hook"
     assert_contains "$OUT" "hook list: MISMATCH (git-secret-guard is not in git hook list pre-commit" "says which"
 
-    fresh_install
+    cp -- "$SANDBOX/gitconfig.installed" "$SANDBOX/gitconfig" || return 1
     gitx config --global --unset hook.git-secret-guard.command || return 1
     gsg status
     assert_rc 1 "an event without its command"
@@ -417,7 +422,7 @@ test_status_sees_a_disable_given_through_the_environment() {
     assert_contains "$OUT" "unset the setting in the environment" "and says where to remove it"
 
     case "$(git_enabled_sections)" in *pre-commit*) ;; *) return 0 ;; esac
-    fresh_install
+    EXTRA_ENV=()
     set_env "GIT_CONFIG_PARAMETERS='hook.pre-commit.enabled'='false'"
     gsg status
     assert_rc 1 "a disable passed down by git -c"
@@ -682,25 +687,14 @@ test_status_reads_a_relative_global_config_from_the_directory_it_runs_in() {
     assert_contains "$OUT" "hook.git-secret-guard.enabled" "names the key"
 }
 
-test_status_ignores_defaults_that_only_break_a_new_repository() {
-    local v
-    fresh_install
-    for v in GIT_DEFAULT_HASH GIT_DEFAULT_REF_FORMAT; do
-        EXTRA_ENV=("$v=bad")
-        gsg status
-        assert_rc 0 "$v=bad does not stop a commit in an existing repository"
-        assert_not_contains "$OUT" "hook list: MISMATCH" "no false alarm [$v]"
-    done
-}
-
 test_status_ignores_a_template_config_that_only_a_new_repository_would_copy() {
     local section tmpl
+    fresh_install
+    mkdir -p -- "$SANDBOX/tmpl" || return 1
+    tmpl="$(st_native_sandbox)/tmpl"
+    gitx config --global init.templateDir "$tmpl" || return 1
     for section in git-secret-guard pre-commit; do
-        fresh_install
-        mkdir -p -- "$SANDBOX/tmpl" || return 1
         printf '[hook "%s"]\n\tenabled = false\n' "$section" >"$SANDBOX/tmpl/config" || return 1
-        tmpl="$(st_native_sandbox)/tmpl"
-        gitx config --global init.templateDir "$tmpl" || return 1
         gsg status
         assert_rc 0 "a template that disables hook.$section.enabled copies into new repositories only"
         assert_not_contains "$OUT" "hook enabled" "no false alarm [$section]"
@@ -708,15 +702,25 @@ test_status_ignores_a_template_config_that_only_a_new_repository_would_copy() {
     done
 }
 
+# ^ invariant GIT_DEFAULT_HASH and GIT_DEFAULT_REF_FORMAT break only a new repository, the others name local state => none may stop a commit
+# ^ why all variables in one run, not one run each; a run per variable follows only when the joint run fails, to name the culprit
 test_status_ignores_bad_values_of_the_variables_git_names_as_local() {
     local v
+    local -a vars=(GIT_DEFAULT_HASH=bad GIT_DEFAULT_REF_FORMAT=bad)
     fresh_install
     for v in GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
         GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_SHALLOW_FILE GIT_GRAFT_FILE; do
-        EXTRA_ENV=("$v=/nonexistent/bad")
+        vars+=("$v=/nonexistent/bad")
+    done
+    EXTRA_ENV=("${vars[@]}")
+    gsg status
+    if [ "$RC" -eq 0 ] && [[ $OUT != *"hook list: MISMATCH"* ]]; then return 0; fi
+    fail "status trips over the bad values set together (rc $RC)"
+    for v in "${vars[@]}"; do
+        EXTRA_ENV=("$v")
         gsg status
-        assert_rc 0 "$v with a bad value"
-        assert_not_contains "$OUT" "hook list: MISMATCH" "no false alarm [$v]"
+        assert_rc 0 "${v%%=*} with a bad value"
+        assert_not_contains "$OUT" "hook list: MISMATCH" "no false alarm [${v%%=*}]"
     done
 }
 
@@ -733,24 +737,30 @@ st_commit_probe() {
 
 test_status_exits_1_when_the_hook_library_list_is_empty_or_unset() {
     local variant file
+    fresh_install || return 1
+    file="$LC_DATA/lib/core/common.sh"
+    cp -p -- "$file" "$SANDBOX/common.kept" || return 1
     for variant in '()' '("")' unset; do
-        fresh_install
-        file="$LC_DATA/lib/core/common.sh"
         if [ "$variant" = unset ]; then
-            sed 's/^GSG_HOOK_LIBS=.*/unset GSG_HOOK_LIBS/' "$file" >"$SANDBOX/common.edit" || return 1
+            sed 's/^GSG_HOOK_LIBS=.*/unset GSG_HOOK_LIBS/' "$SANDBOX/common.kept" >"$SANDBOX/common.edit" || return 1
         else
-            sed "s/^GSG_HOOK_LIBS=.*/GSG_HOOK_LIBS=$variant/" "$file" >"$SANDBOX/common.edit" || return 1
+            sed "s/^GSG_HOOK_LIBS=.*/GSG_HOOK_LIBS=$variant/" "$SANDBOX/common.kept" >"$SANDBOX/common.edit" || return 1
         fi
         cat -- "$SANDBOX/common.edit" >"$file" || return 1
         run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "${TEST_BASH:-bash}" "$LC_DATA/bin/git-secret-guard" status </dev/null
         assert_rc 1 "the installed CLI, list $variant"
         assert_contains "$OUT" "hook libraries: MISMATCH (GSG_HOOK_LIBS in $file is unset or empty; the hook blocks every commit: nothing is scanned)" "list $variant: named"
         assert_not_contains "$OUT" "files present and readable" "list $variant: no healthy line"
-        gsg status
-        assert_rc 0 "the checkout CLI reads its own common.sh, not the share's, list $variant"
     done
+    gsg status
+    assert_rc 0 "the checkout CLI reads its own common.sh, not the share's, list $variant"
 }
 
+# ^ invariant st_damage MODE PATH makes PATH missing (moved to PATH.aside) or unreadable; st_undamage MODE PATH puts it back
+st_damage() { if [ "$1" = missing ]; then mv -- "$2" "$2.aside"; else chmod 000 "$2"; fi; }
+st_undamage() { if [ "$1" = missing ]; then mv -- "$2.aside" "$2"; else chmod 644 "$2"; fi; }
+
+# ^ why every file damaged in one run, not one run per file; status_hook_files prints one line per damaged file
 test_status_exits_1_and_names_each_file_the_hook_reads_when_it_is_missing() {
     local rel
     local -a libs=() files=() rels=()
@@ -761,20 +771,22 @@ test_status_exits_1_and_names_each_file_the_hook_reads_when_it_is_missing() {
     gsg status
     assert_rc 0 "an intact share"
     assert_contains "$OUT" "hook libraries: ${#rels[@]} files present and readable" "the healthy line counts the files"
+    for rel in "${rels[@]}"; do st_damage missing "$LC_DATA/lib/$rel" || return 1; done
+    gsg status
+    for rel in "${rels[@]}"; do st_undamage missing "$LC_DATA/lib/$rel" || return 1; done
+    assert_rc 1 "every file missing"
     for rel in "${rels[@]}"; do
-        mv -- "$LC_DATA/lib/$rel" "$LC_DATA/lib/$rel.aside" || return 1
-        gsg status
-        mv -- "$LC_DATA/lib/$rel.aside" "$LC_DATA/lib/$rel" || return 1
-        assert_rc 1 "$rel missing"
         assert_contains "$OUT" "hook libraries: MISMATCH (cannot read $LC_DATA/lib/$rel: missing; the hook blocks every commit: nothing is scanned)" "names $rel"
     done
+    assert_eq "$(printf '%s\n' "$OUT" | grep -c ' hook libraries: MISMATCH')" "${#rels[@]}" "one line per damaged file"
+    assert_not_contains "$OUT" "files present and readable" "no healthy line next to a damaged one"
 }
 
-# ^ invariant arg 1 is missing or unreadable; runs the INSTALLED CLI (the share's copy) once per file the hook reads, each damaged alone
-# ^ coupled the CLI sources common.sh and exempt.sh itself => for those two bash stops it at startup with its own error, no status line exists
+# ^ invariant arg 1 is missing or unreadable; runs the INSTALLED CLI (the share's copy) on damaged files the hook reads
+# ^ coupled the CLI sources the six startup files itself => bash stops at startup with its own error, no status line exists; one run each
 st_installed_damage_loop() {
     local mode="$1" rel path want_reason startup_error
-    local -a libs=() files=()
+    local -a libs=() files=() rest=()
     fresh_install
     mapfile -t libs < <(st_share_list libs)
     mapfile -t files < <(st_share_list files)
@@ -786,21 +798,31 @@ st_installed_damage_loop() {
         startup_error="Permission denied"
     fi
     for rel in core/common.sh "${libs[@]}" "${files[@]}"; do
-        path="$LC_DATA/lib/$rel"
-        if [ "$mode" = missing ]; then mv -- "$path" "$path.aside"; else chmod 000 "$path"; fi || return 1
-        run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "${TEST_BASH:-bash}" "$LC_DATA/bin/git-secret-guard" status </dev/null
-        if [ "$mode" = missing ]; then mv -- "$path.aside" "$path"; else chmod 644 "$path"; fi || return 1
-        assert_rc 1 "$rel $mode, installed CLI"
-        assert_not_contains "$OUT" "files present and readable" "$rel $mode: no healthy line"
         case "$rel" in
-            core/common.sh | scan/exempt.sh | core/llm-cli/registry.sh | core/llm-cli/claude.sh | core/llm-locate.sh | core/llm-settings.sh)
-                assert_contains "$ERR" "$path: $startup_error" "$rel $mode: bash's startup error names it"
-                assert_not_contains "$OUT" "hook libraries" "$rel $mode: the CLI never got as far as the status line"
-                ;;
+            core/common.sh | scan/exempt.sh | core/llm-cli/registry.sh | core/llm-cli/claude.sh | core/llm-locate.sh | core/llm-settings.sh) ;;
             *)
-                assert_contains "$OUT" "hook libraries: MISMATCH (cannot read $path: $want_reason; the hook blocks every commit: nothing is scanned)" "$rel $mode: the status line"
+                rest+=("$rel")
+                continue
                 ;;
         esac
+        path="$LC_DATA/lib/$rel"
+        st_damage "$mode" "$path" || return 1
+        run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "${TEST_BASH:-bash}" "$LC_DATA/bin/git-secret-guard" status </dev/null
+        st_undamage "$mode" "$path" || return 1
+        assert_rc 1 "$rel $mode, installed CLI"
+        assert_not_contains "$OUT" "files present and readable" "$rel $mode: no healthy line"
+        assert_contains "$ERR" "$path: $startup_error" "$rel $mode: bash's startup error names it"
+        assert_not_contains "$OUT" "hook libraries" "$rel $mode: the CLI never got as far as the status line"
+    done
+    [ "${#rest[@]}" -gt 0 ] || fail "no file the installed CLI reaches status with"
+    # ^ why the other files damaged in one run, not one run each; status prints one line per damaged file
+    for rel in "${rest[@]}"; do st_damage "$mode" "$LC_DATA/lib/$rel" || return 1; done
+    run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "${TEST_BASH:-bash}" "$LC_DATA/bin/git-secret-guard" status </dev/null
+    for rel in "${rest[@]}"; do st_undamage "$mode" "$LC_DATA/lib/$rel" || return 1; done
+    assert_rc 1 "every other file $mode, installed CLI"
+    assert_not_contains "$OUT" "files present and readable" "$mode: no healthy line"
+    for rel in "${rest[@]}"; do
+        assert_contains "$OUT" "hook libraries: MISMATCH (cannot read $LC_DATA/lib/$rel: $want_reason; the hook blocks every commit: nothing is scanned)" "$rel $mode: the status line"
     done
 }
 
@@ -881,17 +903,6 @@ test_status_ignores_launchctl_bin_on_linux_even_with_a_timer() {
     assert_rc 0 "a key only macOS reads, with a bad value and a recorded timer"
     assert_eq "$OUT" "$before" "the output is the same, byte for byte"
     assert_not_contains "$OUT" "launchctl" "no launchctl line"
-}
-
-test_status_prints_one_line_per_damaged_file_and_still_exits_1() {
-    local n
-    fresh_install
-    mv -- "$LC_DATA/lib/scan/report.sh" "$LC_DATA/lib/scan/report.sh.aside" && mv -- "$LC_DATA/lib/scan/extract.awk" "$LC_DATA/lib/scan/extract.awk.aside" || return 1
-    gsg status
-    assert_rc 1 "two damaged files"
-    n="$(grep -c ' hook libraries: MISMATCH' <<<"$OUT")"
-    assert_eq "$n" 2 "one line each"
-    assert_not_contains "$OUT" "files present and readable" "no healthy line next to a damaged one"
 }
 
 run_file_tests

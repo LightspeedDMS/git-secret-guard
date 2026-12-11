@@ -70,7 +70,7 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   `AU_RC_UNSIGNED`; `autoupdate_pick_signed` tries **every** candidate newest first (maintainer decision A, no count cap; the list is
   bounded by `GSG_UPDATE_MAX_TAGS`), and no verify-tag starts `GSG_UPDATE_SCAN_SECONDS` (600) after the first (failed run), so a client
   behind a key rotation installs the transition first however many releases followed it
-  (`test_a_client_away_across_a_rotation_with_more_than_five_releases_after_it_reaches_the_transition_then_the_newest`). A follower
+  (`test_a_client_offline_across_a_key_rotation_installs_the_transition_first`, six releases after it). A follower
   makes one scan: `autoupdate_tags_select HEAD X` (tags merged into HEAD, none newer than X), `autoupdate_head_tagged` (HEAD must be
   the captured commit of vX, else `not-at-tag`), then the same `autoupdate_pick_signed` over vX and the older tags needing installing
   (`test_a_follower_behind_a_rotation_with_more_than_five_releases_after_it_reaches_the_transition_then_the_newest`). A verify-tag the
@@ -110,8 +110,8 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   runs right after it, before any write: `install_release_key_live` re-reads the record and refuses when it differs from what the
   precheck judged, and the action fills `IRK_FINAL`, the record to publish
   (`test_a_record_changed_between_the_precheck_and_the_lock_is_not_overwritten`, a different `VERSION`, share unchanged).
-  `install_backup_hooks_dir` runs after the judge, so a refusal there stages no backup
-  (`test_a_record_change_refusal_leaves_no_hooks_path_backup`).
+  `install_backup_hooks_dir` runs after the judge, so a refusal there stages no backup (the same test, run with
+  `--replace-hooks-path`).
   **Publication order:** `install_prepare_share` builds the new tree (it carries no copy of the record), then
   `install_release_key_stage` writes `IRK_FINAL` to `allowed_signers.staged.XXXXXX` beside the record (`IRK_RECORD_TMP`; `install_cleanup`
   removes one left behind), both before any signal is noted; `install_swap_share` renames the share and `install_release_key_promote`

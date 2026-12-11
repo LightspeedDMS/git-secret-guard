@@ -147,24 +147,8 @@ test_two_refusals_print_the_plain_follow_up_command_and_exit_1() {
     assert_not_contains "$OUT" "stays off" "the script claims no auto-update state, with the flag too"
 }
 
-test_a_refusal_that_records_a_flag_runs_install_once_and_names_the_flag() {
-    bs_win_setup && bs_plan '1|refused|--replace-hooks-path' 0 || return 1
-    bs_ps file || return 1
-    assert_rc 1 "refused"
-    assert_eq "$(grep -c '^run install' "$BS_LOG")" 1 "no plain retry"
-    assert_contains "$OUT" "git-secret-guard.cmd\" install --auto-update --replace-hooks-path"$'\n' "the exact follow-up command"
-    assert_not_contains "$OUT" "auto-update stays off" "auto-update was not given up"
-}
-
-test_exit_3_stops_at_once() {
-    bs_win_setup && bs_plan '3|handed off' 0 || return 1
-    bs_ps file || return 1
-    assert_rc 3 "exit 3 is passed on"
-    assert_eq "$(grep -c '^run install' "$BS_LOG")" 1 "no second install"
-    assert_contains "$OUT" "finish the git upgrade" "says to finish the upgrade"
-}
-
 # ^ invariant under iex the script never exits; the session survives with LASTEXITCODE as the result and no hint variable left behind
+# ^ invariant a refusal recording a flag and an exit 3 each run install once; the flag names the follow-up command, exit 3 says to finish the upgrade
 test_under_invoke_expression_the_session_survives_with_the_result_in_lastexitcode() {
     local plan want
     for plan in '0:0' '1|refused|--upgrade-git:1' '3|handed off:3'; do
@@ -175,6 +159,17 @@ test_under_invoke_expression_the_session_survives_with_the_result_in_lastexitcod
         assert_contains $'\n'"$OUT"$'\n' $'\n'"LASTEXITCODE=$want"$'\n' "[$plan] the result"
         assert_contains $'\n'"$OUT"$'\n' $'\nSESSION=alive\n' "[$plan] the session goes on after the script"
         assert_contains $'\n'"$OUT"$'\n' $'\nHINT=\n' "[$plan] GSG_INSTALL_HINT_FILE is not left in the session"
+        case "$want" in
+            1)
+                assert_eq "$(grep -c '^run install' "$BS_LOG")" 1 "[$plan] no plain retry"
+                assert_contains "$OUT" "git-secret-guard.cmd\" install --auto-update --upgrade-git"$'\n' "[$plan] the exact follow-up command"
+                assert_not_contains "$OUT" "auto-update stays off" "[$plan] auto-update was not given up"
+                ;;
+            3)
+                assert_eq "$(grep -c '^run install' "$BS_LOG")" 1 "[$plan] no second install"
+                assert_contains "$OUT" "finish the git upgrade" "[$plan] says to finish the upgrade"
+                ;;
+        esac
     done
 }
 

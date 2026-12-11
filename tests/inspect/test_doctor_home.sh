@@ -118,18 +118,22 @@ test_the_library_is_left_out_of_the_unreadable_folder_search_too() {
     assert_not_contains "$OUT" "locked2" "the one inside ~/Library is not"
 }
 
-test_a_recorded_repository_under_the_library_is_kept_by_a_default_macos_run() {
-    local hr
-    dr_begin_macos && home_repo Library/proj && home_disable Library/proj || return 1
+# ^ why the library and the trash in one run, not a run each; each path is asserted on its own
+test_a_recorded_repository_under_the_library_or_the_trash_is_kept_by_a_default_macos_run() {
+    local hr dir
+    dr_begin_macos && home_repo Library/proj && home_disable Library/proj && home_repo .Trash/proj && home_disable .Trash/proj || return 1
     hr="$(home_real)"
     record_repo "$hr/Library/proj" || return 1
+    printf 'repo%s%s%s-%sdisabled in local config: hook.git-secret-guard.enabled=false\n' "$TAB" "$hr/.Trash/proj" "$TAB" "$TAB" >>"$LC_STATE/findings" || return 1
     gsg doctor
-    assert_rc 0 "a library left out is no finding, and the kept record is not one in a full run"
-    assert_not_contains "$OUT" "$hr/Library/proj" "not searched, so not listed"
-    assert_not_contains "$OUT" "cannot read" "and the folder left out is not reported as unreadable"
+    assert_rc 0 "a library or trash left out is no finding, and the kept record is not one in a full run"
+    assert_not_contains "$OUT" "cannot read" "and the folders left out are not reported as unreadable"
     assert_contains "$OUT" "summary: 0 repos, 0 covered" "no repository was checked"
-    assert_contains "$(<"$LC_STATE/findings")" "repo${TAB}$hr/Library/proj${TAB}-${TAB}disabled in local config" "not searched is not proven gone, the record stays"
-    assert_eq "$(grep -c "^repo${TAB}" "$LC_STATE/findings")" 1 "exactly one recorded repository line"
+    for dir in Library .Trash; do
+        assert_not_contains "$OUT" "$hr/$dir/proj" "[$dir] not searched, so not listed"
+        assert_contains "$(<"$LC_STATE/findings")" "repo${TAB}$hr/$dir/proj${TAB}-${TAB}disabled in local config" "[$dir] not searched is not proven gone, the record stays"
+    done
+    assert_eq "$(grep -c "^repo${TAB}" "$LC_STATE/findings")" 2 "exactly the two recorded repository lines, none lost or doubled"
 }
 
 test_a_default_run_on_macos_leaves_out_the_trash_and_roots_can_name_it() {
@@ -146,13 +150,7 @@ test_a_default_run_on_macos_leaves_out_the_trash_and_roots_can_name_it() {
     assert_contains "$OUT" "  $hr/.Trash/proj" "the repository inside is listed"
 }
 
-test_an_unreadable_trash_is_no_problem_on_a_default_macos_run() {
-    dr_begin_macos && mkdir -p -- "$LC_HOME/.Trash" && chmod 000 "$LC_HOME/.Trash" || return 1
-    gsg doctor
-    assert_rc 0 "a blocked trash folder is not a finding"
-    assert_not_contains "$OUT" "cannot read" "nothing is listed as unreadable"
-}
-
+# ^ why a locked trash beside a locked folder, not alone; the one cannot-read line names the other folder => .Trash is never named
 test_an_unreadable_trash_beside_another_locked_folder_is_not_named() {
     local hr
     dr_begin_macos && mkdir -p -- "$LC_HOME/.Trash" "$LC_HOME/locked" && chmod 000 "$LC_HOME/.Trash" "$LC_HOME/locked" || return 1
@@ -180,20 +178,6 @@ test_hidden_directories_below_a_root_are_not_searched_and_roots_can_name_one() {
     gsg doctor --roots "$LC_HOME/.cache"
     assert_rc 1 "a hidden directory named as a root is searched"
     assert_contains "$OUT" "  $hr/.cache/fixture" "the repository inside is listed"
-}
-
-test_a_recorded_repository_under_the_trash_is_kept_by_a_default_macos_run() {
-    local hr
-    dr_begin_macos && home_repo .Trash/proj && home_disable .Trash/proj || return 1
-    hr="$(home_real)"
-    record_repo "$hr/.Trash/proj" || return 1
-    gsg doctor
-    assert_rc 0 "a trash left out is no finding, and the kept record is not one in a full run"
-    assert_not_contains "$OUT" "$hr/.Trash/proj" "not searched, so not listed"
-    assert_not_contains "$OUT" "cannot read" "and the folder left out is not reported as unreadable"
-    assert_contains "$OUT" "summary: 0 repos, 0 covered" "no repository was checked"
-    assert_contains "$(<"$LC_STATE/findings")" "repo${TAB}$hr/.Trash/proj${TAB}-${TAB}disabled in local config" "not searched is not proven gone, the record stays"
-    assert_eq "$(grep -c "^repo${TAB}" "$LC_STATE/findings")" 1 "exactly one recorded repository line"
 }
 
 test_a_folder_find_calls_operation_not_permitted_is_listed_and_the_rest_is_checked() {

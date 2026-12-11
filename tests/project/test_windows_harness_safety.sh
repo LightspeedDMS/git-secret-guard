@@ -212,6 +212,7 @@ test_a_broken_shadow_cannot_start_the_stand_in_when_execute_is_denied() {
 test_the_path_helpers_refuse_an_empty_or_outside_path_and_create_nothing() {
     local before after
     before="$(wu_names /)"
+    assert_contains " $before" " usr " "the root listing names the root's own entries, not UNC hosts"
     WU_DIR=""
     if wu_sandbox_path "$WU_DIR/top" 2>/dev/null; then fail "an empty WU_DIR gave an accepted path"; fi
     if wu_sandbox_path "/tmp/outside" 2>/dev/null; then fail "a path outside the sandbox was accepted"; fi

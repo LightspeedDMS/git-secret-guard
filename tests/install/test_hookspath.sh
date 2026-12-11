@@ -45,41 +45,55 @@ assert_refused_and_untouched() {
     assert_no_file "$LC_BIN" "$what: no tools"
 }
 
-test_install_refuses_a_hooks_path_that_lives_in_an_included_file() {
-    local flag before
-    for flag in "" --replace-hooks-path; do
-        lc_begin && lc_real_lookup && lc_make_fixtures && lc_use_fixtures || return 1
-        printf '[user]\n\tname = T\n[include]\n\tpath = extra.conf\n' >"$LC_HOME/.gitconfig" || return 1
-        printf '[core]\n\thooksPath = /inc/hooks\n' >"$LC_HOME/extra.conf" || return 1
-        before="$(tree_digest "$LC_HOME")" || return 1
-        gsg install ${flag:+"$flag"}
-        assert_refused_and_untouched "$before" "$LC_HOME/extra.conf" "/inc/hooks" "include, flag [$flag]"
-    done
-}
-
-test_install_refuses_a_hooks_path_in_the_xdg_config_when_a_gitconfig_exists() {
-    local flag before
-    for flag in "" --replace-hooks-path; do
-        lc_begin && lc_real_lookup && lc_make_fixtures && lc_use_fixtures || return 1
-        printf '[user]\n\tname = T\n' >"$LC_HOME/.gitconfig" || return 1
-        printf '[core]\n\thooksPath = /xdg/hooks\n' >"$LC_HOME/.config/git/config" || return 1
-        before="$(tree_digest "$LC_HOME")" || return 1
-        gsg install ${flag:+"$flag"}
-        assert_refused_and_untouched "$before" "$LC_HOME/.config/git/config" "/xdg/hooks" "xdg, flag [$flag]"
-    done
-}
-
-test_install_refuses_a_hooks_path_in_a_conditional_include() {
-    local cond before flag
-    for cond in 'hasconfig:remote.*.url:https://example.invalid/**' "gitdir:$SANDBOX/home/work/"; do
-        for flag in "" --replace-hooks-path; do
-            lc_begin && lc_real_lookup && lc_make_fixtures && lc_use_fixtures || return 1
+# ^ invariant hp_write_case NAME replaces the global config files of the sandbox HOME with the ones of case NAME; every case sets core.hooksPath once
+# ^ why gitdir:/no/such/place/ as the condition, not a matching one; git lists no target of it, the static walk of ours alone reads them
+hp_write_case() {
+    local f
+    for f in .gitconfig .config/git/config extra.conf cond.conf a.conf b.conf; do rm -f -- "${LC_HOME:?}/$f" || return 1; done
+    case "$1" in
+        include)
+            printf '[user]\n\tname = T\n[include]\n\tpath = extra.conf\n' >"$LC_HOME/.gitconfig" &&
+                printf '[core]\n\thooksPath = /inc/hooks\n' >"$LC_HOME/extra.conf"
+            ;;
+        xdg)
+            printf '[user]\n\tname = T\n' >"$LC_HOME/.gitconfig" &&
+                printf '[core]\n\thooksPath = /xdg/hooks\n' >"$LC_HOME/.config/git/config"
+            ;;
+        includeIf-hasconfig | includeIf-gitdir)
+            local cond='hasconfig:remote.*.url:https://example.invalid/**'
+            if [ "$1" = includeIf-gitdir ]; then cond="gitdir:$LC_HOME/work/"; fi
             printf '[user]\n\tname = T\n[remote "o"]\n\turl = https://example.invalid/x\n[includeIf "%s"]\n\tpath = %s/cond.conf\n' \
-                "$cond" "$LC_HOME" >"$LC_HOME/.gitconfig" || return 1
-            printf '[core]\n\thooksPath = /cond/hooks\n' >"$LC_HOME/cond.conf" || return 1
-            before="$(tree_digest "$LC_HOME")" || return 1
+                "$cond" "$LC_HOME" >"$LC_HOME/.gitconfig" &&
+                printf '[core]\n\thooksPath = /cond/hooks\n' >"$LC_HOME/cond.conf"
+            ;;
+        plain-deep | conditional-deep)
+            if [ "$1" = plain-deep ]; then
+                printf '[user]\n\tname = T\n[include]\n\tpath = a.conf\n' >"$LC_HOME/.gitconfig" || return 1
+            else
+                printf '[user]\n\tname = T\n[includeIf "gitdir:/no/such/place/"]\n\tpath = a.conf\n' >"$LC_HOME/.gitconfig" || return 1
+            fi
+            printf '[include]\n\tpath = b.conf\n' >"$LC_HOME/a.conf" &&
+                printf '[core]\n\thooksPath = /nested/hooks\n' >"$LC_HOME/b.conf"
+            ;;
+        *)
+            fail "hp_write_case: unknown case [$1]"
+            return 1
+            ;;
+    esac
+}
+
+# ^ why one sandbox for every case and flag, not one each; a refusal changes no file under HOME (asserted per case) => the next case starts as a fresh one
+test_install_refuses_a_hooks_path_set_in_an_include_the_xdg_file_a_conditional_include_or_two_includes_deep() {
+    local row name file value flag before
+    lc_begin && lc_real_lookup && lc_make_fixtures && lc_use_fixtures || return 1
+    for row in "include|extra.conf|/inc/hooks" "xdg|.config/git/config|/xdg/hooks" "includeIf-hasconfig|cond.conf|/cond/hooks" \
+        "includeIf-gitdir|cond.conf|/cond/hooks" "plain-deep|b.conf|/nested/hooks" "conditional-deep|b.conf|/nested/hooks"; do
+        IFS='|' read -r name file value <<<"$row"
+        hp_write_case "$name" || return 1
+        before="$(tree_digest "$LC_HOME")" || return 1
+        for flag in "" --replace-hooks-path; do
             gsg install ${flag:+"$flag"}
-            assert_refused_and_untouched "$before" "$LC_HOME/cond.conf" "/cond/hooks" "includeIf [$cond] flag [$flag]"
+            assert_refused_and_untouched "$before" "$LC_HOME/$file" "$value" "$name, flag [$flag]"
         done
     done
 }
@@ -99,6 +113,7 @@ test_install_takes_over_a_hooks_path_when_the_xdg_file_is_the_only_global_file()
     assert_no_file "$LC_HOME/.gitconfig" "no second global file was created"
 }
 
+# ^ why status is asserted on this install, not a second one; the include is put back byte for byte and the own value unset before uninstall runs
 test_install_writes_the_hook_config_into_the_global_file_never_into_an_included_one() {
     local inc_before
     lc_begin && lc_real_lookup && lc_make_fixtures && lc_use_fixtures || return 1
@@ -109,6 +124,19 @@ test_install_writes_the_hook_config_into_the_global_file_never_into_an_included_
     assert_rc 0 "install next to an include that sets no hooksPath"
     assert_eq "$(sha256sum <"$LC_HOME/extra.conf")" "$inc_before" "the included file is byte-identical"
     assert_eq "$(gitreal config --file "$LC_HOME/.gitconfig" --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "the hook config is in ~/.gitconfig"
+    gsg status
+    assert_rc 0 "status"
+    assert_contains "$OUT" "core.hooksPath (effective): unset" "nothing set"
+    printf '[core]\n\thooksPath = /inc/hooks\n' >>"$LC_HOME/extra.conf" || return 1
+    gsg status
+    assert_rc 0 "status is informational about the effective value"
+    assert_contains "$OUT" "core.hooksPath (effective): /inc/hooks ($LC_HOME/extra.conf)" "a value from an included file"
+    gitreal config --global core.hooksPath /own/hooks || return 1
+    gsg status
+    assert_contains "$OUT" "/own/hooks ($LC_HOME/.gitconfig)" "and one from the global file itself"
+    assert_contains "$OUT" "/inc/hooks ($LC_HOME/extra.conf)" "both are listed"
+    gitreal config --global --unset core.hooksPath || return 1
+    printf '[user]\n\temail = t@example.invalid\n' >"$LC_HOME/extra.conf" || return 1
     gsg uninstall
     assert_rc 0 "uninstall"
     assert_eq "$(sha256sum <"$LC_HOME/extra.conf")" "$inc_before" "the included file is still byte-identical"
@@ -128,24 +156,6 @@ test_a_symlinked_global_gitconfig_stays_a_symlink_through_install_and_uninstall(
     assert_rc 0 "uninstall"
     [ -L "$LC_HOME/.gitconfig" ] || fail "the global .gitconfig is no longer a symlink after uninstall"
     assert_eq "$(gitreal config --file "$LC_HOME/dotfiles/gitconfig" --get-regexp '^hook\.' | wc -l)" 0 "the hook config left the target"
-}
-
-test_status_reports_the_effective_core_hooks_path() {
-    lc_begin && lc_real_lookup && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "install"
-    gsg status
-    assert_rc 0 "status"
-    assert_contains "$OUT" "core.hooksPath (effective): unset" "nothing set"
-    printf '[include]\n\tpath = extra.conf\n' >>"$LC_HOME/.gitconfig" || return 1
-    printf '[core]\n\thooksPath = /inc/hooks\n' >"$LC_HOME/extra.conf" || return 1
-    gsg status
-    assert_rc 0 "status is informational about the effective value"
-    assert_contains "$OUT" "core.hooksPath (effective): /inc/hooks ($LC_HOME/extra.conf)" "a value from an included file"
-    gitreal config --global core.hooksPath /own/hooks || return 1
-    gsg status
-    assert_contains "$OUT" "/own/hooks ($LC_HOME/.gitconfig)" "and one from the global file itself"
-    assert_contains "$OUT" "/inc/hooks ($LC_HOME/extra.conf)" "both are listed"
 }
 
 test_uninstall_does_not_restore_over_a_value_that_is_set_in_another_file() {
@@ -193,9 +203,7 @@ test_a_failing_global_config_read_shows_git_s_reason_and_names_GIT_CONFIG() {
         assert_no_file "$LC_DATA" "$cmd: no share dir"
         assert_no_file "$LC_BIN" "$cmd: no tools"
     done
-    lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
-    gsg install
-    assert_rc 0 "a clean install first"
+    fresh_install || return 1
     set_env GIT_CONFIG="$SANDBOX/anything"
     for cmd in status uninstall install; do
         gsg "$cmd"
@@ -204,6 +212,7 @@ test_a_failing_global_config_read_shows_git_s_reason_and_names_GIT_CONFIG() {
     done
 }
 
+# ^ why the install without GIT_CONFIG_GLOBAL runs in the same sandbox, not a new one; the uninstall before it left no install behind
 test_a_note_names_the_global_config_file_when_GIT_CONFIG_GLOBAL_is_set() {
     local cmd
     lc_begin && lc_make_fixtures && lc_use_fixtures || return 1
@@ -211,7 +220,7 @@ test_a_note_names_the_global_config_file_when_GIT_CONFIG_GLOBAL_is_set() {
         gsg "$cmd"
         assert_contains "$ERR" "note: GIT_CONFIG_GLOBAL is set; the global git config used is $SANDBOX/gitconfig" "$cmd prints the note"
     done
-    lc_begin && lc_real_lookup && lc_make_fixtures && lc_use_fixtures || return 1
+    lc_real_lookup || return 1
     gsg install
     assert_rc 0 "install without GIT_CONFIG_GLOBAL"
     assert_not_contains "$ERR" "GIT_CONFIG_GLOBAL" "no note when the variable is not set"
@@ -343,26 +352,6 @@ EOF
     done
 }
 
-# ^ why gitdir:/no/such/place/ as the condition, not a matching one; git lists no target of it, the static walk of ours alone reads them
-test_install_refuses_a_hooks_path_two_includes_deep() {
-    local variant flag before
-    for variant in plain conditional; do
-        for flag in "" --replace-hooks-path; do
-            lc_begin && lc_real_lookup && lc_make_fixtures && lc_use_fixtures || return 1
-            if [ "$variant" = plain ]; then
-                printf '[user]\n\tname = T\n[include]\n\tpath = a.conf\n' >"$LC_HOME/.gitconfig" || return 1
-            else
-                printf '[user]\n\tname = T\n[includeIf "gitdir:/no/such/place/"]\n\tpath = a.conf\n' >"$LC_HOME/.gitconfig" || return 1
-            fi
-            printf '[include]\n\tpath = b.conf\n' >"$LC_HOME/a.conf" || return 1
-            printf '[core]\n\thooksPath = /nested/hooks\n' >"$LC_HOME/b.conf" || return 1
-            before="$(tree_digest "$LC_HOME")" || return 1
-            gsg install ${flag:+"$flag"}
-            assert_refused_and_untouched "$before" "$LC_HOME/b.conf" "/nested/hooks" "$variant include of an include, flag [$flag]"
-        done
-    done
-}
-
 test_install_ends_when_two_included_files_include_each_other() {
     lc_begin && lc_real_lookup && lc_make_fixtures && lc_use_fixtures || return 1
     printf '[user]\n\tname = T\n[includeIf "gitdir:/no/such/place/"]\n\tpath = a.conf\n' >"$LC_HOME/.gitconfig" || return 1
@@ -392,9 +381,9 @@ unreadable_include_setup() {
 
 test_install_refuses_when_a_plain_include_is_unreadable() {
     local flag before
+    unreadable_include_setup plain || return 1
+    before="$(tree_digest "$LC_HOME")" || return 1
     for flag in "" --replace-hooks-path; do
-        unreadable_include_setup plain || return 1
-        before="$(tree_digest "$LC_HOME")" || return 1
         chmod 000 "$LC_HOME/secret.conf" || return 1
         gsg install ${flag:+"$flag"}
         chmod 644 "$LC_HOME/secret.conf" || return 1

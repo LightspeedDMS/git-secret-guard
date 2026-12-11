@@ -32,8 +32,10 @@ the LLM check in both the hook sandbox and the installed lifecycle state fixture
 the HEAD allow-file order, and the deadline after the primary verdict. Installed-hook cases cover the
 first-use notice and the cooldown across commits. Direct context tests check the withholding list at the deadline and the
 failed private scope after a scanner hit without a readable row. [test_llm_hook_signals.sh](test_llm_hook_signals.sh) holds the
-signal cleanup cases (INT, HUP and TERM during four jobs, TERM during the version probe and during a slow launch). Each one points the
-hook's `TMPDIR` at its own folder under the sandbox `HOME` (`llm_hook_own_base`) and checks only that folder for a leftover work dir.
+signal cleanup cases: TERM during four jobs, during the version probe and during a slow launch. The worker only ever gets TERM from the
+supervisor, so INT and HUP add no LLM path; [test_hook_signals.sh](test_hook_signals.sh) pins each supervisor trap. Each case points the
+hook's `TMPDIR` at its own folder under the sandbox `HOME` (`llm_hook_own_base`) and checks only that folder for a leftover work dir;
+a foreign `git-secret-guard.*` dir it plants in the shared base must survive (`llm_hook_foreign_kept`).
 A test whose hook outlives its bound still fails, and stops the hook's whole process tree, worker included (`llm_hook_give_up`: a `ps`
 walk off Windows, `proc_windows_tree` plus `taskkill` on Windows), and removes only its own leftover, so the next test starts clean (#160).
 [test_llm_cooldown.sh](test_llm_cooldown.sh) commits through the hook

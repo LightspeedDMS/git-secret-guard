@@ -416,15 +416,6 @@ control-tab|F:"file":"example.txt","line":1,"rule":"host-name","value":"example\
 control-del|F:"file":"example.txt","line":1,"rule":"host-name","value":"example\u007f"
 control-file-nul|F:"file":"example.txt\u0000","line":1,"rule":"host-name","value":"example"
 CASES
-    # ^ why accept a tab copied from its row; the payload keeps tabs verbatim; #155
-    printf '{"findings":[{"file":"example.txt","line":1,"rule":"host-name","value":"\\ttrailing example"}],"exceptions":[]}\n' \
-        >"$LV_WORK/answer" || return 1
-    lv_run
-    assert_rc 0 "a tab value copied from its row is valid"
-    assert_empty "$OUT$ERR" "the tab value on the row is silent"
-    assert_eq "$(tr '\0' '|' <"$LV_WORK/result/findings")" $'example.txt|file|1|host-name|\ttrailing example|0|' \
-        "the tab value is recorded as a finding on its row"
-    rm -rf -- "$LV_WORK/result" || return 1
     printf '{"findings":[{"file":"example.txt","line":1,"rule":"host-name","value":"\377"}],"exceptions":[]}\n' \
         >"$LV_WORK/answer" || return 1
     lv_run

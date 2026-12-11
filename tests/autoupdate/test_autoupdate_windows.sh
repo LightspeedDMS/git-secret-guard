@@ -7,6 +7,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lifecycle.sh"
 # shellcheck source=tests/autoupdate/autoupdate.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/autoupdate.sh"
+AU_TEMPLATE=1
 
 # ^ external only a Windows host has MSYS ownership, icacls and a native git to refuse another account's checkout
 if [ "$TEST_IS_WINDOWS" -ne 1 ]; then FILE_SKIP_REASON="needs a Windows host: MSYS file ownership, icacls and native git (Linux has [ -O ] and the container run)"; fi
@@ -94,13 +95,10 @@ test_update_tells_credential_manager_never_to_prompt() {
 }
 
 # ^ invariant the role follows the owner; [ -O ] says mine for another account under MSYS (probed), the role comes from the ownership check of git
+# ^ see test_an_update_started_from_the_share_replaces_it_and_leaves_no_copy for role=owner on my own checkout
 test_the_role_is_owner_for_my_checkout_and_follower_for_another_accounts_checkout() {
     local other="$SANDBOX/au-extra-other"
     au_setup_with_release || return 1
-    upd
-    assert_rc 0 "update on my own checkout"
-    assert_eq "$(rec role)" owner "my checkout, owned by the running user: role=owner"
-    assert_record updated "" "the owner updated"
     au_release 1.2.0 && au_publish && au_clone other || return 1
     win_chown_other "$other" || skip_test "icacls /setowner was refused: setting another owner needs an elevated prompt"
     if [ -O "$other" ] && [ -O "$other/.git" ]; then
@@ -120,6 +118,7 @@ test_an_update_started_from_the_share_replaces_it_and_leaves_no_copy() {
     au_setup_with_release || return 1
     upd
     assert_rc 0 "update started from the installed share"
+    assert_eq "$(rec role)" owner "my checkout, owned by the running user: role=owner"
     assert_record updated "" "the share was replaced while update was running from it"
     assert_eq "$(<"$LC_DATA/VERSION")" 1.1.0 "the installed copy is the tag's"
     assert_eq "$(find "$LC_STATE" -maxdepth 1 -name 'update-copy.*' | wc -l | tr -d ' ')" 0 "the private copy is gone"

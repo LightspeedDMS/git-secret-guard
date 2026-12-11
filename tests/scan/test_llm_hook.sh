@@ -339,6 +339,27 @@ test_the_answer_contract_blocks_each_malformed_answer_object() {
     done
 }
 
+# ^ invariant a tab value copied from its row = finding; the same tab value off the row = invalid-answer; #155
+test_a_tab_spanning_value_is_a_finding_only_when_it_is_on_the_row() {
+    local left right value want answer="$SANDBOX/answer.json" contract='the LLM answer from claude broke its contract'
+    left="$(new_marker)" right="$(new_marker)"
+    llm_hook_begin || return 1
+    while IFS='|' read -r value want; do
+        value="${value//LEFT/$left}" value="${value//RIGHT/$right}"
+        printf '{"findings":[{"file":"routes.tsv","line":1,"rule":"host-name","value":"%s"}],"exceptions":[]}\n' "$value" \
+            >"$answer" && claude_standin_scenario answer "answer=$answer" && stage_file routes.tsv "$left"$'\t'"$right" || return 1
+        commit_cap tsv
+        assert_rc 1 "a tab value blocks: $want"
+        assert_contains "$ERR" "$want" "the tab value's outcome"
+        if [ "$want" != "$contract" ]; then assert_not_contains "$ERR" "$contract" "a tab value on its row keeps the contract"; fi
+        no_leak "$left"
+        no_leak "$right"
+    done <<'CASES'
+LEFT\tRIGHT|routes.tsv:1  host-name (T1592)  hard-coded; move it to configuration
+RIGHT\tLEFT|the LLM answer from claude broke its contract
+CASES
+}
+
 test_broken_and_logged_out_engines_pass_with_their_fixed_warnings() {
     local mode text
     llm_hook_begin || return 1
@@ -458,15 +479,6 @@ test_a_changed_shipped_prompt_blocks_before_the_cli_runs() {
 }
 
 
-# ^ invariant more than 100 KiB per file makes each added row close a chunk; names use their own final chunk
-llm_hook_large() {
-    local count="$1" i
-    for ((i = 1; i <= count; i++)); do
-        awk 'BEGIN { for (i = 0; i < 11000; i++) printf "0123456789"; print " ordinary" }' >"file-$i.txt" || return 1
-    done
-    gitx add -- .
-}
-
 test_finished_chunks_report_sorted_findings_in_one_report() {
     llm_hook_begin && claude_standin_scenario findings && llm_hook_large 5 || return 1
     local names
@@ -508,60 +520,6 @@ test_deadline_stops_four_jobs_and_names_work_that_never_started() {
     llm_hook_assert_cooldown "$state" timeout 1800 "$before" "$after"
     llm_hook_no_children
 }
-
-llm_hook_no_children() {
-    local file pid
-    for file in "$CLAUDE_STANDIN_LOG"/*.stdin; do
-        [ -f "$file" ] || continue
-        pid="${file##*/}" pid="${pid%.stdin}"
-        llm_hook_assert_pid_stopped "$pid"
-    done
-    assert_empty "$(find "$TEST_WORK_BASE" -maxdepth 1 -name 'git-secret-guard.*' 2>/dev/null)" "the hook work directory is gone"
-}
-
-# ^ invariant signal after four stand-ins save stdin; wait checks Git's status off Windows and the hook's status on Windows
-llm_hook_signal() {
-    local signal="$1" expected="$2" pid target='-' tries rc=0
-    local -a launch=() command=()
-    llm_hook_begin && claude_standin_scenario clean delay=90 && llm_hook_large 5 || return 1
-    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then
-        command=("$TEST_RECORDED_BASH" "$SHARE/hooks/secret-scan")
-        target=''
-    else
-        launch=("$TEST_SETSID")
-        command=("$GIT" commit -qm signal)
-    fi
-    "${launch[@]}" env --default-signal=INT,HUP,TERM -i "${GSG_ENV[@]}" "${EXTRA_ENV[@]}"         "${command[@]}" >"$SANDBOX/.out" 2>"$SANDBOX/.err" &
-    # shellcheck disable=SC2031 # pid of the job started in this shell
-    pid=$!
-    target+="$pid"
-    for ((tries = 0; tries < 200; tries++)); do
-        if [ "$(llm_hook_starts)" -ge 4 ]; then break; fi
-        if ! kill -0 "$pid" 2>/dev/null; then break; fi
-        sleep 0.1
-    done
-    assert_eq "$(llm_hook_starts)" 4 "signal was sent during four active jobs"
-    if ! kill "-$signal" -- "$target" 2>/dev/null; then
-        fail "the test could not signal its process group"
-        kill -TERM -- "$pid" 2>/dev/null || return 1
-    fi
-    for ((tries = 0; tries < 200; tries++)); do
-        if ! kill -0 "$pid" 2>/dev/null && ! compgen -G "$TEST_WORK_BASE/git-secret-guard.*" >/dev/null; then break; fi
-        sleep 0.1
-    done
-    if kill -0 "$pid" 2>/dev/null; then
-        fail "the commit did not end within the signal bound"
-        kill -KILL -- "$target" 2>/dev/null || return 1
-    fi
-    wait "$pid" 2>/dev/null || rc=$?
-    assert_eq "$rc" "$expected" "$signal exit status"
-    llm_hook_no_children
-}
-
-test_ctrl_c_stops_and_reaps_all_four_llm_jobs() { llm_hook_signal INT 130; }
-test_hup_stops_and_reaps_all_four_llm_jobs() { llm_hook_signal HUP 129; }
-test_term_stops_and_reaps_all_four_llm_jobs() { llm_hook_signal TERM 143; }
-
 
 test_a_failure_checking_an_extracted_answer_blocks_the_commit() {
     llm_hook_begin && claude_standin_scenario clean && stage_file app.txt hello || return 1
@@ -800,15 +758,6 @@ test_missing_and_refused_clis_warn_without_dispatch() {
     assert_not_contains "$(<"$state/llm-scan")" 'cooldown.' "no cooldown was saved"
 }
 
-# ^ invariant insert a fixture before the T8 stand-in parses arguments; keep the normal CLI for all other invocations
-llm_hook_wrap_standin() {
-    local standin="$CLAUDE_STANDIN_BIN" wrapper="$SANDBOX/standin-wrapper"
-    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then standin="$CLAUDE_STANDIN_DIR/claude-standin.sh"; fi
-    {
-        head -n 1 "$standin" && cat && tail -n +2 "$standin"
-    } >"$wrapper" && chmod 755 "$wrapper" && mv -f -- "$wrapper" "$standin"
-}
-
 test_a_job_finished_at_the_deadline_break_is_checked() {
     llm_hook_begin && claude_standin_scenario findings && llm_hook_base app.txt before &&
         stage_file app.txt 'endpoint example' || return 1
@@ -848,117 +797,6 @@ SH
     assert_rc 1 "the completed finding blocks at the deadline break"
     assert_contains "$ERR" 'app.txt:1  host-name (T1592)' "completion status was visible on the last tick"
     assert_not_contains "$ERR" 'LLM check skipped' "finished job is not timed out"
-}
-
-llm_hook_assert_pid_stopped() {
-    local pid="$1" state
-    if ! kill -0 "$pid" 2>/dev/null; then return 0; fi
-    if [ "$TEST_IS_WINDOWS" -ne 1 ]; then
-        state="$(ps -o stat= -p "$pid" 2>/dev/null)" || return 0
-        if [[ $state == *Z* ]]; then return 0; fi
-    fi
-    fail "the signaled scan left a process running"
-}
-
-# ^ invariant marker holds worker or supervisor target and the active job PID; both are observed before TERM
-llm_hook_interrupt_at() {
-    local mode="$1" supervisor target child='' tries rc=0
-    local ready="$SANDBOX/phase-ready-$mode"
-    env --default-signal=TERM -i "${GSG_ENV[@]}" "${EXTRA_ENV[@]}" \
-        "$TEST_RECORDED_BASH" "$SHARE/hooks/secret-scan" >"$SANDBOX/.out" 2>"$SANDBOX/.err" &
-    # shellcheck disable=SC2031 # pid of the job started in this shell
-    supervisor=$!
-    for ((tries=0; tries<300; tries++)); do
-        if [ -s "$ready" ] || ! kill -0 "$supervisor" 2>/dev/null; then break; fi
-        sleep 0.1
-    done
-    target="$supervisor"
-    if [ -s "$ready" ]; then
-        if [ "$mode" = launch ]; then
-            read -r target child <"$ready" || return 1
-        else
-            read -r child <"$ready" || return 1
-        fi
-    else
-        fail "the hook never reached the $mode fixture"
-    fi
-    [[ $target =~ ^[1-9][0-9]*$ ]] || return 1
-    if [[ $child =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$child" 2>/dev/null; then
-        fail "the $mode job exited before the signal"
-    fi
-    if ! kill -TERM "$target" 2>/dev/null; then
-        fail "could not send TERM during $mode"
-        kill -TERM "$supervisor" 2>/dev/null || :
-    fi
-    for ((tries=0; tries<200; tries++)); do
-        if ! kill -0 "$supervisor" 2>/dev/null; then break; fi
-        sleep 0.1
-    done
-    if kill -0 "$supervisor" 2>/dev/null; then
-        fail "the interrupted hook exceeded the cleanup bound"
-        kill -KILL "$supervisor" 2>/dev/null || :
-    fi
-    wait "$supervisor" 2>/dev/null || rc=$?
-    assert_eq "$rc" 143 "hook exits for TERM"
-    if [[ $child =~ ^[1-9][0-9]*$ ]]; then llm_hook_assert_pid_stopped "$child"; fi
-    llm_hook_no_children
-}
-
-test_term_during_the_version_probe_cleans_before_writing_state() {
-    llm_hook_begin && claude_standin_scenario clean && stage_file app.txt hello || return 1
-    {
-        printf 'ready=%q\n' "$SANDBOX/phase-ready-version"
-        cat <<'SH'
-if [ "${1:-}" = --version ]; then
-    printf '%s\n' "$$" >"$ready" || exit 1
-    for ((i=0; i<300; i++)); do sleep 0.1; done
-    exit 1
-fi
-SH
-    } | llm_hook_wrap_standin || return 1
-    local settings
-    settings="$(cat <<'SH'
-mv() {
-    if [[ ${!#} == */llm-scan.last ]]; then
-        if [ -d "$work" ]; then
-            builtin printf 'present\n' >"$LLM_TEST_ORDER"
-        else
-            builtin printf 'removed\n' >"$LLM_TEST_ORDER"
-        fi
-    fi
-    command mv "$@"
-}
-SH
-)" && use_stubs "$settings" || return 1
-    set_env "LLM_TEST_ORDER=$SANDBOX/cleanup-order"
-    llm_hook_interrupt_at version
-    assert_eq "$(llm_hook_starts)" 0 "the version interruption prevents dispatch"
-    if [ -f "$SANDBOX/cleanup-order" ]; then
-        assert_eq "$(<"$SANDBOX/cleanup-order")" removed "work directory removed before the stopped outcome write"
-    else
-        fail "the stopped outcome never reached the state writer"
-    fi
-}
-
-test_term_during_a_slow_launch_reaps_the_job_after_pid_handoff() {
-    llm_hook_begin && claude_standin_scenario clean delay=90 && stage_file app.txt hello || return 1
-    local settings
-    settings="$(cat <<'SH'
-printf() {
-    if [[ ${1:-} == -v && ${2:-} == LLM_RUN_PID && ${FUNCNAME[2]:-} == llm_run_spawn && ${FUNCNAME[4]:-} == llm_scan_start_chunk ]]; then
-        local tick
-        builtin printf '%s %s\n' "$BASHPID" "$4" >"$LLM_TEST_READY" || return 1
-        for ((tick=0; tick<100; tick++)); do
-            if [ "$LLM_SCAN_LAUNCH_SIGNAL" != 0 ]; then break; fi
-            command sleep 0.1
-        done
-    fi
-    builtin printf "$@"
-}
-SH
-)" && use_stubs "$settings" || return 1
-    set_env "LLM_TEST_READY=$SANDBOX/phase-ready-launch"
-    llm_hook_interrupt_at launch
 }
 
 run_file_tests

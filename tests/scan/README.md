@@ -29,15 +29,21 @@ C2 filters over a sandboxed Git payload, and report masking.
 
 [test_llm_hook.sh](test_llm_hook.sh) drives `git commit` with the Claude and scanner stand-ins. The shared harness disables
 the LLM check in both the hook sandbox and the installed lifecycle state fixture. This file enables it and exercises findings, answer failures, context withholding,
-the HEAD allow-file order, the deadline after the primary verdict, and signal cleanup. Installed-hook cases cover the
+the HEAD allow-file order, and the deadline after the primary verdict. Installed-hook cases cover the
 first-use notice and the cooldown across commits. Direct context tests check the withholding list at the deadline and the
-failed private scope after a scanner hit without a readable row. [test_llm_cooldown.sh](test_llm_cooldown.sh) commits through the hook
+failed private scope after a scanner hit without a readable row. [test_llm_hook_signals.sh](test_llm_hook_signals.sh) holds the
+signal cleanup cases (INT, HUP and TERM during four jobs, TERM during the version probe and during a slow launch). Each one points the
+hook's `TMPDIR` at its own folder under the sandbox `HOME` (`llm_hook_own_base`) and checks only that folder for a leftover work dir.
+A test whose hook outlives its bound still fails, and stops the hook's whole process tree, worker included (`llm_hook_give_up`: a `ps`
+walk off Windows, `proc_windows_tree` plus `taskkill` on Windows), and removes only its own leftover, so the next test starts clean (#160).
+[test_llm_cooldown.sh](test_llm_cooldown.sh) commits through the hook
 too: a refused connection (stand-in mode `connection-failed`) starts the 5-minute network cooldown and the next commit starts no CLI,
 a cooldown ending on another day shows its date, and a repository with `gsg.llmScan false` (as install's self-checks set it) claims no
 notice and starts no cooldown. [test_llm_block_output.sh](test_llm_block_output.sh) pins the lines of a commit the LLM check blocks
 (#140): the pass line first, the header, the indented rows and count line, the "What to do" list, the bypass line last, terminal icons
-only through the `ui_*` helpers, and no value or model text. The three files load `llm_hook_helpers.sh` (owned here: the hook sandbox
-with the stand-in, the base commit, CLI start counts, the cooldown assertion and the expected `retrying after` time).
+only through the `ui_*` helpers, and no value or model text. The four files load `llm_hook_helpers.sh` (owned here: the hook sandbox
+with the stand-in, the base commit, CLI start counts, the cooldown assertion, the expected `retrying after` time, the large-file chunk
+fixture, the stand-in wrapper and the check that no stand-in and no work dir is left).
 
 ## The `claude` stand-in
 

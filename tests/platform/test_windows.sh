@@ -456,6 +456,33 @@ test_stopping_a_worker_on_windows_without_descendants_runs_no_taskkill() {
     assert_contains "$(<"$SANDBOX/trap.out")" trap-ran "the worker's TERM trap ran"
 }
 
+# ^ invariant a child the table shows as Z past the reap bound is never waited for; a gone child is reaped as before; #160
+test_a_windows_reap_leaves_a_lasting_zombie_and_reaps_a_gone_child() {
+    local t="$SANDBOX/reaptable" seconds
+    rm -rf -- "$t" && mkdir -p -- "$t" || return 1
+    win 'sleep 30 & held=$!
+        mkdir -p "$1/$held" && printf "%s (bash) Z 1 1 1\n" "$held" >"$1/$held/stat" || exit 1
+        GSG_PROC_REAP_TICKS=5 start=$SECONDS
+        proc_reap "$held" "$1"
+        echo "zombie rc=$? seconds=$((SECONDS - start))"
+        if kill -0 "$held" 2>/dev/null; then echo held-alive; fi
+        kill "$held" 2>/dev/null; wait "$held" 2>/dev/null
+        (exit 7) & gone=$!
+        proc_reap "$gone" "$1"
+        echo "gone rc=$?"
+        if [ -e "/proc/$gone" ]; then echo gone-entry; fi
+        (exit 3) & real=$!
+        proc_reap "$real"
+        echo "real rc=$?"' "$t"
+    assert_contains "$OUT" "zombie rc=1" "a lasting zombie is left after the bound"
+    assert_contains "$OUT" held-alive "the lasting zombie was never waited for"
+    seconds="${OUT#*seconds=}" seconds="${seconds%%$'\n'*}"
+    [[ $seconds =~ ^[0-9]+$ ]] && [ "$seconds" -le 2 ] || fail "the reap ended within its bound: [$seconds]"
+    assert_contains "$OUT" "gone rc=0" "a child without a table entry is reaped"
+    assert_not_contains "$OUT" gone-entry "the reaped child left no zombie entry"
+    assert_contains "$OUT" "real rc=0" "an exited child in the real table is reaped"
+}
+
 PING_IMAGE=""
 # ^ why a sandbox-unique copy of PING.EXE, not PING.EXE; tasklist counts machine-wide, other tests start ping
 ping_count() {

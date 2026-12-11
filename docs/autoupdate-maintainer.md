@@ -153,7 +153,7 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   before use (`test_an_ssh_keygen_printing_an_empty_or_malformed_key_line_is_unusable`).
   **No timeout binary:** `install_release_key_run` starts the call under `set -m` and its poll ends it through
   `install_release_key_kill_group` = `proc_wait_groups 0 <pid> <pid>` of `lib/core/proc.sh` (a group KILL; on Windows the
-  `proc_windows_tree` walk and `taskkill /T /F` with `INSTALL_TASKKILL_BIN`), and `install_release_key_run` sources
+  `proc_windows_tree` walk and `taskkill /T /F` with `INSTALL_TASKKILL_BIN`, then a reap bounded to 2 s by `proc_reap`, #160), and `install_release_key_run` sources
   `lib/core/proc.sh` only when it reaches that poll, never at CLI start, so `status` still names a missing or unreadable `proc.sh`
   (`test_the_installed_cli_reports_every_missing_file_the_hook_reads`)
   (`test_without_a_timeout_binary_the_poll_ends_the_verifier_under_git_too`, zombie-aware). A plain install reads the state for

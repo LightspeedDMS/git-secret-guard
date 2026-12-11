@@ -337,7 +337,8 @@ usable result. Exit 1 means an invalid answer. Exit 2 means an internal error an
 diagnostic phrase. The checker writes no terminal output. It caps the original answer at 1 MiB and compares jq's raw stream
 events with a stream rebuilt from the parsed object to catch repeated decoded keys. Line numbers use decimal integer tokens
 within jq's exact integer range. Each citation must match a plus row in the named chunk, including chunks from a
-combined merge diff. See [LLM answer checker rarities](rarities.md#llm-answer-checker-a-control-character-in-a-model-value) and
+combined merge diff, and its value must occur in that row byte for byte. A value may hold a tab, which the wire text keeps
+(#155); any other ASCII control character, DEL or U+0080–U+009F makes the answer invalid. See [LLM answer checker rarities](rarities.md#llm-answer-checker-a-control-character-in-a-model-value) and
 [new-name literal rarities](rarities.md#llm-answer-checker-a-literal-in-a-quoted-new-name) for wire text edge cases.
 
 - `findings` holds six NUL-terminated fields per surviving candidate in arbitrary order. They are raw path, kind (`file` or

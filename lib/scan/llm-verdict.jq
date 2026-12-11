@@ -8,7 +8,8 @@ def candidate($rules):
     (.file | type == "string" and length > 0 and (test("[\u0000-\u001f\u007f]") | not))
     and (.line | integer and . > 0)
     and (.rule as $rule | ($rule | type == "string") and ($rules | index($rule) != null))
-    and (.value | type == "string" and length > 0 and (test("[\u0000-\u001f\u007f-\u009f]") | not));
+    # ^ coupled a value may hold a tab = lib/scan/llm-payload.awk:wire keeps tab verbatim; #155
+    and (.value | type == "string" and length > 0 and (test("[\u0000-\u0008\u000a-\u001f\u007f-\u009f]") | not));
 
 def answer($rules):
     fields(["exceptions", "findings"])

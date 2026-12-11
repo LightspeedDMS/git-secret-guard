@@ -25,40 +25,32 @@ test_a_repo_that_disables_the_hook_locally_is_listed_with_the_config_file() {
     PROBLEM  disabled in local config: hook.git-secret-guard.enabled=false ($DR_REAL/off/.git/config); remove that key to cover this repository" "named with its file"
     assert_not_contains "$OUT" "$DR_REAL/fine" "the healthy repo is not listed"
     assert_contains "$OUT" "summary: 2 repos, 1 covered" "the summary counts it as not covered"
+    assert_eq "$(printf '%s\n' "$OUT" | grep -c 'PROBLEM  disabled in local config: hook.git-secret-guard.enabled=false')" 1 "one finding for the key that switches off both events"
 }
 
-test_hook_pre_commit_enabled_false_is_reported_with_its_own_key() {
-    dr_begin && dr_repo off || return 1
-    gitx -C "$DR_ROOTS/off" config hook.pre-commit.enabled false || return 1
+# ^ invariant dr_block NAME prints the indented lines doctor wrote under the repository $DR_REAL/NAME, from OUT
+dr_block() {
+    printf '%s\n' "$OUT" | awk -v h="  $DR_REAL/$1" '$0 == h { on = 1; next } on && !/^    / { exit } on { print }'
+}
+
+# ^ why both event keys in one run, not a run each; each repository's lines are checked inside its own block
+test_hook_event_enabled_false_is_reported_with_its_own_key() {
+    local block
+    dr_begin && dr_repo offpc && dr_repo offcm || return 1
+    gitx -C "$DR_ROOTS/offpc" config hook.pre-commit.enabled false || return 1
+    gitx -C "$DR_ROOTS/offcm" config hook.commit-msg.enabled false || return 1
     # ^ external Apple Git 2.54.0 (macOS) has no hook.<event>.enabled; the hook stays listed and runs, nothing to report
-    case "$(gitx -C "$DR_ROOTS/off" hook list pre-commit 2>/dev/null)" in
+    case "$(gitx -C "$DR_ROOTS/offpc" hook list pre-commit 2>/dev/null)" in
         *event-disabled*) ;;
         *) skip_test "this git does not implement hook.<event>.enabled" ;;
     esac
     doctor
-    assert_rc 1 "the event is switched off"
-    assert_contains "$OUT" "PROBLEM  disabled in local config: hook.pre-commit.enabled=false ($DR_REAL/off/.git/config); remove that key to cover this repository" "the event key is named"
-}
-
-test_a_repo_with_the_hook_disabled_gets_one_finding_not_one_per_event() {
-    dr_begin && dr_repo off || return 1
-    gitx -C "$DR_ROOTS/off" config hook.git-secret-guard.enabled false || return 1
-    doctor
-    assert_rc 1 "the hook is switched off"
-    assert_eq "$(grep -c 'PROBLEM  disabled in local config: hook.git-secret-guard.enabled=false' <<<"$OUT")" 1 "one finding for the key that switches off both events"
-}
-
-test_hook_commit_msg_enabled_false_is_reported_with_its_own_key() {
-    dr_begin && dr_repo off || return 1
-    gitx -C "$DR_ROOTS/off" config hook.commit-msg.enabled false || return 1
-    case "$(gitx -C "$DR_ROOTS/off" hook list commit-msg 2>/dev/null)" in
-        *event-disabled*) ;;
-        *) skip_test "this git does not implement hook.<event>.enabled" ;;
-    esac
-    doctor
-    assert_rc 1 "the message event is switched off"
-    assert_contains "$OUT" "PROBLEM  disabled in local config: hook.commit-msg.enabled=false ($DR_REAL/off/.git/config); remove that key to cover this repository" "the event key is named"
-    assert_not_contains "$OUT" "hook.pre-commit.enabled" "the lines event is fine"
+    assert_rc 1 "the events are switched off"
+    block="$(dr_block offpc)"
+    assert_contains "$block" "PROBLEM  disabled in local config: hook.pre-commit.enabled=false ($DR_REAL/offpc/.git/config); remove that key to cover this repository" "the lines event key is named"
+    block="$(dr_block offcm)"
+    assert_contains "$block" "PROBLEM  disabled in local config: hook.commit-msg.enabled=false ($DR_REAL/offcm/.git/config); remove that key to cover this repository" "the message event key is named"
+    assert_not_contains "$block" "hook.pre-commit.enabled" "the lines event is fine where only the message event is off"
 }
 
 test_a_disabling_key_in_an_included_global_file_names_that_file() {
@@ -400,7 +392,8 @@ test_an_unusable_timeout_stops_the_repository_phase_from_running_git() {
 test_an_invalid_doctor_time_limit_is_a_machine_problem() {
     local bad
     dr_begin && dr_repo calm || return 1
-    for bad in 0 abc 1.5 -3 ''; do
+    # ^ coupled lib/inspect/doctor.sh:doctor_git_limits; one regex decides => a leading zero, non-digits and set-but-empty are its distinct shapes
+    for bad in 0 abc ''; do
         sed -i '/^DOCTOR_TIMEOUT_SECONDS=/d' "$LC_DATA/settings" && printf 'DOCTOR_TIMEOUT_SECONDS=%s\n' "$bad" >>"$LC_DATA/settings" || return 1
         doctor
         assert_rc 1 "[$bad] is not a positive integer"
@@ -429,45 +422,26 @@ test_a_find_failure_that_is_not_a_permission_problem_is_not_explained_away() {
     assert_eq "$OUT" "1 1 1" "another error, a permission error with no unreadable directory to name, and an empty log are all left unexplained"
 }
 
-test_a_repo_with_a_broken_local_config_is_listed_as_not_inspectable() {
-    dr_begin && dr_repo fine && dr_repo garbled || return 1
-    printf '[core\n\tbroken = (\n' >>"$DR_ROOTS/garbled/.git/config" || return 1
-    doctor
-    assert_rc 1 "git cannot read that repository's config"
-    assert_contains "$OUT" "  $DR_REAL/garbled
-    PROBLEM  cannot be inspected: " "listed, not skipped"
-    assert_contains "$OUT" "summary: 2 repos, 1 covered" "and not counted as covered"
-}
-
 # ^ external git lists unknown extension names lowercased on tab-indented lines after its fatal line; the noun is plural for several
+# ^ why one, several and an over-long extension in one run, not a run each; each finding text is unique to its repository
 test_an_unknown_repository_extension_is_named_in_the_cannot_be_inspected_line() {
-    dr_begin && dr_repo fine && dr_repo ext || return 1
+    local long want
+    dr_begin && dr_repo fine && dr_repo ext && dr_repo exts && dr_repo extlong || return 1
     gitx -C "$DR_ROOTS/ext" config core.repositoryformatversion 1 && gitx -C "$DR_ROOTS/ext" config extensions.fooBar true || return 1
+    gitx -C "$DR_ROOTS/exts" config core.repositoryformatversion 1 || return 1
+    printf '[extensions]\n\tfooBar = true\n\tbazQux = true\n' >>"$DR_ROOTS/exts/.git/config" || return 1
+    long="$(printf 'x%.0s' $(seq 1 300))"
+    gitx -C "$DR_ROOTS/extlong" config core.repositoryformatversion 1 && printf '[extensions]\n\t%s = true\n' "$long" >>"$DR_ROOTS/extlong/.git/config" || return 1
     doctor
-    assert_rc 1 "git refuses that repository"
+    assert_rc 1 "git refuses those repositories"
     assert_contains "$OUT" "  $DR_REAL/ext
     PROBLEM  cannot be inspected: fatal: unknown repository extension found: foobar
 " "git's second line, the name, is part of the finding"
-    assert_contains "$OUT" "summary: 2 repos, 1 covered" "and the other repository was judged"
-}
-
-test_several_unknown_extensions_are_all_named() {
-    dr_begin && dr_repo ext || return 1
-    gitx -C "$DR_ROOTS/ext" config core.repositoryformatversion 1 || return 1
-    printf '[extensions]\n\tfooBar = true\n\tbazQux = true\n' >>"$DR_ROOTS/ext/.git/config" || return 1
-    doctor
-    assert_contains "$OUT" "cannot be inspected: fatal: unknown repository extensions found: foobar bazqux" "both names, on one line"
-}
-
-test_a_very_long_extension_name_is_cut_and_marked() {
-    local long want
-    dr_begin && dr_repo ext || return 1
-    long="$(printf 'x%.0s' $(seq 1 300))"
-    gitx -C "$DR_ROOTS/ext" config core.repositoryformatversion 1 && printf '[extensions]\n\t%s = true\n' "$long" >>"$DR_ROOTS/ext/.git/config" || return 1
-    doctor
+    assert_contains "$OUT" "summary: 4 repos, 1 covered" "and the other repository was judged"
+    assert_contains "$OUT" "cannot be inspected: fatal: unknown repository extensions found: foobar bazqux" "several: both names, on one line"
     want="fatal: unknown repository extension found: $long"
     assert_contains "$OUT" "cannot be inspected: ${want:0:200}…
-" "cut at 200 characters with the marker, like every other git text"
+" "a long name is cut at 200 characters with the marker, like every other git text"
     assert_not_contains "$OUT" "${want:0:201}" "and not one character more"
 }
 

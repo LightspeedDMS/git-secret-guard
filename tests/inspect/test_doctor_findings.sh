@@ -125,18 +125,16 @@ test_recheck_drops_what_was_fixed_and_keeps_what_is_not() {
 }
 
 # ^ why one broken repository copied, not 55 made with git; the disabled key travels in the copied .git/config and only the doctor runs git per repository
-test_a_full_run_and_a_recheck_have_no_count_limit() {
+test_a_full_run_has_no_count_limit() {
     local i n
     dr_begin && dr_repo r1 && dr_disable r1 || return 1
     for i in $(seq 2 "$MANY_REPOS"); do cp -a -- "$DR_ROOTS/r1" "$DR_ROOTS/r$i" || return 1; done
     doctor
     assert_rc 1 "many broken repositories"
+    n="$(printf '%s\n' "$OUT" | grep -c 'PROBLEM  disabled in local config')"
+    assert_eq "$n" "$MANY_REPOS" "every one of them was checked and printed"
     assert_eq "$(rec_body | wc -l | tr -d ' ')" "$MANY_REPOS" "all of them recorded"
-    recheck
-    assert_rc 1 "still broken"
-    n="$(grep -c 'PROBLEM  disabled in local config' <<<"$OUT")"
-    assert_eq "$n" "$MANY_REPOS" "every one of them was re-checked and printed"
-    assert_eq "$(rec_body | wc -l | tr -d ' ')" "$MANY_REPOS" "and every one is still recorded"
+    # ^ see test:test_recheck_has_no_count_limit; the recheck side walks 57 recorded entries through the same loop, no second pass over 55 repositories here
 }
 
 # ^ why recorded paths gone from disk, not repositories made with git; a recheck visits every recorded path with no cap and a gone one costs no git

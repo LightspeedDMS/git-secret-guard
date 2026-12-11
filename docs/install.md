@@ -677,9 +677,9 @@ repository, so only an absolute value gives a reliable answer.
   names in `GSG_HOOK_FILES`; `status_hook_files` walks those same arrays, so there is no second list. The hook's own `for` loop took its list from
   the array, pinned by `test_the_hook_loads_exactly_the_libraries_in_the_shared_list` (each listed library moved away in turn makes the real
   commit say `cannot load <path>`; every library not listed moved away at once does not) and `test_the_hook_blocks_when_a_file_it_reads_is_missing`
-  (the five files). `test_status_exits_1_and_names_each_file_the_hook_reads_when_it_is_missing` loops the same lists through `status`;
-  `test_status_flags_an_unreadable_file_a_directory_and_a_dangling_link_in_place_of_a_library` (skipped as root and on Windows) and
-  `test_status_prints_one_line_per_damaged_file_and_still_exits_1` cover the other shapes. A new library the hook sources must be added to the
+  (the five files). `test_status_exits_1_and_names_each_file_the_hook_reads_when_it_is_missing` moves every file of the same lists away in one
+  `status` run and expects one line per file; `test_status_flags_an_unreadable_file_a_directory_and_a_dangling_link_in_place_of_a_library`
+  (skipped as root and on Windows) covers the other shapes. A new library the hook sources must be added to the
   array or the first test fails. `test_the_hook_blocks_on_its_own_when_the_library_list_is_empty_or_unset` pins the hook's own block for a list that
   is unset, `()` or `("")`; `test_status_exits_1_when_the_hook_library_list_is_empty_or_unset` pins the `status` side with the installed CLI (and
   that the checkout CLI does not see it). `test_status_on_macos_runs_the_recorded_bash_with_stdin_closed` gives status an open pipe on stdin and a recorded bash

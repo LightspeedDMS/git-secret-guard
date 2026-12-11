@@ -318,42 +318,35 @@ test_a_state_entry_for_gitleaks_is_an_unknown_tool_like_any_other_name() {
 }
 
 test_the_state_records_are_checked_for_validity_unfinished_placements_and_missing_originals() {
-    local h1 h2 aside
+    local h1 h2 aside longname installed
     dr_begin || return 1
     h1="$(printf '%064d' 1)" h2="$(printf '%064d' 2)" aside="betterleaks.gsg-replaced-20261031T101500Z"
+    longname="$(printf 'z%.0s' $(seq 1 100))"
+    installed="$(grep '^tools_installed_by_us=' "$LC_STATE/state")" || return 1
     doctor
     assert_contains "$OUT" "  ok       state records: 2 placed hash(es), 0 original(s) moved aside" "a fresh install is consistent"
 
-    sed -i "s#^tools_placed=.*#tools_placed=betterleaks:xyz git:$h1 trufflehog:$h1#" "$LC_STATE/state" || return 1
+    # ^ coupled lib/inspect/doctor.sh:doctor_check_state_records; every word of every key is judged => all bad entries share one run
+    sed -i -e "s#^tools_placed=.*#tools_placed=betterleaks:xyz git:$h1 trufflehog:$h1#" \
+        -e "s#^tools_installed_by_us=.*#tools_installed_by_us=trufflehog ../escape $longname#" \
+        -e "s#^tools_replaced=.*#tools_replaced=$aside:$h1 ../x:$h1#" "$LC_STATE/state" || return 1
     doctor
-    assert_rc 1 "invalid placed entries"
+    assert_rc 1 "invalid placed, installed and replaced entries"
     assert_contains "$OUT" "  PROBLEM  state: tools_placed entry [betterleaks:xyz] is invalid (want <tool>:<sha256>)" "bad hash"
     assert_contains "$OUT" "  PROBLEM  state: tools_placed entry [git:$h1] is invalid (want <tool>:<sha256>)" "unknown tool"
+    assert_contains "$OUT" "  PROBLEM  state: tools_installed_by_us names [../escape], not a tool install manages" "unknown tool"
+    assert_contains "$OUT" "  PROBLEM  state: tools_installed_by_us names [${longname:0:80}…], not a tool install manages" "a long entry is cut at 80 characters and marked"
+    assert_not_contains "$OUT" "${longname:0:81}" "and nothing past the cut (81 z in a row would mean no cut)"
+    assert_contains "$OUT" "  PROBLEM  state: tools_replaced entry [../x:$h1] is invalid" "bad aside name"
+    assert_contains "$OUT" "  WARNING  state: tools_replaced records $aside but $LC_BIN/$aside is missing; a rerun of install drops a record of a move that never happened, otherwise your original cannot be restored" "a valid entry whose file is gone"
 
-    sed -i "s#^tools_placed=.*#tools_placed=betterleaks:$h1 betterleaks:$h2 betterleaks:$h2 trufflehog:$h1#" "$LC_STATE/state" || return 1
+    sed -i -e "s#^tools_placed=.*#tools_placed=betterleaks:$h1 betterleaks:$h2 betterleaks:$h2 trufflehog:$h1#" \
+        -e "s#^tools_installed_by_us=.*#$installed#" -e "s#^tools_replaced=.*#tools_replaced=$aside:$h1#" "$LC_STATE/state" || return 1
+    printf 'mine\n' >"$LC_BIN/$aside" || return 1
     doctor
     assert_rc 0 "an unfinished placement is a warning"
     assert_contains "$OUT" "  WARNING  state: tools_placed holds 2 hashes for betterleaks, an install did not finish placing it; run git-secret-guard install again" "two different hashes, the repeat is not counted"
     assert_not_contains "$OUT" "for trufflehog" "one hash is fine"
-
-    sed -i "s#^tools_installed_by_us=.*#tools_installed_by_us=trufflehog ../escape#" "$LC_STATE/state" || return 1
-    doctor
-    assert_rc 1 "a name that is not a tool"
-    assert_contains "$OUT" "  PROBLEM  state: tools_installed_by_us names [../escape], not a tool install manages" "unknown tool"
-    longname="$(printf 'z%.0s' $(seq 1 100))"
-    sed -i "s#^tools_installed_by_us=.*#tools_installed_by_us=$longname#" "$LC_STATE/state" || return 1
-    doctor
-    assert_contains "$OUT" "  PROBLEM  state: tools_installed_by_us names [${longname:0:80}…], not a tool install manages" "a long entry is cut at 80 characters and marked"
-    assert_not_contains "$OUT" "${longname:0:81}" "and nothing past the cut (81 z in a row would mean no cut)"
-    sed -i "s#^tools_installed_by_us=.*#tools_installed_by_us=trufflehog ../escape#" "$LC_STATE/state" || return 1
-
-    sed -i "s#^tools_replaced=.*#tools_replaced=$aside:$h1 ../x:$h1#" "$LC_STATE/state" || return 1
-    doctor
-    assert_rc 1 "an invalid replaced entry"
-    assert_contains "$OUT" "  PROBLEM  state: tools_replaced entry [../x:$h1] is invalid" "bad aside name"
-    assert_contains "$OUT" "  WARNING  state: tools_replaced records $aside but $LC_BIN/$aside is missing; a rerun of install drops a record of a move that never happened, otherwise your original cannot be restored" "a valid entry whose file is gone"
-    printf 'mine\n' >"$LC_BIN/$aside" || return 1
-    doctor
     assert_not_contains "$OUT" "is missing; a rerun" "present once the file is there"
 }
 

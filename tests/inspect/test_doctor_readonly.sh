@@ -11,17 +11,20 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/doctor.sh"
 # ^ invariant the findings record and its lock are doctor's one write and are left out; the state dir entry is listed without its mtime
 snapshot() {
     (
+        # ^ perf one pipe of batched stat and sha256sum, not 2 processes per entry (700 s on Windows); a scratch file in SANDBOX => its root mtime changes
+        set -o pipefail
         cd -- "$SANDBOX" || exit 1
-        find . \( -path ./tmp -o -path './.*' -o -path ./xdg/state/git-secret-guard/findings -o -path ./xdg/state/git-secret-guard/findings.lock \) -prune -o -print0 | LC_ALL=C sort -z \
-            | while IFS= read -r -d '' p; do
-                if [ "$p" = ./xdg/state/git-secret-guard ]; then
-                    stat -c '%n %F %a' -- "$p"
-                elif [ -f "$p" ] && [ ! -L "$p" ]; then
-                    printf '%s %s %s\n' "$(stat -c '%n %a %s %Y' -- "$p")" "$(sha256sum -- "$p" | cut -d' ' -f1)" f
-                else
-                    stat -c '%n %F %a %Y' -- "$p"
-                fi
-            done
+        {
+            find . \( -path ./tmp -o -path './.*' -o -path ./xdg/state/git-secret-guard/findings -o -path ./xdg/state/git-secret-guard/findings.lock \) -prune -o -type f -print0 |
+                xargs -0 sha256sum -- || exit 1
+            printf '#stat\n'
+            find . \( -path ./tmp -o -path './.*' -o -path ./xdg/state/git-secret-guard/findings -o -path ./xdg/state/git-secret-guard/findings.lock \) -prune -o -print0 |
+                LC_ALL=C sort -z | xargs -0 stat --printf '%n\t%F\t%a\t%s\t%Y\n' -- || exit 1
+        } | awk -F '\t' '!st && $0 == "#stat" { st = 1; next }
+            !st { sha[substr($0, 67)] = substr($0, 1, 64); next }
+            $1 == "./xdg/state/git-secret-guard" { print $1, $2, $3; next }
+            $2 ~ /^regular/ { print $1, $3, $4, $5, sha[$1], "f"; next }
+            { print $1, $2, $3, $5 }'
     )
 }
 
@@ -59,9 +62,24 @@ mess() {
     printf 'x\n' >"$SANDBOX/xdg/state/git-secret-guard/hooks-path-backup-20260101T000000Z.leftover.tar.gz" || return 1
 }
 
+# ^ invariant no_leak of every value doctor could echo; args = the mess marker, an environment marker, a fake key in a file; plus the probe secret
+dr_no_leaks() {
+    no_leak "$1"
+    no_leak "$2"
+    no_leak "$3"
+    no_leak "$(probe_secret)"
+    assert_not_contains "$OUT$ERR" "GSG_TEST_ENV_MARKER" "not even the variable names"
+}
+
+# ^ why the leak checks ride on this run, not a second mess; building the sandbox is the costly part
 test_doctor_changes_nothing_on_a_sandbox_full_of_problems() {
-    local before after entries
-    mess "$(new_marker)" && rm -- "$LC_STATE/llm-scan" || return 1
+    local before after entries marker env_marker key
+    marker="$(new_marker)"
+    env_marker="ENVMARKER$$$RANDOM"
+    mess "$marker" && rm -- "$LC_STATE/llm-scan" || return 1
+    key="$(fake_aws_key)"
+    printf 'secret = %s\n' "$key" >"$DR_ROOTS/ok/leak.txt" || return 1
+    set_env GSG_TEST_ENV_MARKER="$env_marker" GSG_TEST_API_TOKEN="$env_marker-token"
     before="$(snapshot)" || return 1
     # ^ hazard a pipe, not <<<; Git for Windows bash hangs on a here-string or here-doc of 64 KiB + 1 to 128 bytes, about this snapshot's size
     entries="$(printf '%s\n' "$before" | wc -l)" || return 1
@@ -72,34 +90,20 @@ test_doctor_changes_nothing_on_a_sandbox_full_of_problems() {
     assert_contains "$OUT" "repos with findings:" "doctor really worked through the repos"
     assert_contains "$OUT" "summary: 9 repos, " "all of them, the worktree included once; the stray .git git calls no repository is not counted"
     assert_contains "$OUT" "WARNING  .secret-scan-ignore line 1 (pattern '**')" "the catch-all path ran"
+    dr_no_leaks "$marker" "$env_marker" "$key"
     after="$(snapshot)" || return 1
     assert_eq "$after" "$before" "no file, directory, config, state or share entry was created, changed or touched"
     assert_empty "$(find "$SANDBOX/tmp" -mindepth 1)" "and doctor removed its own temp dir"
     doctor
+    dr_no_leaks "$marker" "$env_marker" "$key"
     assert_eq "$(snapshot)" "$before" "also after a second run"
     # ^ see #104; allowed_signers is the release key install recorded, there before doctor ran
     assert_eq "$(find "$LC_STATE" -mindepth 1 -maxdepth 1 | sed 's#.*/##' | LC_ALL=C sort | grep -v '^hooks-path-backup' | tr '\n' ' ')" "allowed_signers findings state " "the findings record is the only new entry in the state dir, and no lock or temp file stays"
     gsg doctor --recheck
     assert_rc 1 "the recorded problems remain"
+    dr_no_leaks "$marker" "$env_marker" "$key"
     assert_eq "$(snapshot)" "$before" "doctor --recheck changes nothing either"
     assert_empty "$(find "$SANDBOX/tmp" -mindepth 1)" "and removed its own temp dir"
-}
-
-test_doctor_never_prints_file_contents_secrets_or_the_environment() {
-    local marker env_marker key
-    marker="$(new_marker)"
-    env_marker="ENVMARKER$$$RANDOM"
-    mess "$marker" || return 1
-    key="$(fake_aws_key)"
-    printf 'secret = %s\n' "$key" >"$DR_ROOTS/ok/leak.txt" || return 1
-    set_env GSG_TEST_ENV_MARKER="$env_marker" GSG_TEST_API_TOKEN="$env_marker-token"
-    doctor
-    assert_rc 1 "a run with many findings"
-    no_leak "$marker"
-    no_leak "$env_marker"
-    no_leak "$key"
-    no_leak "$(probe_secret)"
-    assert_not_contains "$OUT$ERR" "GSG_TEST_ENV_MARKER" "not even the variable names"
 }
 
 # ^ invariant a marker file proves git ran a script => doctor executed repository-configured code

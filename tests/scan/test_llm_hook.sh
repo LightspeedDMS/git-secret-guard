@@ -189,7 +189,6 @@ test_utf8_commit_locales_preserve_payload_bytes() {
     if [ "$exercised" -eq 0 ]; then skip_test "neither C.UTF-8 nor en_US.UTF-8 is available"; fi
 }
 
-# ^ invariant advancing the shell clock during the primary wait exercises the deadline origin without a wall-clock delay
 test_context_deadline_marks_all_unchecked_paths_as_withheld() {
     # shellcheck source=lib/scan/llm-payload.sh
     source "$SHARE/lib/scan/llm-payload.sh" || return 1

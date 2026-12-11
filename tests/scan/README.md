@@ -29,7 +29,7 @@ C2 filters over a sandboxed Git payload, and report masking.
 
 [test_llm_hook.sh](test_llm_hook.sh) drives `git commit` with the Claude and scanner stand-ins. The shared harness disables
 the LLM check in both the hook sandbox and the installed lifecycle state fixture. This file enables it and exercises findings, answer failures, context withholding,
-the HEAD allow-file order, and the deadline after the primary verdict. Installed-hook cases cover the
+the HEAD allow-file order, and the dispatch deadline. Installed-hook cases cover the
 first-use notice and the cooldown across commits. Direct context tests check the withholding list at the deadline and the
 failed private scope after a scanner hit without a readable row. [test_llm_hook_signals.sh](test_llm_hook_signals.sh) holds the
 signal cleanup cases (INT, HUP and TERM during four jobs, TERM during the version probe and during a slow launch). Each one points the
@@ -45,7 +45,8 @@ only through the `ui_*` helpers, and no value or model text. [test_trufflehog_de
 [TruffleHog at commit-msg](../../docs/scan.md#trufflehog-at-commit-msg) (#161): the `git hook list commit-msg` outcomes, the
 TruffleHog scan before any LLM dispatch, the dispatch deadline and a context scan that cannot start. The deferred pass line is in
 `test_message.sh`, no context scan without a CLI in `test_llm_hook.sh`, and the real-scanner side (a TruffleHog-only line in a plain
-commit and in a merge resolution) in `test_message_real.sh`. The four files load `llm_hook_helpers.sh` (owned here: the hook sandbox
+commit and in a merge resolution) in `test_message_real.sh`. `test_llm_hook.sh`, `test_llm_hook_signals.sh`, `test_llm_cooldown.sh`,
+`test_llm_block_output.sh` and `test_trufflehog_deferral.sh` load `llm_hook_helpers.sh` (owned here: the hook sandbox
 with the stand-in, the base commit, CLI start counts, the cooldown assertion, the expected `retrying after` time, the large-file chunk
 fixture, the stand-in wrapper and the check that no stand-in and no work dir is left).
 

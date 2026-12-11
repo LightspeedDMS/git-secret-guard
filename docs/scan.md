@@ -885,7 +885,13 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   when the child dies, so no false "git write-tree failed" line and no next child), then every descendant is taskkilled (`proc_windows_tree`), and
   `proc_stop_group` takes the whole tree, worker included, only after the same 15 s the worker is given on Linux
   (`test_stopping_a_worker_on_windows_waits_for_a_slow_cleanup_before_any_force_kill`). Without a Windows pid for the worker nothing is taskkilled (it could not be told from its
-  descendants). A worker status above 128 keeps the group, so the exit trap stops what a SIGKILLed worker left running; its work dir stays, a KILL
+  descendants). **Every Windows reap is bounded** (`proc_reap`, #160). The MSYS runtime can lose a child's exit, which leaves the child a
+  zombie (`/proc/<pid>/stat` state `Z`), and a bare `wait` on it blocked the worker's cleanup for minutes (about 1 run in 70 of
+  `test_term_during_a_slow_launch_reaps_the_job_after_pid_handoff` under load). The worker's stop of its groups and the supervisor's stop
+  of the worker therefore call `wait` only once the child's `/proc` entry is gone. bash reaps an exited child while it waits for a foreground
+  `sleep`, so a normal stop costs at most one 0.1 s tick. A child still listed after `GSG_PROC_REAP_TICKS` (20 ticks, 2 s) is left: it is
+  a zombie of a process that exits right after, and it is harmless
+  (`test_a_windows_reap_leaves_a_lasting_zombie_and_reaps_a_gone_child`). Linux and macOS keep their `proc_running` poll. A worker status above 128 keeps the group, so the exit trap stops what a SIGKILLed worker left running; its work dir stays, a KILL
   runs no cleanup. Every signal trap that exits, in both processes, starts with `trap '' HUP INT TERM` (the supervisor's
   traps before the start only set `SUP_SIGNAL`): a second signal (a `pkill -f` that matches both
   processes does it) must not cut the exit trap short. When two signals are pending together bash runs their traps in signal-number order, so

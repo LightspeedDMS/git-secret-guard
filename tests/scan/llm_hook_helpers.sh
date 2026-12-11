@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# ^ invariant sourced after tests/support/lib.sh and tests/support/claude_standin.sh by test_llm_hook.sh, test_llm_cooldown.sh and test_llm_block_output.sh
+# ^ invariant sourced after tests/support/{lib,claude_standin}.sh by test_llm_hook.sh, test_llm_hook_signals.sh, test_llm_cooldown.sh, test_llm_block_output.sh
 
 llm_hook_begin() {
     fresh_repo llm-hook && claude_standin_install || return 1
@@ -50,4 +50,43 @@ llm_hook_until() {
     printf -v day '%(%Y-%m-%d)T' "$1"
     printf -v today '%(%Y-%m-%d)T' -1
     if [ "$day" = "$today" ]; then printf '%(%H:%M)T' "$1"; else printf '%(%Y-%m-%d %H:%M)T' "$1"; fi
+}
+
+# ^ invariant more than 100 KiB per file makes each added row close a chunk; names use their own final chunk
+llm_hook_large() {
+    local count="$1" i
+    for ((i = 1; i <= count; i++)); do
+        awk 'BEGIN { for (i = 0; i < 11000; i++) printf "0123456789"; print " ordinary" }' >"file-$i.txt" || return 1
+    done
+    gitx add -- .
+}
+
+# ^ invariant insert a fixture before the T8 stand-in parses arguments; keep the normal CLI for all other invocations
+llm_hook_wrap_standin() {
+    local standin="$CLAUDE_STANDIN_BIN" wrapper="$SANDBOX/standin-wrapper"
+    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then standin="$CLAUDE_STANDIN_DIR/claude-standin.sh"; fi
+    {
+        head -n 1 "$standin" && cat && tail -n +2 "$standin"
+    } >"$wrapper" && chmod 755 "$wrapper" && mv -f -- "$wrapper" "$standin"
+}
+
+llm_hook_assert_pid_stopped() {
+    local pid="$1" state
+    if ! kill -0 "$pid" 2>/dev/null; then return 0; fi
+    if [ "$TEST_IS_WINDOWS" -ne 1 ]; then
+        state="$(ps -o stat= -p "$pid" 2>/dev/null)" || return 0
+        if [[ $state == *Z* ]]; then return 0; fi
+    fi
+    fail "the signaled scan left a process running"
+}
+
+# ^ invariant llm_hook_no_children [BASE] looks for work dirs only in BASE (default TEST_WORK_BASE); a signal test passes its own base; #160
+llm_hook_no_children() {
+    local file pid base="${1:-$TEST_WORK_BASE}"
+    for file in "$CLAUDE_STANDIN_LOG"/*.stdin; do
+        [ -f "$file" ] || continue
+        pid="${file##*/}" pid="${pid%.stdin}"
+        llm_hook_assert_pid_stopped "$pid"
+    done
+    assert_empty "$(find "$base" -maxdepth 1 -name 'git-secret-guard.*' 2>/dev/null)" "the hook work directory is gone"
 }

@@ -192,11 +192,12 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 ## LLM answer checker: a control character in a model value
 
-- **What.** The wire text keeps tabs and U+0080–U+009F. A model value containing any of them makes the answer invalid.
+- **What.** The wire text keeps U+0080–U+009F. A model value containing one of them makes the answer invalid. A tab no
+  longer does: the checker accepts it like the wire text (#155).
 - **Why rare.** The model has to include the character in the reported value itself.
 - **If hit.** The checker errs toward blocking. The commit is blocked as an invalid answer even when the value occurs in
   the cited row.
-- **Possible fix.** Align the wire encoding and the answer check for these characters.
+- **Possible fix.** Align the wire encoding and the answer check for these characters, as #155 did for the tab.
 
 ## Windows: a child left by an LLM CLI wrapper that exits early
 

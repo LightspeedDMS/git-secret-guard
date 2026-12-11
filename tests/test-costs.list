@@ -96,6 +96,7 @@ test_llm_cli_claude - 5
 test_llm_cooldown - 2
 test_llm_gates - 1
 test_llm_hook 445 68
+test_llm_hook_signals - 8
 test_llm_locate - 2
 test_llm_notice - 4
 test_llm_payload - 4

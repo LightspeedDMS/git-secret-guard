@@ -126,7 +126,7 @@ proc_wait_groups() {
             while IFS= read -r win; do targets+=(/PID "$win"); done < <(proc_windows_tree "${pids[k]}")
             if [ "${#targets[@]}" -gt 0 ]; then MSYS_NO_PATHCONV=1 "${TASKKILL_BIN:-}" /T /F "${targets[@]}" >/dev/null 2>&1; fi
             kill -KILL "${pids[k]}" 2>/dev/null
-            wait "${pids[k]}" 2>/dev/null
+            proc_reap "${pids[k]}"
         done
         return 0
     fi
@@ -153,6 +153,24 @@ proc_wait_groups() {
         if [ -n "${pids[k]}" ]; then wait "${pids[k]}" 2>/dev/null; fi
     done
     return 0
+}
+
+GSG_PROC_REAP_TICKS=20
+# ^ external #160 MSYS can lose a child's exit => wait blocks on its zombie; a zombie keeps its entry => only a gone entry proves the reap
+# ^ invariant proc_reap PID [TABLE] waits only once PID's table entry is gone (rc 0); past GSG_PROC_REAP_TICKS x 0.1 s it is left (rc 1)
+# ^ why a zombie left, not a hung stop; the exiting hook's zombie is harmless, its parent ends right after
+proc_reap() {
+    local pid="$1" table="${2:-/proc}" i stat
+    for ((i = 0; i < GSG_PROC_REAP_TICKS; i++)); do
+        stat=""
+        { read -r stat <"$table/$pid/stat"; } 2>/dev/null
+        if [ -z "$stat" ]; then
+            wait "$pid" 2>/dev/null
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
 }
 
 # ^ invariant runner pid = its process group id (setsid) => kill -- -pgid reaches runner, timeout and scanner; arg 3 overrides the tick count
@@ -196,7 +214,7 @@ proc_stop_worker() {
     if [ "${#targets[@]}" -gt 0 ]; then MSYS_NO_PATHCONV=1 "${TASKKILL_BIN:-}" /T /F "${targets[@]}" >/dev/null 2>&1; fi
     for ((i = 0; i < GSG_PROC_WORKER_GRACE_TICKS; i++)); do
         if ! kill -0 "$pid" 2>/dev/null; then
-            wait "$pid" 2>/dev/null
+            proc_reap "$pid" "$table"
             return 0
         fi
         sleep 0.1

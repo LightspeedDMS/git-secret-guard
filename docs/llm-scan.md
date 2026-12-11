@@ -72,13 +72,18 @@ boolean or remove it.
 
 ## Limits and commit outcomes
 
-One deadline starts when the LLM step begins, after the pattern scan passes and the payload is prepared. It covers the
-allow-file and CLI checks, any remaining wait for the context scan, and dispatch. The hook can finish validating
+One LLM timeout bounds each wait of the LLM step. The first deadline starts when the step begins, after the pattern scan
+passes and the payload is prepared, and covers the allow-file and CLI checks. It restarts after the TruffleHog check before
+dispatch (a scan only when TruffleHog was [left to `commit-msg`](scan.md#trufflehog-at-commit-msg), run before anything is
+sent; otherwise the check returns at once), and then covers the wait for the context scan; context not scanned by then is
+withheld. Dispatch gets its own deadline, which starts after the context scan. So the lookup, the context wait and dispatch
+each have up to one LLM timeout, and that TruffleHog scan takes time from none of them. That TruffleHog scan and the
+context scanners stop at the scanner time limit (`SCAN_TIMEOUT_SECONDS`), as the pattern scan does. The hook can finish validating
 returned answers after it stops dispatch. A chunk closes after the row that reaches 100 KiB or 2,000 added rows. A continued ordinary hunk repeats up to three of its own preceding rows as context. Up to four chunks run at once. Rows larger than 256 KiB are withheld and identified as unchecked.
-At the deadline the hook stops active jobs and accounts for pending work. Findings returned before the deadline still block.
+At the dispatch deadline the hook stops active jobs and accounts for pending work. Findings returned before the deadline still block.
 Each commit costs the pattern scan's few seconds, mostly TruffleHog's start-up, plus the LLM step. In the benchmark of
-the earlier prompt (issue #133), a held-out commit took 8.6 to 9.7 s at the 95th percentile. The deadline bounds the
-step: 60 s by default, 10 to 600 s with `llm-scan timeout`.
+the earlier prompt (issue #133), a held-out commit took 8.6 to 9.7 s at the 95th percentile. Each deadline is 60 s by
+default, 10 to 600 s with `llm-scan timeout`.
 
 The model reports a value only when it is real and specific to the organization, not public, and useful to an attacker or
 harmful to a person ([`lib/scan/llm-prompt.md`](../lib/scan/llm-prompt.md)). When it is unsure of any of the three, it
@@ -124,7 +129,9 @@ again on the next commit. A malformed or out-of-range cooldown is ignored.
 
 The hook prepares the payload and the context scope in its scratch folder before the pattern scan. If it cannot create
 that folder or write its files there (a full disk, for example), the check is unavailable with `local problem: scratch`
-and the commit passes once the pattern scan does. A Git or parsing failure while preparing the payload blocks as an
+and the commit passes once the pattern scan does. The scanners of the context scope start only once a usable CLI is found
+outside a cooldown, so a commit that sends nothing starts none. If they cannot start, nothing is sent: the check is
+unavailable with `local problem: context scan`. A Git or parsing failure while preparing the payload blocks as an
 internal failure, `the LLM check failed inside git-secret-guard (payload preparation)`, because it may be a defect in the
 hook rather than in the machine. The Claude adapter reads an error with no HTTP status and a cause of `connection_failed`
 or none as a network failure (Claude Code 2.1.340 behind a dead proxy reports `connection_failed`). It reports no reset time.
@@ -228,6 +235,15 @@ all context in the private scope is withheld. `llm_context_collect` keeps each s
 and fails the whole scope when a scanner's `<scanner>.found` marker exists without a row of its own, the same loss
 `_report_cross_check` blocks on in the primary scope. The primary scanner verdict uses its own reports.
 
+`llm_scan_prepare` builds the payload and the context tree only. `llm_scan_step` calls `llm_context_start` after
+`llm_scan_before_dispatch` returns 0 (CLI located, version accepted, no cooldown), so no context scanner starts for a commit
+that dispatches nothing (#161). A start failure is `unavailable:local` (detail `context scan`) and returns before dispatch; a
+started scope that fails or times out still withholds the whole scope. Then `trufflehog_before_dispatch` (`hooks/secret-scan`)
+runs a TruffleHog scan [left to `commit-msg`](scan.md#trufflehog-at-commit-msg) on the added lines; its block returns 1 with
+no outcome recorded. Right before `llm_scan_schedule`, a `GSG_TRUFFLEHOG_CLEAN` other than 1 is a `hook-error`: only a clean
+primary run with TruffleHog in it sets the flag. Tests: `tests/scan/test_trufflehog_deferral.sh`; no context scan without a CLI or
+in its cooldown: `test_missing_and_refused_clis_warn_without_dispatch` (`tests/scan/test_llm_hook.sh`).
+
 `llm_payload_collect` and `llm_payload_context` return 2 only when their scratch folder or empty scratch files cannot be
 made; `llm_scan_prep_failed` turns that into `unavailable:local` (detail `scratch`), which `llm_scan_step` reports right
 after the primary verdict. Every other preparation failure (Git, the extract parser, a malformed intermediate file) is
@@ -251,10 +267,17 @@ The suite's `GSG_ENV` sets `LC_ALL=C`, so only `test_utf8_commit_locales_preserv
 each byte-sensitive command on the LLM path must set `LC_ALL=C` on the command itself or inherit it from `local -x`
 since a plain `local` does not export the variable to child processes.
 
-One deadline starts when the LLM step begins after the primary scanners return a clean verdict. It covers LLM work
-from that point, including any remaining wait for the private context scanners. Staged extraction and primary scanning
-happen before the clock starts. The hook and runner use Bash's whole-second `$SECONDS`. The hook stops dispatch when it
-observes a backward reading and classifies unfinished work as a timeout. A forward jump can expire the deadline early.
+The first deadline starts when the LLM step begins after the primary scanners return a clean verdict. It bounds the CLI
+lookup and the version probe. `llm_scan_rearm` restarts it right after `trufflehog_before_dispatch` returns 0 (at once when
+TruffleHog already ran at `pre-commit`, so the re-arm happens with and without deferral), and from there it
+bounds the wait for the private context scanners (`llm_context_finish` withholds the whole private scope when it runs out); the
+context scanners keep running during the TruffleHog run. A second `llm_scan_rearm` starts the dispatch deadline after
+`llm_context_finish` and `llm_context_stop`. So the lookup, the context wait and dispatch each have up to one
+`LLM_SCAN_TIMEOUT`, the deferred TruffleHog run takes time from no LLM deadline, and the context scan takes none from dispatch (#161). Both stay bounded without it: each scanner runs under `timeout` with `SCAN_TIMEOUT_SECONDS` and a kill
+grace, `run_scanners` waits for that runner as for the primary scan, and `llm_context_stop` ends the context groups.
+Staged extraction and primary scanning happen before the first clock starts. The hook and runner use Bash's whole-second
+`$SECONDS`. The hook stops dispatch when it observes a backward reading, also one before either re-arm (`llm_scan_rearm`
+never clears `LLM_SCAN_EXPIRED`), and classifies unfinished work as a timeout. A forward jump can expire the deadline early.
 Chunk launch reserves two seconds before the deadline. The launcher records its PID
 before starting the CLI. At the dispatch break, the worker checks whether any
 remaining jobs have completed before it stops their groups. Signal and EXIT cleanup passes the scanner, reminder and

@@ -66,7 +66,7 @@ pathconv_commit() {
     commit_cap "clean"
     assert_rc 0 "a clean commit passes with both variables exported"
     [[ $ERR =~ $PASS_LINE_RE ]] || fail "stderr is not exactly the pass line: [$ERR]"
-    assert_eq "$(grep -c '^pathconv=' "$CALLS")" 4 "both scanners recorded it, for the staged lines and for the message"
+    assert_eq "$(grep -c '^pathconv=' "$CALLS")" 3 "betterleaks recorded it at pre-commit, both scanners at commit-msg (#161)"
     assert_eq "$(grep '^pathconv=' "$CALLS" | sort -u)" "pathconv=unset|unset" "neither variable reached a scanner"
     has_head || fail "commit was not created"
 }

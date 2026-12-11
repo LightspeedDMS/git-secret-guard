@@ -189,25 +189,6 @@ test_utf8_commit_locales_preserve_payload_bytes() {
     if [ "$exercised" -eq 0 ]; then skip_test "neither C.UTF-8 nor en_US.UTF-8 is available"; fi
 }
 
-# ^ invariant advancing the shell clock during the primary wait exercises the deadline origin without a wall-clock delay
-test_primary_scanner_time_does_not_consume_the_llm_deadline() {
-    llm_hook_begin && claude_standin_scenario clean && stage_file src/app.txt 'ordinary text' || return 1
-    local settings
-    settings="$(cat <<'SH'
-wait() {
-    local rc=0
-    builtin wait "$@" || rc=$?
-    if [ "${FUNCNAME[1]:-}" = run_scanners ]; then SECONDS=$((SECONDS + 75)); fi
-    return "$rc"
-}
-SH
-)" && use_stubs "$settings" || return 1
-    commit_cap slow-primary-scan
-    assert_rc 0 "slow primary scan"
-    claude_standin_one_log stdin >/dev/null || fail "the primary scan consumed the LLM deadline"
-    assert_not_contains "$ERR" 'WARNING: LLM check skipped' "the LLM still has time to answer"
-}
-
 test_context_deadline_marks_all_unchecked_paths_as_withheld() {
     # shellcheck source=lib/scan/llm-payload.sh
     source "$SHARE/lib/scan/llm-payload.sh" || return 1
@@ -698,8 +679,10 @@ test_inline_exception_requires_the_marker_on_the_cited_row() {
 
 
 test_missing_and_refused_clis_warn_without_dispatch() {
-    local state="$SANDBOX/home/.local/state/git-secret-guard" log="$SANDBOX/locator.calls" before after
-    llm_hook_begin && claude_standin_scenario clean && stage_file app.txt hello || return 1
+    local state="$SANDBOX/home/.local/state/git-secret-guard" log="$SANDBOX/locator.calls" calls="$SANDBOX/scanner.calls" before after
+    llm_hook_begin && claude_standin_scenario clean && llm_hook_base app.txt 'intro stays' 'old row' &&
+        stage_file app.txt 'intro stays' hello || return 1
+    set_env "STUB_LOG=$calls"
     # ^ security the fixture pins discovery to an unused binary name; no real install can be reached from this sandbox
     local descriptor='llm_cli_claude_describe() { LLM_CLI_DISPLAY=claude; LLM_CLI_NAMES=(claude-fixture-only); LLM_CLI_KNOWN_DIRS=(); }'
     # shellcheck disable=SC2016 # expanded by the hook's settings
@@ -712,12 +695,14 @@ test_missing_and_refused_clis_warn_without_dispatch() {
     assert_rc 0 missing
     assert_contains "$ERR" 'WARNING: LLM check skipped (claude: not found); not checked: this commit; shown again at most once a day; turn the check off with git-secret-guard llm-scan disable' "missing CLI diagnostic"
     llm_hook_assert_cooldown "$state" not-installed 86400 "$before" "$after"
-    : >"$log" && stage_file app.txt cooling || return 1
+    : >"$log" && stage_file app.txt 'intro stays' cooling || return 1
     commit_cap cooling
     assert_rc 0 cooling
     assert_not_contains "$ERR" 'WARNING' "the not-installed warning shows at most once a day"
     assert_contains "$(<"$state/llm-scan.last")" $'outcome=cooldown\ncause=not-installed' "cooldown record"
     assert_empty "$(<"$log")" "the cooldown skips the locator"
+    # ^ invariant no located CLI or its cooldown => no context scan (#161); positive case = tests/scan/test_trufflehog_deferral.sh
+    assert_not_contains "$(<"$calls")" '/llm-payload/context' "neither commit started a context scan"
     # ^ why reset the settings, not keep them; the not-installed cooldown (decision 2026-12-09) skips the locator => no refusal is reached
     printf '%s\n' enabled=1 "notice_rev=$(notice_rev_current)" >"$state/llm-scan" &&
         mkdir -- "$CLAUDE_STANDIN_DIR/claude-fixture-only" && stage_file app.txt again || return 1

@@ -74,7 +74,7 @@ git-secret-guard help               # every command and flag, llm-scan's too
 A clean commit prints one line, so a scan that ran can be told from a hook that never ran:
 
 ```
-git-secret-guard: scanned 2 files, 3 added lines (trufflehog 3.99.2, betterleaks 1.9.0): no findings, 2s
+git-secret-guard: scanned 2 files, 3 added lines (betterleaks 1.9.0; trufflehog 3.99.2 at commit-msg): no findings, 2s
 ```
 
 A blocked commit lists each finding without its value. While `doctor` has a coverage problem on record, each commit also

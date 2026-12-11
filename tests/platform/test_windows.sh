@@ -503,8 +503,14 @@ test_windows_only_an_interrupted_scan_leaves_no_native_process_and_no_work_dir()
         sleep 1
     done
     assert_eq "$(ping_count)" 2 "both scanners run a native process"
-    # ^ why the hook process with no hook process as parent, not the first line; the worker also holds the path, TERM must go to the supervisor
-    pid="$(ps -ef | awk -v p="${SANDBOX##*/}/share/hooks/secret-scan" 'index($0, p) && $0 !~ /awk/ { seen[$2] = 1; par[$2] = $3 } END { for (i in seen) if (!(par[i] in seen)) print i }' | head -n 1)"
+    # ^ external MSYS ps prints only the program for a process not answering its 1000 ms command-line request (commune timeout); a loaded runner can miss both
+    pid=""
+    for ((i = 0; i < 10; i++)); do
+        # ^ why the hook process with no hook process as parent, not the first line; the worker also holds the path, TERM must go to the supervisor
+        pid="$(ps -ef | awk -v p="${SANDBOX##*/}/share/hooks/secret-scan" 'index($0, p) && $0 !~ /awk/ { seen[$2] = 1; par[$2] = $3 } END { for (i in seen) if (!(par[i] in seen)) print i }' | head -n 1)"
+        if [ -n "$pid" ]; then break; fi
+        sleep 1
+    done
     [ -n "$pid" ] || fail "the hook process was found"
     kill -TERM "$pid" || return 1
     wait "$commit_pid"

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# ^ invariant sourced after tests/support/{lib,claude_standin}.sh by test_llm_hook.sh, test_llm_hook_signals.sh, test_llm_cooldown.sh, test_llm_block_output.sh
+# ^ invariant sourced after tests/support/{lib,claude_standin}.sh by test_llm_{hook,hook_signals,cooldown,block_output}.sh, test_trufflehog_deferral.sh
 
 llm_hook_begin() {
     fresh_repo llm-hook && claude_standin_install || return 1

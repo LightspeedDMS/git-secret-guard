@@ -54,10 +54,10 @@ The manual steps below remain the fallback for everything this refuses. See [wha
 A scanned commit prints the summary line of [the README](../README.md#usage) in SmartGit's command output (the log pane or the commit error dialog):
 
 ```
-git-secret-guard: scanned 3 files, 244 added lines (trufflehog 3.99.2, betterleaks 1.9.0): no findings, 3s
+git-secret-guard: scanned 3 files, 244 added lines (betterleaks 1.9.0; trufflehog 3.99.2 at commit-msg): no findings, 3s
 ```
 
-No such line means the hook did not run: the git SmartGit uses is too old, or it is not the one you configured. Check the path in Preferences, Commands.
+When the LLM check sends the added lines, the brackets read `(trufflehog 3.99.2, betterleaks 1.9.0)` ([TruffleHog at commit-msg](scan.md#trufflehog-at-commit-msg)). No such line means the hook did not run: the git SmartGit uses is too old, or it is not the one you configured. Check the path in Preferences, Commands.
 
 ## Git LFS
 

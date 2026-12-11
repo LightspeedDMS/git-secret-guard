@@ -152,6 +152,7 @@ test_status_bash - 3
 test_timer - 27
 test_timer_refusals - 0
 test_tools - 1
+test_trufflehog_deferral 157 9
 test_ubuntu_container - 1
 test_ui_hook - 0
 test_ui_levels - 5

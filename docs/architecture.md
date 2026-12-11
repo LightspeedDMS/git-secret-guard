@@ -58,6 +58,8 @@ What one `git commit` runs; the step-by-step page is [scan.md#how-it-works](scan
 7. **Both scanners** run in parallel through `lib/scan/run-scanner.sh` in their own process groups under `timeout`, with
    verification disabled and a dead proxy. At `commit-msg`, TruffleHog receives the input roots in one invocation. Betterleaks
    combines compatible inputs and keeps distinct scan roots when repository policy or a path collision requires them.
+   When git lists the hook for `commit-msg`, `pre-commit` runs Betterleaks alone and TruffleHog runs once per commit, at
+   `commit-msg`, or at `pre-commit` before any LLM dispatch ([TruffleHog at commit-msg](scan.md#trufflehog-at-commit-msg)).
    [Scan limits](scan.md#limits).
 8. **The verdict.** `report_results` (`lib/scan/report.sh`) cross-checks each scanner's exit status and prints its
    findings without values. A scanner failure blocks before LLM dispatch. A clean `pre-commit` verdict proceeds to

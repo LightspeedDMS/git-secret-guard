@@ -9,7 +9,9 @@ how to run the tests, and the limits of the scan. Exemptions have their own page
 1. Git (>= 2.54) runs `hook.git-secret-guard.command` for the `pre-commit` event (the lines the commit adds) and for the
    `commit-msg` event (the final staged diff, [message](#the-commit-message) and [identity](#the-commit-identity)), from the repo root, before the
    repository's own hook. Both run even if the first fails; the commit is blocked if either fails. The hook tells the
-   events apart by its arguments: `pre-commit` passes none, `commit-msg` passes the message file.
+   events apart by its arguments: `pre-commit` passes none, `commit-msg` passes the message file. TruffleHog runs once per
+   commit: when `git hook list commit-msg` lists the hook enabled, `pre-commit` runs Betterleaks alone and `commit-msg`
+   runs both scanners on the final staged diff ([TruffleHog at commit-msg](#trufflehog-at-commit-msg)).
 2. The script reads tool locations from `settings`, an installed file next to `hooks/` and `lib/`. Missing or
    non-executable `jq`, `trufflehog`, `betterleaks`, `setsid` or `timeout`, or a relative path, blocks the commit and says
    nothing was scanned. `setsid`, `timeout`, `jq` and both scanners come from the settings file only (no environment
@@ -48,7 +50,8 @@ how to run the tests, and the limits of the scan. Exemptions have their own page
    `cannot resolve the private temp directory ...`, `git write-tree failed (an
    unmerged entry or a missing object in the index)` followed by `cannot write the staged tree ...`, and `extracting the added
    lines of the staged diff failed (...)` after the `extract: ...` line that names the cause.
-4. `trufflehog filesystem` and `betterleaks dir` run in parallel, each through `lib/scan/run-scanner.sh` in its own session
+4. `trufflehog filesystem` and `betterleaks dir` run in parallel (at `pre-commit` Betterleaks alone when TruffleHog is left
+   to `commit-msg`, see step 1), each through `lib/scan/run-scanner.sh` in its own session
    (`setsid`) and under a timeout. The whole scan itself runs as a worker the hook's first process only waits for, so HUP, INT and TERM
    sent to the hook stop even a slow git at once. On HUP/INT/TERM the hook signals both process groups, waits for them, and only
    then removes the temp dir, so no scanner outlives the commit. Windows has no process groups: there the hook finds every
@@ -114,8 +117,11 @@ To bypass this check for one commit: git commit --no-verify
    `core.hooksPath` does not stop config hooks). Exemption notices and warnings (`using .gitleaks.toml from HEAD ...`,
    `.gitleaks.toml at HEAD does not load on its own and was skipped ...`, `N staged file(s) excluded ...`) come before it. Any
    warning from the [LLM check](llm-scan.md) follows the pass line, before [the coverage reminder](#the-coverage-reminder), when
-   it applies. The LLM check runs at pre-commit after both pattern scanners pass:
+   it applies. The LLM check starts at pre-commit once that event's pattern scan passes, and sends nothing before a clean
+   TruffleHog verdict on the added lines ([TruffleHog at commit-msg](#trufflehog-at-commit-msg)):
    - **Scanned:** `git-secret-guard: scanned 3 files, 214 added lines (trufflehog 3.99.2, betterleaks 1.9.0): no findings, 1s`.
+     When TruffleHog was left to `commit-msg` and did not run at `pre-commit`, the line says so:
+     `(betterleaks 1.9.0; trufflehog 3.99.2 at commit-msg)`. A `commit-msg` finding then follows this line.
    - **Paths only** (for example, a pure rename or an added binary file): `git-secret-guard: scanned 1 file, 0 added lines (...): no findings, 1s`.
      A path finding appears as `paths of this commit:<line>`. Each listed path occupies one line, starting at 1.
    - **Nothing to scan** (only deletions, mode changes, modifications to existing binary files, or an empty commit): `git-secret-guard: no added lines to scan`.
@@ -473,7 +479,8 @@ to load is skipped and replaces nothing, so the PII rules run ([Exemptions](exem
   the staged tree, and a secret it contains is already in history. A copied, edited or forged block, and the work tree part of
   `commit -v -v`, are scanned, so a secret-looking removed line there can block (a false block, the hook fails safe).
 - **Scan time depends on the added content and the scanner starts.** An ordinary commit with added lines or added paths
-  starts each tool once per event. The final-index check re-extracts the staged diff, including any Git LFS objects. In a Linux sandbox with
+  starts Betterleaks once per event and TruffleHog once per commit, at `commit-msg`; `pre-commit` starts it too when the hook
+  is not listed for `commit-msg` or the LLM check sends lines ([TruffleHog at commit-msg](#trufflehog-at-commit-msg)). The final-index check re-extracts the staged diff, including any Git LFS objects. In a Linux sandbox with
   Git 2.56 and the pinned scanners, an end-to-end benchmark timed three complete `git commit` commands per variant, each with
   one staged line and both hooks enabled. The previous version averaged 5.89 s, the final-index check averaged 5.94 s, and both
   fixes averaged 6.01 s. These are whole-command timings on the shared test host. The differences were smaller than the sample-to-sample variation. An
@@ -610,8 +617,8 @@ to load is skipped and replaces nothing, so the PII rules run ([Exemptions](exem
 Why the scan code is shaped this way; each point was probed on the pinned versions.
 
 - **LLM pre-commit scan.** Settings and the repository opt-out govern whether the worker prepares a private context scope
-  from the same staged snapshot. Both scanners report that scope separately. Its hits and errors only affect which context
-  lines the worker can send. The worker runs the LLM after the primary scanner verdict and prints any availability warning
+  from the same staged snapshot. Both scanners report that scope separately, started only once a CLI is located outside a
+  cooldown. Its hits and errors only affect which context lines the worker can send. The worker runs the LLM after the primary scanner verdict and prints any availability warning
   after the pass line and before the coverage reminder. The commit-message path skips the LLM phase. The worker stops its
   private scanner scopes and CLI jobs before the reminder clears the scan directory. See the [LLM orchestrator](llm-scan.md#orchestrator).
 
@@ -672,9 +679,12 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   Measured on 3.99.2, Linux x86_64: one scan of a small tree 1.29 CPU-s with overseer, 0.63 without; a commit through the hook
   (`pre-commit` and `commit-msg`, LLM check off) 2.8 CPU-s and 2.8 s wall before, 1.5 CPU-s and 1.6 s after. Same exit status,
   rows and `finished scanning` line. trufflehog also sets `SIGTERM` as overseer's restart signal: a 0.8 s `timeout` ended an
-  overseer scan of 50 MB at 1.75 s, a `--local-dev` one at 0.83 s. trufflehog's own handler exits 0 on `SIGTERM`, with or
-  without overseer; the commit still blocks because `timeout` returns 124 and an exit 0 counts only with the completion
-  line above: keep both. The flag is hidden: a trufflehog that drops it exits 1 on
+  overseer scan of 50 MB at 1.75 s, a `--local-dev` one at 0.83 s. A `SIGTERM` ends trufflehog with 0, 1 or 143, by timing:
+  its own handler (installed inside `run()`, main.go of 3.99.2, lines 467-481) exits 0, but only once `run()` has installed it;
+  during Go init (the whole start-up of a small hook scan, about 0.6-1.2 s) the signal kills it with 143; during a scan the
+  cancelled scan logs error lines and can end in 1 (`--fail-on-scan-errors`). Every case fails closed: `timeout`'s 124, the
+  error-level log rule and the completion check (`finished scanning` with `chunks >= 1`) decide, never trufflehog's own exit
+  status; keep all three. 53 racing and 11 timed TERMs never gave 0 with a completion line. The flag is hidden: a trufflehog that drops it exits 1 on
   the unknown flag (3.99.2 does so for any unknown flag), the scan fails and the commit blocks. Pinned by
   `test_real_trufflehog_runs_without_overseer_whatever_its_probe_variable_says`: only overseer answers its sanity-check
   variable, so the test tells an overseer run from a direct one, and fails if a newer trufflehog changes either.
@@ -1030,3 +1040,28 @@ do not count a second scan. Facts measured on git 2.56.0 in a scratch `HOME` and
   (`test_a_bad_argument_list_blocks_before_any_scan`).
 - **Startup cost before the final-index and identity checks.** The earlier single-input `commit-msg` took 1.72 s and a
   one-line TruffleHog invocation took 1.62 s on that host. See [Limits](#limits) for the comparison with the combined scans.
+
+### TruffleHog at commit-msg
+
+Code: `commit_msg_scans_trufflehog`, `run_scanners` and `trufflehog_before_dispatch` in `hooks/secret-scan`; `report_results` takes the
+names of the scanners that ran (`collect` and `_report_cross_check` judge only those); `report_pass_line`. Tests:
+`tests/scan/test_trufflehog_deferral.sh`; the deferred pass line in `tests/scan/test_message.sh`; a plain commit and a merge resolution
+with real scanners in `tests/scan/test_message_real.sh` (`test_real_a_trufflehog_only_line_blocks_at_commit_msg_in_a_plain_commit`,
+`test_real_commit_msg_blocks_a_secret_added_in_a_merge_conflict_resolution`) (#161).
+
+- **Why.** A TruffleHog start costs about 0.6 CPU-s and 200 MB, a Betterleaks start about 0.03 CPU-s. Whenever `pre-commit` runs,
+  `commit-msg` runs too, with `GIT_INDEX_FILE` set (probed on git 2.56 for every command of [the table](#the-commit-message)), unless our
+  `commit-msg` hook is disabled or not registered. `commit-msg` scans the final staged diff with both scanners, so a second TruffleHog run
+  at `pre-commit` adds nothing.
+- **The rule.** `pre-commit` leaves TruffleHog to `commit-msg` only when one `git hook list commit-msg` (stdout to a work-dir file, stderr
+  dropped) exits 0 and one of its lines is exactly `git-secret-guard`. `disabled<TAB>git-secret-guard`, `event-disabled<TAB>git-secret-guard`,
+  no line (exit 1), git 2.52 or older (exit 129), a valueless `enabled` key (exit 128) and GitHub Desktop's git 2.45 keep both scanners at
+  `pre-commit`, as before. Betterleaks always runs at `pre-commit`, so its findings still block before the editor opens.
+- **The LLM step.** Added lines reach the model only after a clean TruffleHog verdict on them: `llm_scan_step` calls
+  `trufflehog_before_dispatch` once a CLI is located and the context scan started, which runs the primary TruffleHog scan through the same
+  runner and `report_results`; a finding or an error blocks as at `pre-commit`, and no LLM outcome is recorded. `GSG_TRUFFLEHOG_CLEAN` is set
+  only by a clean primary run with TruffleHog in it, and `llm_scan_step` refuses dispatch without it (`hook-error`). The pass line then has
+  the plain form.
+- **Output order.** A line only TruffleHog reports now blocks at `commit-msg`: its findings follow the `pre-commit` pass line and any
+  [coverage reminder](#the-coverage-reminder), as a finding in the commit message always did. A test that needs a `pre-commit` block uses a
+  Betterleaks finding, or commits with `-c hook.commit-msg.enabled=false` (`tests/scan/test_reminder.sh`, `test_hook_libraries.sh`).

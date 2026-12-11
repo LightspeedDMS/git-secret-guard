@@ -104,8 +104,8 @@ This file is an index: each topic states what must not break and links the doc h
 
 - **Scanners** are pinned per version (trufflehog exit 0 needs `chunks >= 1`; betterleaks `--exit-code 42`, `WRN skipping` = error);
   **no verification:** trufflehog runs `--no-verification` and its `--results` must list `unverified` (else a silent pass), the result
-  label is always `match`, the hidden `--local-dev` stays (no overseer: one process, half the start-up; trufflehog exits 0 on
-  `SIGTERM`, so `timeout`'s 124 and the completion line keep it fail-closed), and both scanners run with the dead proxy of
+  label is always `match`, the hidden `--local-dev` stays (no overseer: one process, half the start-up; a `SIGTERM` exits 0, 1
+  or 143 by timing, so `timeout`'s 124, the error-log rule and the completion line decide, never its status), and both scanners run with the dead proxy of
   `scanner_dead_proxy_env` set only in their subshell: [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). Our `aws-access-key-id`
   rule always runs, a second `--enable-rule` run when HEAD has a config that loads: [scan.md#limits](docs/scan.md#limits).
 - **PII rules:** `pii-*` rules in `lib/scan/betterleaks-rule.toml`, offline (Luhn and mod-97 are rule `filter` expressions, never the
@@ -146,6 +146,9 @@ This file is an index: each topic states what must not break and links the doc h
   before `run_reminder` and `REMINDER_READY`, prints nothing when clean (the pass line stays the only line; HEAD's betterleaks files are
   announced as in the lines run), and starts no reminder. It scans the final staged diff and identity only when `GIT_INDEX_FILE` is set.
   HEAD's `.secret-scan-ignore` applies to staged paths. The message and identity are scanned independently of path exemptions.
+  **TruffleHog once per commit** (#161): `pre-commit` leaves it to `commit-msg` only when `git hook list commit-msg` exits 0 with a line exactly
+  `git-secret-guard` (anything else keeps both), the pass line then reads `(betterleaks X; trufflehog Y at commit-msg)`, and no LLM chunk
+  leaves before a clean TruffleHog verdict (`GSG_TRUFFLEHOG_CLEAN`): [scan.md#trufflehog-at-commit-msg](docs/scan.md#trufflehog-at-commit-msg).
   The staged and identity scope directories and the path input name are shared by the hook, the Betterleaks bundle and the report
   through `lib/core/common.sh`. In a merge, only names new to every parent are scanned; a key body the merge adds inside a frame
   from the parents brings in those inherited delimiters at their staged line numbers.

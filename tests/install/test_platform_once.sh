@@ -34,7 +34,8 @@ uc_commit() {
     new_repo "$1" || return 1
     stage_file a.txt one two || return 1
     set_env PATH="$SANDBOX/pathbin:$TEST_BASE_PATH"
-    commit_cap "uname count"
+    # ^ why commit-msg off, not on; pre-commit starts both runners as before #161 (the fixture's scanners block pre-commit)
+    run_cap gitx -c hook.commit-msg.enabled=false commit -q -m "uname count"
 }
 
 # ^ invariant one install process asks uname -s once and uname -m once, for any number of platform checks in its libraries

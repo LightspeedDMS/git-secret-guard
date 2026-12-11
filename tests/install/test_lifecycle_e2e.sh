@@ -25,16 +25,16 @@ seeded_pinned_scanners() {
 commit_secret() {
     new_repo "$1" || return 1
     stage_file src/leak.txt one "token = \"$(fake_github_token)\"" || return 1
-    commit_cap "leak $1"
+    # ^ why commit-msg off, not on; one commit where both installed scanners report at pre-commit (#161 defers trufflehog; the clean pass line proves that)
+    run_cap gitx -c hook.commit-msg.enabled=false commit -q -m "leak $1"
 }
 
 assert_blocked_by_both_scanners() {
     local token
     token="$(fake_github_token)"
     assert_rc 1 "$1: the commit is blocked"
-    assert_contains "$ERR" "trufflehog" "$1: trufflehog reported"
-    assert_contains "$ERR" "betterleaks" "$1: betterleaks reported"
-    assert_contains "$ERR" "src/leak.txt:2" "$1: real file and line"
+    assert_contains "$ERR" "  trufflehog  Github (match)  src/leak.txt:2" "$1: trufflehog reported the real file and line"
+    assert_contains "$ERR" "  betterleaks github-pat (match)  src/leak.txt:2" "$1: betterleaks reported the real file and line"
     no_leak "$token"
     no_leak "${token:4}"
     assert_eq "$(gitx rev-parse -q --verify HEAD 2>/dev/null | wc -l)" 0 "$1: no commit was created"
@@ -79,7 +79,7 @@ test_install_block_upgrade_uninstall_and_uninstall_again_with_the_real_scanners(
     assert_rc 0 "a clean commit passes through the installed hook"
     assert_empty "$OUT" "stdout stays empty"
     assert_pass_line_only "$ERR" "one pass line"
-    assert_contains "$ERR" "(trufflehog 3.99.2, betterleaks 1.9.0): no findings" "the versions install recorded"
+    assert_contains "$ERR" "(betterleaks 1.9.0; trufflehog 3.99.2 at commit-msg): no findings" "the versions install recorded, trufflehog left to commit-msg (#161)"
 
     assert_eq "$(state_value version)" "$(<"$GSG_PROJECT/VERSION")" "the state records the installed version"
     local co

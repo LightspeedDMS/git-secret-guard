@@ -17,7 +17,8 @@ test_a_clean_message_is_scanned_as_one_file_and_prints_only_the_pass_line() {
     assert_rc 0 commit
     assert_empty "$OUT" "stdout stays empty"
     assert_pass_line_only "$ERR" "the commit-msg run adds no line to the pass line"
-    assert_eq "$(tf_runs)" 2 "trufflehog ran once for the lines and once for the message"
+    assert_contains "$ERR" "(betterleaks $TEST_GL_VERSION; trufflehog $TEST_TF_VERSION at commit-msg): no findings" "the pass line names the deferral"
+    assert_eq "$(tf_runs)" 1 "trufflehog ran once, at commit-msg, for the lines and the message (#161)"
     assert_eq "$(tail -n 2 "$SANDBOX/record-clean.trufflehog")" "== COMMIT_EDITMSG
 fix: a clean subject" "the last scan held the message and nothing else"
 }

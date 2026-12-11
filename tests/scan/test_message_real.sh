@@ -231,6 +231,24 @@ test_real_a_reword_in_an_interactive_rebase_runs_the_event() {
     no_leak "$(fake_github_token)"
 }
 
+# ^ external betterleaks' default allowlist skips node_modules/ => only trufflehog reports this line; see test_real.sh trufflehog-only case
+# ^ invariant args = label, line; pre-commit ran betterleaks alone, commit-msg's trufflehog blocked node_modules/x/t.txt at line $2 (#161)
+assert_tf_only_blocked_at_commit_msg() {
+    assert_rc 1 "$1 blocked"
+    assert_contains "$ERR" "(betterleaks $TEST_GL_VERSION; trufflehog $TEST_TF_VERSION at commit-msg): no findings" "$1: pre-commit left trufflehog to commit-msg"
+    assert_contains "$ERR" "  trufflehog  Github (match)  node_modules/x/t.txt:$2" "$1: the commit-msg run found the line"
+    no_leak "$(fake_github_token)"
+}
+
+# ^ see test_real_commit_msg_blocks_a_secret_added_in_a_merge_conflict_resolution for the merge path of the same deferral
+test_real_a_trufflehog_only_line_blocks_at_commit_msg_in_a_plain_commit() {
+    begin_real tfdefer || return 1
+    stage_file node_modules/x/t.txt "$(token_line)" || return 1
+    commit_cap "plain"
+    assert_tf_only_blocked_at_commit_msg "a plain commit" 1
+    if has_head; then fail "a commit was created"; fi
+}
+
 test_real_a_commit_after_a_squash_merge_is_scanned() {
     begin_real squash || return 1
     stage_file a.txt one && gitx commit -q --no-verify -m "one" || return 1
@@ -332,18 +350,6 @@ test_real_a_clean_and_an_exempt_file_staged_by_the_hookdir_pre_commit_pass() {
     if ! gitx show HEAD:generated.txt | grep -Fq -- "$key"; then fail "the hookdir file did not reach HEAD"; fi
 }
 
-test_real_commit_msg_scans_staged_changes_when_pre_commit_is_disabled() {
-    begin_real missing-pre-commit || return 1
-    local token
-    token="$(fake_github_token)" && stage_file secret.txt "github_token = $token" || return 1
-    run_cap gitx -c hook.pre-commit.enabled=false commit -q -m benign
-    no_leak "$token"
-    assert_rc 1 "a final staged finding blocks with only commit-msg enabled" || return 1
-    assert_contains "$ERR" "secret.txt:1" "the finding names the staged file"
-    assert_contains "$ERR" "Github (match)  secret.txt:1" "trufflehog scanned the second input"
-    if has_head; then fail "a commit was created"; fi
-}
-
 test_real_a_merge_can_bring_in_a_secret_already_in_a_parent() {
     begin_real merge-inherited || return 1
     local key before
@@ -381,18 +387,17 @@ test_real_an_octopus_merge_considers_every_parent() {
 
 test_real_commit_msg_blocks_a_secret_added_in_a_merge_conflict_resolution() {
     begin_real merge-resolution || return 1
-    stage_file conflict.txt base && gitx commit -q --no-verify -m base || return 1
-    gitx checkout -qb upstream && stage_file conflict.txt upstream && gitx commit -q --no-verify -m upstream || return 1
-    gitx checkout -q main && stage_file conflict.txt local && gitx commit -q --no-verify -m local || return 1
-    local before key
-    before="$(gitx rev-parse HEAD)" && key="$(fake_aws_key)" || return 1
+    local conflict=node_modules/x/t.txt before
+    stage_file "$conflict" base && gitx commit -q --no-verify -m base || return 1
+    gitx checkout -qb upstream && stage_file "$conflict" upstream && gitx commit -q --no-verify -m upstream || return 1
+    gitx checkout -q main && stage_file "$conflict" local && gitx commit -q --no-verify -m local || return 1
+    before="$(gitx rev-parse HEAD)" || return 1
     run_cap gitx merge -q --no-commit upstream
     assert_rc 1 "fixture has a merge conflict" || return 1
-    stage_file conflict.txt resolved "aws_access_key_id = $key" || return 1
-    run_cap gitx -c hook.pre-commit.enabled=false commit -q -m resolved
-    no_leak "$key"
-    assert_rc 1 "commit-msg blocks the new resolution line" || return 1
-    assert_contains "$ERR" "conflict.txt:2" "the resolution finding keeps its staged line"
+    stage_file "$conflict" resolved "$(token_line)" || return 1
+    # ^ why both events, not commit-msg alone; a conflicted merge's commit runs pre-commit (betterleaks only, path allowlisted), commit-msg next (#161)
+    commit_cap resolved
+    assert_tf_only_blocked_at_commit_msg "the resolution line" 2
     assert_eq "$(gitx rev-parse HEAD)" "$before" "the merge was not committed"
 }
 

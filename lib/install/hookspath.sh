@@ -3,11 +3,16 @@
 GSG_HP_MAX_INCLUDES=64
 
 # ^ invariant runs git once; fills GSG_HP_OUT with its NUL separated records and GSG_HP_ERR with the first line of its stderr; returns git's own exit status
+# ^ perf GSG_HP_TMP set = a folder of lifecycle_read_hooks_path; its two files serve every call of the read, no mktemp or rm per call (#173)
 hp_records() {
     local errf outf rc map_rc=0 keep="${REPLY-}"
     GSG_HP_OUT=() GSG_HP_ERR=""
-    errf="$(mktemp)" || return 125
-    outf="$(mktemp)" || { rm -f -- "$errf"; return 125; }
+    if [ -n "${GSG_HP_TMP:-}" ]; then
+        errf="$GSG_HP_TMP/err" outf="$GSG_HP_TMP/out"
+    else
+        errf="$(mktemp)" || return 125
+        outf="$(mktemp)" || { rm -f -- "$errf"; return 125; }
+    fi
     # ^ why a foreground git and two files, not a process substitution; bash may reap the child first => its status is lost (127), a false failure
     "$GSG_GIT" "$@" >"$outf" 2>"$errf"
     rc=$?
@@ -19,7 +24,7 @@ hp_records() {
     trunc_text "$GSG_HP_ERR" 200
     GSG_HP_ERR="$REPLY"
     REPLY="$keep"
-    rm -f -- "$errf" "$outf"
+    if [ -z "${GSG_HP_TMP:-}" ]; then rm -f -- "$errf" "$outf"; fi
     if [ "$map_rc" -ne 0 ]; then
         GSG_HP_OUT=()
         [ "$rc" -ne 0 ] || rc=125
@@ -41,12 +46,20 @@ lifecycle_note_global_config() {
     fi
 }
 
+# ^ perf the probe runs once in the caller's shell; a $(lifecycle_realpath_m) after it starts realpath alone (#173)
+hp_realpath_m_fill() {
+    if [ -n "${GSG_HP_REALPATH_M:-}" ]; then return 0; fi
+    GSG_HP_REALPATH_M=no
+    if realpath -m -- / >/dev/null 2>&1; then GSG_HP_REALPATH_M=yes; fi
+}
+
 # ^ external BSD realpath (macOS) has no -m and this read runs before brew installs the GNU one; a probe on / names the realpath in use
 # ^ invariant a realpath with -m is called exactly as before; without it the fallback refuses a relative path and returns 1 for an unresolvable ancestor
 lifecycle_realpath_m() {
     local p="$1" head tail="" comp out
     local -a comps
-    if realpath -m -- / >/dev/null 2>&1; then
+    hp_realpath_m_fill
+    if [ "$GSG_HP_REALPATH_M" = yes ]; then
         realpath -m -- "$p"
         return
     fi
@@ -84,30 +97,72 @@ hp_report_unresolved() {
 }
 
 # ^ external an include.path is resolved against the including file's directory, "~/" against HOME; a missing target is ignored by git
-hp_include_target() {
-    local base="$1" p="$2" out
+# ^ invariant sets REPLY = the target path before any link is resolved
+hp_include_path() {
+    local base="$1" p="$2"
     # shellcheck disable=SC2088
     case "$p" in
         '~/'*) p="$HOME/${p#'~/'}" ;;
         /*) ;;
         *) p="${base%/*}/$p" ;;
     esac
+    REPLY="$p"
+}
+
+# ^ invariant sets REPLY = the real path of the target; rc 1 = refused with its message
+hp_include_target() {
+    local p out
+    hp_include_path "$1" "$2"
+    p="$REPLY"
+    REPLY=""
+    hp_realpath_m_fill
     if out="$(lifecycle_realpath_m "$p" 2>/dev/null)"; then
-        printf '%s\n' "$out"
+        REPLY="$out"
         return 0
     fi
-    # ^ invariant a missing target (dangling symlink, loop) prints nothing and succeeds => git ignores it and the walk skips an empty path
+    # ^ invariant a missing target (dangling symlink, loop) sets REPLY = "" and succeeds => git ignores it and the walk skips an empty path
     if [ ! -e "$p" ]; then return 0; fi
     hp_report_unresolved "$p"
 }
 
+# ^ perf one realpath -m -z for up to GSG_HP_MAX_INCLUDES queued targets from $1 on, into GSG_HP_Q_REAL; REPLY = the index after them (#173)
+# ^ invariant a failure or a count mismatch fills nothing => hp_include_target resolves each of them, with its own skips and refusals
+hp_resolve_queue() {
+    local from="$1" i end
+    local -a paths=() reals=()
+    end="${#GSG_HP_Q_BASE[@]}"
+    if [ "$((end - from))" -gt "$GSG_HP_MAX_INCLUDES" ]; then end=$((from + GSG_HP_MAX_INCLUDES)); fi
+    REPLY="$end"
+    hp_realpath_m_fill
+    if [ "$GSG_HP_REALPATH_M" != yes ] || [ -z "${GSG_HP_TMP:-}" ]; then return 0; fi
+    for ((i = from; i < end; i++)); do
+        hp_include_path "${GSG_HP_Q_BASE[i]}" "${GSG_HP_Q_PATH[i]}"
+        paths+=("$REPLY")
+    done
+    REPLY="$end"
+    realpath -m -z -- "${paths[@]}" >"$GSG_HP_TMP/real" 2>/dev/null || return 0
+    mapfile -d '' -t reals <"$GSG_HP_TMP/real" || return 0
+    if [ "${#reals[@]}" -ne "${#paths[@]}" ]; then return 0; fi
+    for i in "${!reals[@]}"; do GSG_HP_Q_REAL[from + i]="${reals[i]}"; done
+}
+
 # ^ why a static walk, not only git's answer; includeIf gitdir and onbranch need a repository, git shows their values only inside one
 # ^ invariant every include target is read as if its condition held; over GSG_HP_MAX_INCLUDES files => refuse, never stop quietly
-# ^ external probed git 2.56 -z layouts, --get-all = "value NUL", --get-regexp = "key NL value NUL"
+# ^ external git 2.56 -z --get-regexp = "key NL value NUL", valueless = "key NUL", key lowercased; one git per file reads both kinds (#173)
 hp_walk_includes() {
-    local q cand v rec reads=0 rc
+    local q cand rec reads=0 rc batch_end=0
+    GSG_HP_Q_REAL=()
     for ((q = 0; q < ${#GSG_HP_Q_BASE[@]}; q++)); do
-        cand="$(hp_include_target "${GSG_HP_Q_BASE[q]}" "${GSG_HP_Q_PATH[q]}")" || return 1
+        if [ "$q" -ge "$batch_end" ]; then
+            hp_resolve_queue "$q"
+            batch_end="$REPLY"
+        fi
+        if [[ -n ${GSG_HP_Q_REAL[q]+set} ]]; then
+            cand="${GSG_HP_Q_REAL[q]}"
+        else
+            hp_include_target "${GSG_HP_Q_BASE[q]}" "${GSG_HP_Q_PATH[q]}" || return 1
+            cand="$REPLY"
+        fi
         if [ ! -f "$cand" ] || [ ! -r "$cand" ] || [[ -n ${GSG_HP_SEEN[$cand]:-} ]]; then continue; fi
         GSG_HP_SEEN[$cand]=1
         reads=$((reads + 1))
@@ -115,23 +170,18 @@ hp_walk_includes() {
             printf '%s: more than %s included git config files; cannot tell whether one sets core.hooksPath, install refused\n' "$GSG_NAME" "$GSG_HP_MAX_INCLUDES" >&2
             return 1
         fi
-        hp_records config --file "$cand" -z --get-all core.hooksPath
-        rc=$?
-        if [ "$rc" -gt 1 ]; then
-            printf '%s: cannot read the included git config %s (git config exit %s)%s\n' "$GSG_NAME" "$cand" "$rc" "${GSG_HP_ERR:+: $GSG_HP_ERR}" >&2
-            return 1
-        fi
-        for v in "${GSG_HP_OUT[@]}"; do
-            GSG_HP_FOREIGN_FILE+=("$cand")
-            GSG_HP_FOREIGN_VALUE+=("$v")
-        done
-        hp_records config --file "$cand" -z --get-regexp '^include(if\..*)?\.path$'
+        hp_records config --file "$cand" -z --get-regexp '^(core\.hookspath|include(if\..*)?\.path)$'
         rc=$?
         if [ "$rc" -gt 1 ]; then
             printf '%s: cannot read the included git config %s (git config exit %s)%s\n' "$GSG_NAME" "$cand" "$rc" "${GSG_HP_ERR:+: $GSG_HP_ERR}" >&2
             return 1
         fi
         for rec in "${GSG_HP_OUT[@]}"; do
+            if [ "${rec%%$'\n'*}" = core.hookspath ]; then
+                GSG_HP_FOREIGN_FILE+=("$cand")
+                if [[ $rec == *$'\n'* ]]; then GSG_HP_FOREIGN_VALUE+=("${rec#*$'\n'}"); else GSG_HP_FOREIGN_VALUE+=(""); fi
+                continue
+            fi
             if [[ $rec != *$'\n'* ]]; then continue; fi
             GSG_HP_Q_BASE+=("$cand")
             GSG_HP_Q_PATH+=("${rec#*$'\n'}")
@@ -143,6 +193,17 @@ hp_walk_includes() {
 # ^ invariant sets GSG_HP_OWN and GSG_HP_FILE ("file:<path>") for the file git config --global edits; GSG_HP_FILE = "" when it holds no value
 # ^ invariant sets GSG_HP_FOREIGN_FILE and GSG_HP_FOREIGN_VALUE = parallel arrays for global-scope values in any other file; valueless counts as ""
 lifecycle_read_hooks_path() {
+    local rc=0
+    # ^ perf one temp folder and one realpath probe per read; a failed mktemp -d leaves hp_records its own files and its own failure (#173)
+    GSG_HP_REALPATH_M=""
+    GSG_HP_TMP="$(mktemp -d 2>/dev/null)" || GSG_HP_TMP=""
+    hp_read_hooks_path || rc=$?
+    if [ -n "$GSG_HP_TMP" ]; then rm -rf -- "$GSG_HP_TMP"; fi
+    GSG_HP_TMP=""
+    return "$rc"
+}
+
+hp_read_hooks_path() {
     local -r not_found=1 own_fields=2 list_fields=3
     local rc i scope origin kv key value path real
     local -A seen_origin=()
@@ -175,6 +236,7 @@ lifecycle_read_hooks_path() {
         path="${origin#file:}"
         if [[ -z ${seen_origin[$origin]:-} ]]; then
             seen_origin[$origin]=1
+            hp_realpath_m_fill
             real="$(lifecycle_realpath_m "$path" 2>/dev/null)" || hp_report_unresolved "$path" || return 1
             GSG_HP_SEEN[$real]=1
         fi

@@ -29,11 +29,13 @@ tools_is_windows() { gsg_is_windows; }
 # ^ invariant the file name of a scanner on this platform; callers build "$dir/$(tools_binary_name "$tool")", never "$dir/$tool"
 # ^ external trufflehog restarts itself by its own path and Go cannot start a Windows file without .exe (probed) => the scanners keep the .exe name
 tools_binary_name() {
-    if tools_is_windows; then
-        printf '%s.exe\n' "$1"
-    else
-        printf '%s\n' "$1"
-    fi
+    tools_binary_fill "$1"
+    printf '%s\n' "$REPLY"
+}
+
+# ^ perf sets REPLY = the name tools_binary_name prints, without a $(...) fork (about 20 ms each on Windows, #173)
+tools_binary_fill() {
+    if tools_is_windows; then REPLY="$1.exe"; else REPLY="$1"; fi
 }
 
 tools_has_version() {

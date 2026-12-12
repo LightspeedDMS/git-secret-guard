@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# ^ invariant shared by the *_real.sh files of the exemption area; sourced after tests/support/lib.sh
+# ^ invariant shared by the *_real.sh files of tests/scan (exemption area) and tests/audit; sourced after tests/support/lib.sh
 # ^ external trufflehog runs --no-verification => a fake credential is a "match"; see docs/scan.md#limits
 
 need_real_tools() {

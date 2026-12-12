@@ -266,7 +266,7 @@ Scenarios added while the catalog was automated. There is no N06. N09 to N16 com
 | N15, D21 | `tests/install/test_recorded_bash.sh` (D21 on the Windows suite: a git without bash is a recorded bash that is gone, or a stand-in `bash` first on `PATH`), `tests/install/test_jq_wrapper.sh` (the jq wrapper and the doctor shim) |
 | N16 | no test; documented only (install-time, the hook never runs the CLI wrapper) |
 | B01, B04 | `test_real_catalog_b*` |
-| C01 | `test_ignore_and_markers_real.sh`: `test_real_trufflehog_ignore_mutes_trufflehog_only`, `test_real_gitleaks_allow_mutes_betterleaks_only`, `test_real_both_markers_on_one_line_let_the_commit_succeed_in_either_order` |
+| C01 | `tests/audit/test_audit_scan_real.sh`: `test_the_whole_history_the_work_tree_and_head_exemptions_are_scanned_and_no_value_is_printed` (each marker mutes its own scanner only, both in either order); `test_real.sh`: `test_real_the_printed_both_marker_applied_as_printed_makes_the_same_commit_pass`, `test_real_betterleaks_inline_markers_and_config_precedence_1_9_0` |
 | C02 | `test_exemptions.sh`: `test_an_exemption_staged_in_the_same_commit_does_not_apply_but_the_next_commit_is_covered`, `test_head_gitleaks_files_are_applied_announced_and_the_staged_versions_never_are`; `test_exemptions_real.sh`: `test_real_a_staged_gitleaks_config_cannot_replace_the_one_at_head` |
 | C04, C05 (recorded) | `test_real_catalog_c*` |
 | D01–D05, D07–D09, D11–D16, D18–D20 | `test_real_catalog_d*` |

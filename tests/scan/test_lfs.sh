@@ -4,6 +4,8 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 # shellcheck source=tests/scan/guidance_helpers.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/guidance_helpers.sh"
+# shellcheck source=tests/support/lfs_fixture.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lfs_fixture.sh"
 
 begin() {
     local rc key_not_set=5
@@ -14,20 +16,6 @@ begin() {
     new_repo "$1" || return 1
     MARKER="$(new_marker)"
     set_env STUB_LOG="$SANDBOX/calls-$1" STUB_MARKER="$MARKER" STUB_RECORD="$SANDBOX/record-$1"
-}
-
-# ^ invariant args = path, content file; stores the object under <repo>/.git/lfs, stages the pointer of the LFS spec, sets LFS_OID
-# ^ external macOS has no sha256sum without the GNU keg, shasum comes with perl there; the tests accept either like the hook
-lfs_stage() {
-    local path="$1" content="$2" dir line
-    if command -v sha256sum >/dev/null 2>&1; then line="$(sha256sum -- "$content")"; else line="$(shasum -a 256 -- "$content")"; fi
-    LFS_OID="${line%% *}"
-    [[ $LFS_OID =~ ^[0-9a-f]{64}$ ]] || return 1
-    dir="$REPO/.git/lfs/objects/${LFS_OID:0:2}/${LFS_OID:2:2}"
-    mkdir -p -- "$dir" "$(dirname -- "$path")" || return 1
-    cp -- "$content" "$dir/$LFS_OID" || return 1
-    printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %s\n' "$LFS_OID" "$(wc -c <"$content" | tr -d ' ')" >"$path" || return 1
-    gitx add -- "$path"
 }
 
 test_an_lfs_object_is_scanned_instead_of_its_pointer() {

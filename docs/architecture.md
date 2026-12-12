@@ -100,6 +100,7 @@ loads the CLI libraries listed in the script and dispatches. The commands:
 | `doctor` | the machine and every repository under the roots (default: home) | only its findings record ([doctor.md](doctor.md)) |
 | `update` | state, the recorded checkout | the owner's fetch and fast-forward, a tag export, a child `install`, the update record ([install.md](auto-update.md#what-one-run-does)) |
 | `llm-scan` | the settings file `llm-scan` in the state dir (`status` and `doctor` read it and the outcome record `llm-scan.last`) | `enable`, `disable`, `timeout` and `cli` rewrite the settings file under a lock; `uninstall` removes `llm-scan` and `llm-scan.last` when each is a regular file, never a link (`lib/cli/llm_scan.sh`, [LLM controls](llm-scan.md#notice-and-controls)) |
+| `scan` | one repository: every commit of every ref, the index and the work tree; HEAD's exemptions; the settings | nothing of the repository (a private object dir and index copies); a private work dir it removes; the report on stdout ([audit.md](audit.md)) |
 | `uninstall` | state | after the update and findings locks: restores SmartGit and removes the Desktop link, restores `core.hooksPath` before it removes the hook config, then the timers, CLI link, `PATH` entry and share, puts back the originals install moved aside, removes the downloaded tools only with `--remove-tools`, and last the findings, update record and state ([install.md#uninstall](install.md#uninstall)) |
 
 `status` and `doctor` judge the hook with the same probe: one `git hook list` per event in a bare repository written by hand, so
@@ -113,7 +114,8 @@ One folder per context, no file directly in `lib/`. Each README says what belong
 | Folder | Holds | Loaded by |
 |---|---|---|
 | [core](../lib/core/README.md) | constants, settings loader, hook file lists, process groups, state record, message check | hook and CLI; sources nothing outside `lib/core/` |
-| [scan](../lib/scan/README.md) | extraction, exemptions, report, scanner runner and adapters, our rule file | hook; the CLI loads `exempt.sh` for doctor |
+| [scan](../lib/scan/README.md) | extraction, exemptions, report, scanner runner and adapters, our rule file | hook; the CLI loads `exempt.sh` for doctor, and `extract.sh` and the adapters for `scan` |
+| [audit](../lib/audit/README.md) | `scan`: the walk over every commit and the work tree, the exemption variants, value recovery, the report and the value mask | CLI |
 | [install](../lib/install/README.md) | install, uninstall, tools, `core.hooksPath`, CLI on `PATH` | CLI |
 | [inspect](../lib/inspect/README.md) | `status`, `doctor` and its findings record | CLI |
 | [autoupdate](../lib/autoupdate/README.md) | the update cycle, the doctor and update timers | CLI |

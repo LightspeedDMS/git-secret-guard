@@ -4,6 +4,8 @@
 # ^ why not reachable by accident, not by a plain no-op; each stand-in must know the hook's own arguments (extract.awk, the count file)
 # shellcheck source=tests/support/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
+# shellcheck source=tests/support/lfs_fixture.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lfs_fixture.sh"
 
 begin() {
     local rc key_not_set=5
@@ -31,18 +33,6 @@ assert_gnubin_wins() {
     assert_contains "$(recorded "$2")" "$MARKER" "the object content reached the scanner"
 }
 
-# ^ coupled tests/scan/test_lfs.sh:lfs_stage, the same pointer and storage layout
-lfs_stage_object() {
-    local path="$1" content="$2" dir oid
-    oid="$(sha256sum -- "$content")" || return 1
-    oid="${oid%% *}"
-    dir="$REPO/.git/lfs/objects/${oid:0:2}/${oid:2:2}"
-    mkdir -p -- "$dir" "$(dirname -- "$path")" || return 1
-    cp -- "$content" "$dir/$oid" || return 1
-    printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %s\n' "$oid" "$(wc -c <"$content" | tr -d ' ')" >"$path" || return 1
-    gitx add -- "$path"
-}
-
 # ^ invariant prints what the stub scanner recorded for the test, "" when it never ran
 recorded() { if [ -f "$SANDBOX/record-$1.trufflehog" ]; then cat -- "$SANDBOX/record-$1.trufflehog"; fi; }
 
@@ -64,7 +54,7 @@ test_a_counts_lying_awk_first_on_path_still_lets_a_commit_pass_unscanned() {
 test_a_no_op_head_first_on_path_drops_an_lfs_object_from_the_scan() {
     begin head || return 1
     printf 'object line %s\n' "$MARKER" >"$SANDBOX/obj-head" || return 1
-    lfs_stage_object data/big.dat "$SANDBOX/obj-head" || return 1
+    lfs_stage data/big.dat "$SANDBOX/obj-head" || return 1
     shadow head 'exit 0' || return 1
     commit_cap "head lies"
     if gnubin_has head; then assert_gnubin_wins head head; return 0; fi
@@ -77,7 +67,7 @@ test_a_no_op_head_first_on_path_drops_an_lfs_object_from_the_scan() {
 test_a_no_op_mv_first_on_path_scans_the_pointer_instead_of_the_lfs_object() {
     begin mv || return 1
     printf 'object line %s\n' "$MARKER" >"$SANDBOX/obj-mv" || return 1
-    lfs_stage_object data/big.dat "$SANDBOX/obj-mv" || return 1
+    lfs_stage data/big.dat "$SANDBOX/obj-mv" || return 1
     shadow mv 'exit 0' || return 1
     commit_cap "mv lies"
     if gnubin_has mv; then assert_gnubin_wins mv mv; return 0; fi
@@ -89,7 +79,7 @@ test_a_no_op_mv_first_on_path_scans_the_pointer_instead_of_the_lfs_object() {
 lfs_commit_with_shadow() {
     begin "$1" || return 1
     printf 'object line %s\n' "$MARKER" >"$SANDBOX/obj-$1" || return 1
-    lfs_stage_object data/big.dat "$SANDBOX/obj-$1" || return 1
+    lfs_stage data/big.dat "$SANDBOX/obj-$1" || return 1
     shadow "$1" "$2" || return 1
     commit_cap "$1 lies"
 }

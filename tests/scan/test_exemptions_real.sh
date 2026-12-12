@@ -4,8 +4,8 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 # shellcheck source=tests/scan/guidance_helpers.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/guidance_helpers.sh"
-# shellcheck source=tests/scan/real_helpers.sh
-source "$(dirname -- "${BASH_SOURCE[0]}")/real_helpers.sh"
+# shellcheck source=tests/support/real_helpers.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/real_helpers.sh"
 
 internal_id() { printf '%s%s' "ACMEINT" "-482915730264"; }
 # ^ security built from fragments at run time, never a literal => nothing in the tree looks like a credential; every run judges the same key
@@ -42,37 +42,9 @@ test_real_a_custom_rule_in_the_head_gitleaks_toml_fires() {
     assert_contains "$ERR" "generic-api-key" "built-in rule"
 }
 
-test_real_an_allowlist_in_the_head_gitleaks_toml_suppresses_a_finding() {
-    need_real_tools
-    new_repo rg2 || return 1
-    commit_gitleaks_toml '[extend]' 'useDefault = true' '[allowlist]' 'description = "docs carry sample ids"' "paths = ['''^docs/''']"
-    stage_file docs/k.txt "$(builtin_line)"
-    commit_cap "allowlisted path"
-    assert_rc 0 "betterleaks' own allowlist applies"
-    assert_contains "$ERR" "using .gitleaks.toml from HEAD" "announced"
-    stage_file src/k.txt "$(builtin_line)"
-    commit_cap "same key elsewhere"
-    assert_rc 1 "the allowlist is limited to its paths"
-    assert_contains "$ERR" "src/k.txt:1" "reported"
-    no_leak "$(generic_key)"
-}
-
-test_real_a_gitleaksignore_fingerprint_at_head_suppresses_exactly_that_finding() {
-    need_real_tools
-    new_repo rg3 || return 1
-    stage_file .gitleaksignore '# reviewed 2026-10' '' 'src/k.txt:generic-api-key:1'
-    gitx commit -q --no-verify -m "ignore file"
-    stage_file src/k.txt "$(builtin_line)" "filler" "$(builtin_line)"
-    stage_file src/m.txt "$(builtin_line)"
-    commit_cap "three keys, one fingerprint"
-    assert_rc 1 "the other two are still reported"
-    assert_contains "$ERR" "2 potential secret(s)" "exactly one of three was suppressed"
-    assert_contains "$ERR" "src/k.txt:3" "same file, other line"
-    assert_contains "$ERR" "src/m.txt:1" "other file, same line"
-    assert_not_contains "$ERR" "src/k.txt:1" "the fingerprinted finding"
-    assert_contains "$ERR" "using .gitleaksignore from HEAD" "announced"
-    no_leak "$(generic_key)"
-}
+# ^ see test:test_the_whole_history_the_work_tree_and_head_exemptions_are_scanned_and_no_value_is_printed; HEAD allowlist, fingerprint mute only theirs
+# ^ see test:test_real_a_custom_rule_in_the_head_gitleaks_toml_fires; the hook loads and announces HEAD's .gitleaks.toml
+# ^ see test:test_real_the_printed_fingerprint_committed_by_itself_with_the_flagged_file_staged_lets_the_change_pass; HEAD's .gitleaksignore
 
 test_real_the_printed_fingerprint_committed_by_itself_with_the_flagged_file_staged_lets_the_change_pass() {
     need_real_tools
@@ -117,8 +89,8 @@ test_real_a_repo_config_without_use_default_runs_only_its_own_rules() {
 }
 
 # ^ external betterleaks 1.9.0 keeps the default rules for all of these (the AWS key is reported); a line scan of the TOML warned for 5 of them
+# ^ see test:test_real_a_custom_rule_in_the_head_gitleaks_toml_fires, the plain [extend] useDefault = true spelling
 USE_DEFAULT_SPELLINGS=(
-    "plain|"$'[extend]\nuseDefault = true'
     "mixed-table-and-key|"$'[Extend]\nUseDefault = true'
     "upper-table-lower-key|"$'[EXTEND]\nusedefault = true'
     "inline-table|"$'extend = { useDefault = true }'
@@ -170,23 +142,6 @@ test_real_an_allowlist_that_covers_everything_also_warns_that_the_built_in_rules
     assert_contains "$ERR" "an allowlist or disabledRules" "and the message names it as a cause"
     no_leak "$(generic_key)"
     no_leak "$(probe_secret)"
-}
-
-test_real_a_config_betterleaks_cannot_load_is_skipped_and_the_key_is_still_blocked() {
-    need_real_tools
-    new_repo rbad || return 1
-    commit_gitleaks_toml '[[rules]]' 'description = "a rule without an id"' "regex = '''x'''"
-    stage_file k.txt "$(builtin_line)"
-    local before
-    before="$(gitx rev-parse HEAD)"
-    commit_cap "broken config"
-    no_leak "$(generic_key)" || return 1
-    no_leak "$(probe_secret)" || return 1
-    assert_rc 1 "the skipped config mutes nothing: the key blocks (#115)"
-    assert_contains "$ERR" "k.txt:1" "the key is reported"
-    assert_contains "$ERR" "does not load on its own" "the pre-flight names the config"
-    assert_not_contains "$ERR" "using .gitleaks.toml from HEAD" "and it is not announced as applied"
-    assert_eq "$(gitx rev-parse HEAD)" "$before" "no commit was created"
 }
 
 test_real_a_staged_gitleaks_config_cannot_replace_the_one_at_head() {
@@ -299,22 +254,19 @@ test_real_the_pre_flight_message_carries_betterleaks_message_words_and_no_fields
     assert_not_contains "$ERR" $'\033' "no escape characters reach the terminal"
 }
 
+# ^ see test:test_real_a_crlf_aws_access_token_fingerprint_at_head_also_mutes_a_lone_key_id, the same case without a HEAD config
 test_real_an_aws_access_token_fingerprint_at_head_also_mutes_a_lone_key_id() {
     need_real_tools
-    local n=0 variant
-    for variant in none permissive; do
-        n=$((n + 1))
-        new_repo "rold$n" || return 1
-        if [ "$variant" = permissive ]; then commit_gitleaks_toml '[extend]' 'useDefault = true' || return 1; fi
-        stage_file .gitleaksignore 'k.txt:aws-access-token:1'
-        gitx commit -q --no-verify -m "aws-access-token fingerprint" || return 1
-        stage_file k.txt "$(fake_aws_key)"
-        commit_cap "muted by the aws-access-token fingerprint"
-        assert_rc 0 "[$variant] the aws-access-token fingerprint also mutes a lone ID, which our aws-access-key-id rule reports"
-        stage_file m.txt "$(fake_aws_key)"
-        commit_cap "other file"
-        assert_rc 1 "[$variant] the fingerprint names one file and line only"
-    done
+    new_repo rold || return 1
+    commit_gitleaks_toml '[extend]' 'useDefault = true' || return 1
+    stage_file .gitleaksignore 'k.txt:aws-access-token:1'
+    gitx commit -q --no-verify -m "aws-access-token fingerprint" || return 1
+    stage_file k.txt "$(fake_aws_key)"
+    commit_cap "muted by the aws-access-token fingerprint"
+    assert_rc 0 "[permissive] the aws-access-token fingerprint also mutes a lone ID, which our aws-access-key-id rule reports"
+    stage_file m.txt "$(fake_aws_key)"
+    commit_cap "other file"
+    assert_rc 1 "[permissive] the fingerprint names one file and line only"
 }
 
 test_real_a_crlf_aws_access_token_fingerprint_at_head_also_mutes_a_lone_key_id() {

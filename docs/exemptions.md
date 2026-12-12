@@ -88,7 +88,7 @@ nothing was scanned.`
 ## Inline markers: skip one line, per tool
 
 Verified with the real trufflehog 3.99.2 and betterleaks 1.9.0
-(`tests/scan/test_ignore_and_markers_real.sh`, `tests/scan/test_real.sh`; trufflehog runs without verification, so a fake token is a plain match, see [scan.md](scan.md#limits)):
+(`tests/audit/test_audit_scan_real.sh`, `tests/scan/test_real.sh`; trufflehog runs without verification, so a fake token is a plain match, see [scan.md](scan.md#limits)):
 
 | Marker on the same line as the secret | trufflehog | betterleaks | Commit |
 |---|---|---|---|

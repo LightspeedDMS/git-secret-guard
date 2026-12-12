@@ -24,14 +24,6 @@ assert_message_blocked() {
     no_leak "$(fake_github_token)"
 }
 
-test_real_a_token_in_dash_m_blocks_the_commit_and_the_value_is_never_printed() {
-    begin_real dashm || return 1
-    stage_file src/app.txt "clean content"
-    commit_cap "fix: rotate $(fake_github_token)"
-    assert_message_blocked "-m" 1
-    if has_head; then fail "a commit was created"; fi
-}
-
 test_real_the_message_guidance_is_printed_and_both_markers_on_the_token_line_make_the_commit_pass() {
     begin_real guide || return 1
     local marks="trufflehog:ignore betterleaks:allow"

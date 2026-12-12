@@ -600,8 +600,10 @@ to load is skipped and replaces nothing, so the PII rules run ([Exemptions](exem
   `*.gem`; `verification-metadata.xml`, `Database.refactorlog`; a path ending in `.git`. It also drops values that are
   placeholders such as `true`, `${VAR}` and `{{ name }}`. Verified with the real tools
   (`test_real_betterleaks_default_path_allowlist_hides_a_key_id_but_trufflehog_still_covers_its_own_kinds`): an AWS access
-  key ID on its own, a kind only betterleaks detects, **passes** under `node_modules/`, `package-lock.json`, `*.svg`,
-  `go.sum`, `vendor/github.com/` and `*.pdf`, and is blocked at a normal path. A GitHub token under `node_modules/` is
+  key ID on its own, a kind only betterleaks detects, **passes** under `node_modules/`
+  (`test_real_a_lone_aws_key_id_under_a_skipped_path_passes_with_and_without_a_repo_config`), `package-lock.json`, `*.svg`,
+  `go.sum`, `vendor/github.com/` and `*.pdf`, and is blocked at a normal path
+  (`test_real_a_lone_aws_key_id_blocks_with_and_without_a_repo_config`). A GitHub token under `node_modules/` is
   still blocked, by trufflehog.
 - **A commit cannot mute itself with a betterleaks config or ignore file.** `--config` and `--gitleaks-ignore-path` point at
   private files, and a root `.gitleaksignore` or `.betterleaksignore` added by the commit is scanned under another name

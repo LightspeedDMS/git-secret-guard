@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# ^ see doc:docs/exemptions.md; .secret-scan-ignore paths and inline markers, real scanners; HEAD's betterleaks config = test_exemptions_real.sh
+# ^ see doc:docs/exemptions.md; .secret-scan-ignore paths, real scanners; HEAD's betterleaks config = test_exemptions_real.sh
 # shellcheck source=tests/support/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
-# shellcheck source=tests/scan/real_helpers.sh
-source "$(dirname -- "${BASH_SOURCE[0]}")/real_helpers.sh"
+# shellcheck source=tests/support/real_helpers.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/real_helpers.sh"
 
 test_real_excluded_paths_are_not_scanned_and_the_rest_is() {
     need_real_tools
     new_repo rs1 || return 1
     commit_ignore_file 'tests/fixtures/**   # synthetic keys for parser tests'
-    stage_file tests/fixtures/k.txt "$(token_line)"
+    # ^ why token_line '', not bare; an empty marker prints the same line, a file with no call passing one => shellcheck SC2119
+    stage_file tests/fixtures/k.txt "$(token_line '')"
     stage_file src/a.txt "$(token_line)"
     commit_cap "mixed"
     assert_rc 1 "the src finding blocks"
@@ -89,40 +90,7 @@ test_real_catch_all_patterns_exempt_what_git_glob_semantics_say() {
     done
 }
 
-test_real_trufflehog_ignore_mutes_trufflehog_only() {
-    need_real_tools
-    new_repo rm1 || return 1
-    stage_file f.txt "$(token_line '# trufflehog:ignore')"
-    commit_cap "tf marker"
-    assert_rc 1 "betterleaks still blocks"
-    reported_by_betterleaks || fail "betterleaks row missing: ${ERR:0:300}"
-    if reported_by_trufflehog; then fail "trufflehog reported a line carrying trufflehog:ignore"; fi
-    no_leak "$(fake_github_token)"
-}
-
-test_real_gitleaks_allow_mutes_betterleaks_only() {
-    need_real_tools
-    new_repo rm2 || return 1
-    stage_file f.txt "$(token_line '# gitleaks:allow')"
-    commit_cap "gl marker"
-    assert_rc 1 "trufflehog still blocks"
-    reported_by_trufflehog || fail "trufflehog row missing: ${ERR:0:300}"
-    if reported_by_betterleaks; then fail "betterleaks reported a line carrying gitleaks:allow"; fi
-    no_leak "$(fake_github_token)"
-}
-
-test_real_both_markers_on_one_line_let_the_commit_succeed_in_either_order() {
-    need_real_tools
-    local n=0 markers
-    for markers in '# trufflehog:ignore gitleaks:allow' '// gitleaks:allow trufflehog:ignore'; do
-        n=$((n + 1))
-        new_repo "rm3-$n" || return 1
-        stage_file f.txt "$(token_line "$markers")"
-        commit_cap "both markers"
-        assert_rc 0 "[$markers] neither tool reports"
-        assert_empty "$OUT" "stdout stays empty"
-        assert_pass_line_only "$ERR" "only the pass line"
-    done
-}
+# ^ see test:test_the_whole_history_the_work_tree_and_head_exemptions_are_scanned_and_no_value_is_printed (audit t/g/a/a2.txt), one marker, both, either order
+# ^ see test:test_real_the_printed_both_marker_applied_as_printed_makes_the_same_commit_pass (test_real.sh); the hook filters no marker itself
 
 run_file_tests

@@ -6,8 +6,9 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lifecycle.sh"
 # shellcheck source=tests/support/doctor.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/doctor.sh"
 
+# ^ coupled issue #72 dr_begin keeps the CLI folder off PATH; doctor reports it as information only, never as a PROBLEM or a WARNING
 test_a_healthy_machine_exits_0_and_shows_the_machine_section() {
-    local want
+    local want listed
     dr_begin || return 1
     want="$(<"$GSG_PROJECT/VERSION")" || return 1
     doctor
@@ -24,14 +25,6 @@ test_a_healthy_machine_exits_0_and_shows_the_machine_section() {
     assert_contains "$OUT" "summary: 0 repos, 0 covered" "the summary line"
     assert_not_contains "$OUT" "PROBLEM" "nothing wrong"
     assert_eq "$ERR" "git-secret-guard: note: GIT_CONFIG_GLOBAL is set; the global git config used is $SANDBOX/gitconfig" "stderr is only the one-line note"
-}
-
-# ^ coupled issue #72 dr_begin keeps the CLI folder off PATH; doctor reports it as information only, never as a PROBLEM or a WARNING
-test_doctor_says_when_the_cli_folder_is_not_on_path_as_information_only() {
-    local listed
-    dr_begin || return 1
-    doctor
-    assert_rc 0 "doctor with the CLI folder off PATH"
     assert_contains "$OUT" "  info     CLI folder: $LC_BIN is not on the PATH this shell runs with" "the information line"
     assert_not_contains "$OUT" "  WARNING  CLI folder" "the CLI folder is no warning"
     # ^ why count the listed WARNING lines, not assume zero; a macOS runner's old /usr/bin/git is a warning of its own
@@ -41,7 +34,10 @@ test_doctor_says_when_the_cli_folder_is_not_on_path_as_information_only() {
     else
         assert_contains "$OUT" "warnings: $listed (" "only the warnings listed are counted"
     fi
-    assert_not_contains "$OUT" "PROBLEM" "and no problem"
+}
+
+test_doctor_is_silent_about_the_cli_folder_when_it_is_on_path() {
+    dr_begin || return 1
     set_env PATH="$LC_BIN/:$SANDBOX/pathbin:$TEST_BASE_PATH"
     doctor
     assert_rc 0 "doctor with the CLI folder on PATH"
@@ -128,27 +124,6 @@ test_a_hook_command_that_is_missing_or_not_executable_is_a_problem() {
     assert_contains "$OUT" "hook command is missing or not executable" "also when the file is gone"
 }
 
-test_a_duplicated_or_disabled_hook_config_is_a_problem() {
-    dr_begin || return 1
-    gitx config --global --add hook.git-secret-guard.event pre-push || return 1
-    doctor
-    assert_rc 1 "three events"
-    assert_contains "$OUT" "hook.git-secret-guard.event has 3 values (global $SANDBOX/gitconfig; global $SANDBOX/gitconfig; global $SANDBOX/gitconfig), 2 of them wanted events, want exactly two, pre-commit and commit-msg; run git-secret-guard install" "count, scope and file, never the values"
-    assert_not_contains "$OUT" "pre-push" "the foreign value is not printed"
-    gitx config --global --replace-all hook.git-secret-guard.event pre-commit || return 1
-    gitx config --global --add hook.git-secret-guard.event commit-msg || return 1
-    gitx config --global --add hook.git-secret-guard.command /elsewhere/secret-scan || return 1
-    doctor
-    assert_rc 1 "two commands"
-    assert_contains "$OUT" "hook.git-secret-guard.command has 2 values (global $SANDBOX/gitconfig; global $SANDBOX/gitconfig), 1 of them the installed hook, want exactly one, the installed hook [$(lc_hook_command "$LC_DATA")]; run git-secret-guard install" "count, scope and file, and whether one is the installed hook"
-    assert_not_contains "$OUT" "/elsewhere/secret-scan" "the foreign value is not printed"
-    gitx config --global --replace-all hook.git-secret-guard.command "$(lc_hook_command "$LC_DATA")" || return 1
-    gitx config --global hook.git-secret-guard.enabled false || return 1
-    doctor
-    assert_rc 1 "disabled in the global config"
-    assert_contains "$OUT" "hook.git-secret-guard.enabled=false in the global config ($SANDBOX/gitconfig) switches the hook off everywhere; remove it" "names the file"
-}
-
 test_the_machine_section_judges_enabled_by_gits_own_parser_and_names_a_valueless_key() {
     local v
     dr_begin || return 1
@@ -156,7 +131,7 @@ test_the_machine_section_judges_enabled_by_gits_own_parser_and_names_a_valueless
         gitx config --global hook.git-secret-guard.enabled "$v" || return 1
         doctor
         assert_rc 1 "[$v] is false for git"
-        assert_contains "$OUT" "hook.git-secret-guard.enabled=$v in the global config" "[$v] named"
+        assert_contains "$OUT" "hook.git-secret-guard.enabled=$v in the global config ($SANDBOX/gitconfig) switches the hook off everywhere; remove it" "[$v] named with its file"
     done
     gitx config --global hook.git-secret-guard.enabled true || return 1
     case "$(git_enabled_sections)" in
@@ -218,8 +193,8 @@ test_the_machine_section_never_prints_a_hook_config_value() {
     gitx config --global --add hook.git-secret-guard.event "pre-push-$marker" || return 1
     doctor
     assert_rc 1 "a polluted global hook config"
-    assert_contains "$OUT" "hook.git-secret-guard.command has 2 values" "reported by count"
-    assert_contains "$OUT" "hook.git-secret-guard.event has 3 values" "also the event"
+    assert_contains "$OUT" "hook.git-secret-guard.command has 2 values (global $SANDBOX/gitconfig; global $SANDBOX/gitconfig), 1 of them the installed hook, want exactly one, the installed hook [$(lc_hook_command "$LC_DATA")]; run git-secret-guard install" "reported by count, scope and file, and whether one is the installed hook"
+    assert_contains "$OUT" "hook.git-secret-guard.event has 3 values (global $SANDBOX/gitconfig; global $SANDBOX/gitconfig; global $SANDBOX/gitconfig), 2 of them wanted events, want exactly two, pre-commit and commit-msg; run git-secret-guard install" "also the event"
     no_leak "$marker"
     gitx config --global --replace-all hook.git-secret-guard.command "/bin/true --token=$marker" || return 1
     doctor

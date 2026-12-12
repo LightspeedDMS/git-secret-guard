@@ -42,6 +42,12 @@ test_an_unsigned_newest_tag_is_a_recorded_skip_shown_by_status_and_doctor() {
     assert_rc 0 "a later release signed with the recorded key"
     assert_record updated "" "is installed"
     assert_eq "$(<"$LC_DATA/VERSION")" 1.2.0 "the newest signed release"
+    assert_eq "$(<"$LC_STATE/release")" "git-secret-guard release record 1
+version=1.2.0
+verdict=verified
+by=update
+tag=v1.2.0
+signers=$(rk_fpr release)" "the update's child records the tag its updater checked"
 }
 
 # ^ invariant the attacker's release carries the attacker's key in its key file => only a check with the recorded key refuses it
@@ -139,6 +145,7 @@ test_an_install_of_1_5_1_updates_to_the_first_signed_release_and_records_the_key
     assert_record updated "" "installs the first signed release"
     assert_eq "$(<"$LC_DATA/VERSION")" 1.6.0 "installed"
     assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers release)" "and its install recorded the key"
+    assert_contains "$(<"$LC_STATE/release")" $'\nverdict=not-verified\nby=update\nreason=the update from 1.5.1 checks no release signature' "the 1.5.1 updater checked nothing"
     au_release 1.7.0 - && au_publish || return 1
     upd
     assert_record skipped bad-signature "the next update is checked with the recorded key"

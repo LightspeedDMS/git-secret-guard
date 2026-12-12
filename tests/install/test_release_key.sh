@@ -67,6 +67,8 @@ test_an_install_not_at_a_release_tag_records_the_trees_key_and_says_it_is_no_ver
     assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers alpha)" "the key line of the tree is recorded, alone"
     assert_contains "$(<"$SANDBOX/ri-first.out")" "release signing key $(rk_fpr alpha) recorded in $LC_STATE/allowed_signers" "the fingerprint is printed"
     assert_contains "$(<"$SANDBOX/ri-first.out")" "not a verified release (HEAD is not at a release tag)" "and why the release is not verified"
+    assert_eq "$(<"$LC_STATE/release")" "$(printf '%s\n' 'git-secret-guard release record 1' "version=$(<"$RI_CO/VERSION")" 'verdict=not-verified' 'by=install' \
+        'reason=HEAD is not at a release tag')" "the verdict is recorded for status and doctor, one line per value"
     assert_contains "$(<"$LC_DATA/settings")" "SSH_KEYGEN_BIN=$RK_KEYGEN" "the settings name the ssh-keygen install found"
     run_cap env -i "${LC_ENV[@]}" "${EXTRA_ENV[@]}" "$LC_DATA/bin/git-secret-guard" uninstall </dev/null
     assert_rc 0 "uninstall"
@@ -74,10 +76,47 @@ test_an_install_not_at_a_release_tag_records_the_trees_key_and_says_it_is_no_ver
     assert_no_file "$LC_STATE" "and the state dir with it"
 }
 
+# ^ invariant #128; the update's child is verified by the checked tag, else only by an updater of 1.6.0 to 1.9.0 (they check every tag and name none)
+test_the_update_childs_verdict_follows_the_checked_tag_or_a_checking_updater() {
+    local dir="$SANDBOX/relrec" kg="$SANDBOX/relrec-keygen"
+    rk_require
+    mkdir -p -- "$dir" && printf '1.10.0\n' >"$dir/VERSION" && { rk_signers alpha && rk_signers beta; } >"$dir/allowed_signers" || return 1
+    # ^ invariant the stand-in prints one fingerprint for any input => two recorded keys never read as ok (one ssh-keygen -l for all keys)
+    printf '#!/bin/sh\ncat >/dev/null\necho "256 %s x (ED25519)"\n' "$(rk_fpr alpha)" >"$kg" && chmod 755 "$kg" || return 1
+    run_cap env -i PATH="$TEST_BASE_PATH" bash -c 'set -u
+        for l in core/common gitup/gitup install/tools install/install_path install/install_release_key install/install_release_record; do
+            source "$1/lib/$l.sh" || exit 99
+        done
+        GSG_ROOT="$2" GSG_STATE_DIR="$2" AU_LET_IN=1 IRK_TAG="" IRK_WHY="" IRK_FPRS=() IRK_REC_FPRS=(SHA256:rec)
+        for c in 1.6.0: 1.9.0: 1.10.0: 1.10.0:v1.10.0 1.10.0:v1.9.9 1.5.1: 1.5.1:v1.10.0; do
+            ST_VERSION="${c%%:*}" GSG_UPDATE_SIGNED_TAG="${c#*:}" install_release_record_write && mapfile -t r <"$2/release" || exit 98
+            printf "%s|%s|%s\n" "$c" "${r[2]}" "${r[4]}"
+        done
+        cap() { printf "%s|%s|%s\n" "$@"; }
+        GSG_RELEASE_KEY_RECORD="$2/allowed_signers" ST_VERSION=1.10.0 ST_AUTO_UPDATE=no SSH_KEYGEN_BIN="$3" TIMEOUT_BIN="$(command -v timeout)"
+        printf "%s\n" "git-secret-guard release record 1" version=1.10.0 verdict=bogus by=install reason=r >"$2/release" && release_record_lines cap
+        printf "%s\n" "git-secret-guard release record 1" version=1.0.0 verdict=not-verified by=install reason=r >"$2/release" && release_record_lines cap
+    ' _ "$GSG_PROJECT" "$dir" "$kg" </dev/null
+    assert_rc 0 "the writer runs for every case"
+    assert_eq "$OUT" "1.6.0:|verdict=verified|tag=v1.10.0
+1.9.0:|verdict=verified|tag=v1.10.0
+1.10.0:|verdict=not-verified|reason=the update from 1.10.0 named no checked tag for v1.10.0
+1.10.0:v1.10.0|verdict=verified|tag=v1.10.0
+1.10.0:v1.9.9|verdict=not-verified|reason=the update from 1.10.0 named no checked tag for v1.10.0
+1.5.1:|verdict=not-verified|reason=the update from 1.5.1 checks no release signature
+1.5.1:v1.10.0|verdict=verified|tag=v1.10.0
+info|release key|ssh-ed25519, ssh-ed25519 ($dir/allowed_signers; fingerprint not shown: $kg -l printed 1 fingerprints for 2 keys)
+WARNING|installed release v1.10.0|unknown (the record $dir/release is not valid, its values do not fit together; the next install replaces it)
+info|release key|ssh-ed25519, ssh-ed25519 ($dir/allowed_signers; fingerprint not shown: $kg -l printed 1 fingerprints for 2 keys)
+info|installed release v1.10.0|unknown (the record $dir/release is of v1.0.0; the next install replaces it)" "verified only by the checked tag or a 1.6.0 to 1.9.0 updater; an invalid or other record is unknown"
+}
+
 test_an_install_at_a_tag_signed_by_the_trees_key_is_a_verified_release() {
     ri_checkout alpha && rk_tag "$RI_CO" alpha v1.0.0 || return 1
     ri_install
     assert_rc 0 "install from a checkout at a signed release tag"
+    assert_eq "$(<"$LC_STATE/release")" "$(printf '%s\n' 'git-secret-guard release record 1' "version=$(<"$RI_CO/VERSION")" verdict=verified by=install \
+        tag=v1.0.0 "signers=$(rk_fpr alpha)")" "the verdict and the signing key are recorded"
     assert_eq "$(<"$LC_STATE/allowed_signers")" "$(rk_signers alpha)" "the key is recorded"
     assert_contains "$OUT" "tag v1.0.0 at HEAD is signed by this key, a verified release" "the verification is said"
     assert_not_contains "$OUT" "not a verified release" "and nothing else"

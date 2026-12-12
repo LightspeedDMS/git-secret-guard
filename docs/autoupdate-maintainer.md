@@ -57,6 +57,14 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   (`test_needs_install_compares_with_the_state_and_with_the_installed_copy`,
   `test_a_state_ahead_of_the_installed_copy_still_installs`). Comparing with the state alone would leave such a machine
   stuck on the old copy for ever.
+- **The release record (#128, `lib/install/install_release_record.sh`)** is written by the update's child install, not by `update`:
+  `autoupdate_child_install` passes `GSG_UPDATE_SIGNED_TAG=<the tag AU_SIGNED names>` and the child records `verified at update` when that
+  tag is `v<its VERSION>` (the keys recorded before it as `signers=`). An updater of 1.6.0 to 1.9.0 passes no tag; it checks every tag it
+  installs, so a child with `ST_VERSION` (the updater's version: `install_write_state` never refreshes it) in that range
+  (`GSG_RELREC_FIRST_CHECKING` to `GSG_RELREC_LAST_WITHOUT`) is verified too. Older is `not-verified` (checks nothing), and a newer
+  updater without a matching tag is `not-verified` too (`test_the_update_childs_verdict_follows_the_checked_tag_or_a_checking_updater`,
+  `test_an_install_of_1_5_1_updates_to_the_first_signed_release_and_records_the_key`). `status` and
+  `doctor` read the file only (`release_record_lines`), never git.
 - **The signature check (#104, `autoupdate_tag_signed`)** uses only `GSG_RELEASE_KEY_RECORD` (`<state dir>/allowed_signers`, written by
   `install_release_key_promote`) and the `SSH_KEYGEN_BIN` of the settings; the key file of the tag's tree never takes part, so a release that
   swaps it is refused (`test_a_tag_signed_by_another_key_is_skipped_even_when_its_release_carries_that_key`). The record must pass

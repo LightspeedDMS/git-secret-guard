@@ -266,7 +266,7 @@ test_restore_system_git_puts_the_originals_back_without_dnf_or_the_network() {
     assert_rc 0 "takeover"
     rm -f -- "$SANDBOX/gitup.log"
     lc_path_without dnf || return 1
-    set_env PATH="$GU_ROOT/usr/local/bin:$SANDBOX/pathfarm-dnf"
+    set_env PATH="$GU_ROOT/usr/local/bin:$LC_PATH_WITHOUT"
     gsg restore-system-git </dev/null
     assert_rc 0 "restore-system-git"
     gu_untouched "restore"

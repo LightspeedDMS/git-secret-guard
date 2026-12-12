@@ -876,9 +876,10 @@ Result: not yet recorded.
 - **Windows: XDG variables.** Native git hands the hook `XDG_*` as `C:/dir` and only `HOME`, `PATH` and `TMP` are turned back;
   `gsg_posix_path` normalises them for `state_dir_path` and `paths_init`, which also accepts a `C:\dir` a Windows user typed.
 - **Windows: `ln -s`** refuses a missing target and copies an existing one unless `MSYS=winsymlinks:sys`; native git cannot read
-  those links, so a symlink fixture feeds nothing to git (skip list). A stand-in's path farm (`lc_standin`) is such a link farm: git cannot
-  spawn its `sh.exe` ("Function not implemented"), so a test drops the farm with `lc_path_reset` before git runs again. The test process exports the variable, `GSG_ENV`
-  deliberately does not, so the product cannot lean on it.
+  those links, so a symlink fixture feeds nothing to git (skip list). A stand-in's path farm (`lc_standin`, `lc_path_without`)
+  links only the `PATH` directories holding the tool; when it replaces git's own directory, git cannot spawn its `sh.exe`
+  ("Function not implemented"), so a test drops the farm with `lc_path_reset` before git runs again. The test process exports the
+  variable, `GSG_ENV` deliberately does not, so the product cannot lean on it.
 - **Windows: the work dir ignores a `TMPDIR` outside `HOME`** (NTFS ignores `chmod`, the profile ACL keeps staged lines private).
   Tests look at `TEST_WORK_BASE`, never `$SANDBOX/tmp`; an `includeIf` aimed at the wrong one silently sabotages nothing, and a
   fail-closed test goes green or red for the wrong reason.

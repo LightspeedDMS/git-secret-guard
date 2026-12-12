@@ -429,7 +429,7 @@ test_a_machine_without_dnf_or_curl_has_no_route_and_says_why() {
     assert_contains "$ERR" "config-based hooks need git >= 2.54, install refused" "today's refusal follows"
     gu_rpm_setup || return 1
     lc_path_without curl || return 1
-    set_env PATH="$GU_ROOT/usr/local/bin:$SANDBOX/pathfarm-curl"
+    set_env PATH="$GU_ROOT/usr/local/bin:$LC_PATH_WITHOUT"
     gsg install --upgrade-git </dev/null
     assert_rc 1 "no curl"
     assert_contains "$ERR" "curl is required to download" "names curl"

@@ -31,6 +31,13 @@ LLM_ALLOW_A_FIELD=()
 LLM_ALLOW_A_GLOB=()
 LLM_ALLOW_A_KIND=()
 LLM_ALLOW_A_VALUE=()
+# ^ invariant the _LINE and _REASON arrays run in parallel with their entry table; LLM_ALLOW_HIT = the index the last drop matched, -1 none
+LLM_ALLOW_A_REASON=()
+LLM_ALLOW_SETTINGS_LINE=()
+LLM_ALLOW_SETTINGS_REASON=()
+LLM_ALLOW_ORG_LINE=()
+LLM_ALLOW_ORG_REASON=()
+LLM_ALLOW_HIT=-1
 LLM_ALLOW_DESC_HEADER=""
 LLM_ALLOW_CAT_ID=()
 LLM_ALLOW_CAT_CODE=()
@@ -87,7 +94,7 @@ _la_segment_pattern() {
 }
 
 # ^ perf a glob is compiled once per process, keyed "g:"+text => lookups never split or escape a glob again; the path is split once per path
-declare -A LLM_ALLOW_COFF=() LLM_ALLOW_CN=() LLM_ALLOW_CFIXED=()
+declare -gA LLM_ALLOW_COFF=() LLM_ALLOW_CN=() LLM_ALLOW_CFIXED=()
 LLM_ALLOW_CSEGS=()
 LLM_ALLOW_PSEG=("")
 LLM_ALLOW_PSEG_OF=""
@@ -236,6 +243,7 @@ _la_err() {
 _la_clear() {
     LLM_ALLOW_SETTINGS=() LLM_ALLOW_SKIP=() LLM_ALLOW_ORG_KIND=() LLM_ALLOW_ORG_VALUE=()
     LLM_ALLOW_A_LINE=() LLM_ALLOW_A_FIELD=() LLM_ALLOW_A_GLOB=() LLM_ALLOW_A_KIND=() LLM_ALLOW_A_VALUE=()
+    LLM_ALLOW_A_REASON=() LLM_ALLOW_SETTINGS_LINE=() LLM_ALLOW_SETTINGS_REASON=() LLM_ALLOW_ORG_LINE=() LLM_ALLOW_ORG_REASON=()
     LLM_ALLOW_DESC_HEADER=""
     LLM_ALLOW_CAT_ID=() LLM_ALLOW_CAT_CODE=()
 }
@@ -389,6 +397,8 @@ _la_add_glob() {
         _la_err "$n" "malformed glob: no leading /, no empty, . or .. part, ** only as a whole part, no control character, :paths only in [allow]"
     elif [ "$section" = settings ]; then
         LLM_ALLOW_SETTINGS+=("${LLM_ALLOW_TOK[0]}")
+        LLM_ALLOW_SETTINGS_LINE+=("$n")
+        LLM_ALLOW_SETTINGS_REASON+=("$LLM_ALLOW_REASON")
     else
         LLM_ALLOW_SKIP+=("${LLM_ALLOW_TOK[0]}")
     fi
@@ -407,6 +417,8 @@ _la_add_org() {
     fi
     LLM_ALLOW_ORG_KIND+=("${LLM_ALLOW_TOK[0]}")
     LLM_ALLOW_ORG_VALUE+=("${LLM_ALLOW_TOK[1]}")
+    LLM_ALLOW_ORG_LINE+=("$n")
+    LLM_ALLOW_ORG_REASON+=("$LLM_ALLOW_REASON")
 }
 
 # ^ invariant a field is a known rule when it equals a rule id or a code of the loaded catalogue, or a retired one; rc 0 = known
@@ -458,6 +470,7 @@ _la_allow_value() {
     LLM_ALLOW_A_GLOB+=("${LLM_ALLOW_TOK[1]}")
     LLM_ALLOW_A_KIND+=("$kind")
     LLM_ALLOW_A_VALUE+=("$value")
+    LLM_ALLOW_A_REASON+=("$LLM_ALLOW_REASON")
 }
 
 # ^ invariant _la_read FILE sets LLM_ALLOW_LINES = the file's lines, at most the bound plus one; rc 1 = unreadable, too long or holds NUL, said on stderr
@@ -573,7 +586,10 @@ _la_drop_literal_raw() {
         if [ "${LLM_ALLOW_A_KIND[i]}" != lit ]; then continue; fi
         lit="${LLM_ALLOW_A_VALUE[i]}"
         if [ "${lit#*"$value"}" = "$lit" ] || [ "${row#*"$lit"}" = "$row" ]; then continue; fi
-        if llm_glob_match "${LLM_ALLOW_A_GLOB[i]}" "$path" "$kind"; then return 0; fi
+        if llm_glob_match "${LLM_ALLOW_A_GLOB[i]}" "$path" "$kind"; then
+            LLM_ALLOW_HIT="$i"
+            return 0
+        fi
     done
     return 1
 }
@@ -583,7 +599,10 @@ llm_allow_drop_star() {
     local i
     for ((i = 0; i < ${#LLM_ALLOW_A_KIND[@]}; i++)); do
         if [ "${LLM_ALLOW_A_KIND[i]}" != star ]; then continue; fi
-        if llm_allow_rule_covers "${LLM_ALLOW_A_FIELD[i]}" "$3" && llm_glob_match "${LLM_ALLOW_A_GLOB[i]}" "$1" "$2"; then return 0; fi
+        if llm_allow_rule_covers "${LLM_ALLOW_A_FIELD[i]}" "$3" && llm_glob_match "${LLM_ALLOW_A_GLOB[i]}" "$1" "$2"; then
+            LLM_ALLOW_HIT="$i"
+            return 0
+        fi
     done
     return 1
 }
@@ -597,6 +616,19 @@ llm_allow_desc_verify() {
         return 1
     done
     return 1
+}
+
+# ^ invariant llm_allow_settings_entry PATH sets LLM_ALLOW_HIT = the first [settings] entry matching PATH, -1 when only the built-in list does; rc 1 = neither
+llm_allow_settings_entry() {
+    local i
+    LLM_ALLOW_HIT=-1
+    for i in "${!LLM_ALLOW_SETTINGS[@]}"; do
+        if llm_glob_match "${LLM_ALLOW_SETTINGS[i]}" "$1" file; then
+            LLM_ALLOW_HIT="$i"
+            return 0
+        fi
+    done
+    _la_any_glob_matches "$1" "${GSG_LLM_BUILTIN_SETTINGS[@]}"
 }
 
 # ^ invariant is_skipped = a [skip] entry of the loaded file only; the built-in list is llm_allow_builtin_skip
@@ -648,6 +680,7 @@ llm_allow_org_drop() {
     for ((i = 0; i < ${#LLM_ALLOW_ORG_KIND[@]}; i++)); do
         d="${LLM_ALLOW_ORG_VALUE[i]}"
         d="${d,,}"
+        LLM_ALLOW_HIT="$i"
         if [ "${LLM_ALLOW_ORG_KIND[i]}" = public-domain ]; then
             if _la_in_domain "$v" "$d" || _la_in_domain "$url_host" "$d" || _la_in_domain "$mail_dom" "$d"; then return 0; fi
         elif [ "${LLM_ALLOW_ORG_KIND[i]}" = public-host ]; then
@@ -656,6 +689,8 @@ llm_allow_org_drop() {
             if [ "$v" = "$d" ]; then return 0; fi
         fi
     done
+    # shellcheck disable=SC2034 # LLM_ALLOW_HIT is read by lib/audit/llm.sh
+    LLM_ALLOW_HIT=-1
     return 1
 }
 

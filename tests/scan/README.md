@@ -63,7 +63,9 @@ stdout, stderr, timing) and nothing about what the hook should make of it.
   written by `claude_standin_scenario MODE [KEY=VALUE...]`: `mode`, `log_dir`, and as needed `answer` (a file holding the answer
   object), `exit` (0-255), `stdout` (a file copied byte for byte), `stderr` (one line), `delay` (seconds before any output: up to 6
   digits and 1 to 3 decimals; `0` or `0.0` means no wait and also cancels a mode's default), `hang=1`,
-  `version` (default `2.1.339`). No scenario, an unknown key or mode, or a bad value: exit 2 with one `claude stand-in:` line, before
+  `version` (default `2.1.339`), and together `switch_on=TEXT` and `switch_mode=MODE` (`findings`, `bad-citation`, `usage-limit` or
+  `error-exit`): a call whose stdin holds TEXT plays MODE with no delay, so one chunk of a repository scan fails or stops the pass while
+  the others play the scenario's mode (`tests/audit/test_audit_llm.sh`). No scenario, an unknown key or mode, or a bad value: exit 2 with one `claude stand-in:` line, before
   any output (`--version` included).
 - **Log:** each call writes `<log_dir>/<pid>.log` (`argc=`, one `argv=` per argument with `\` and newlines escaped, `cwd=`, `env=` per
   variable name, `secret=<name> set|unset` for the login variables, never a value) and `<log_dir>/<pid>.stdin`. Nothing else is left.

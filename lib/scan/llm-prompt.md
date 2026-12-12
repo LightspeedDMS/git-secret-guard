@@ -33,6 +33,7 @@ The block may start with an `allow-descriptions:` header: numbered entries `line
 - `=== <path>  [code]` or `[settings]` starts a file. `[settings]` means the file is a configuration location (tfvars, values files, config folders). Unusual bytes in a path are shown escaped; copy the path exactly as shown.
 - Each line: new-file line number, two spaces, a marker (`+` added, space for context), then the text. Removed lines are never shown, and context lines may be absent.
 - `=== :paths` lists the new file names of the commit; the line number is the position in that list. A sensitive file name is reported with file `:paths` and that line number.
+- `=== :message <commit>` (only in a scan of a repository's history, never in a commit check) holds the message of that commit; the line number is the line in the message. Report from it as from a file, with the file written exactly as shown.
 - Only `+` lines may be reported. Context lines only help you understand the added ones.
 
 # What to report

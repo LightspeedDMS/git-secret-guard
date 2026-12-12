@@ -386,6 +386,21 @@ uninstall_update_record() {
     done
 }
 
+# ^ coupled lib/audit/llm_dispatch.sh:audit_llm_ckpt_open makes <state dir>/scan (checkpoints) and lib/audit/llm.sh its notice record; they go with the state
+# ^ security rm -rf only on a real directory; a link is left, never followed or removed; the scan never makes one, its target may be a user's folder
+uninstall_scan_dir() {
+    local d="$GSG_STATE_DIR/scan"
+    if [ ! -e "$d" ] && [ ! -L "$d" ]; then return 0; fi
+    if [ -L "$d" ] || [ ! -d "$d" ]; then
+        printf '%s: %s is not a folder the scan made; left in place\n' "$GSG_NAME" "$d" >&2
+        return 0
+    fi
+    rm -rf -- "$d" || {
+        printf '%s: cannot remove %s\n' "$GSG_NAME" "$d" >&2
+        return 1
+    }
+}
+
 # ^ invariant names each entry in the state dir named like a gsg_exec_dir folder (#101); rc 1 when one is there, nothing is removed
 # ^ why name, not remove; a name proves no owner, a live run or the user can hold such a folder (doc:install.md known limits)
 # ^ order runs before any change => the CLI and the state with its record of created folders stay for the rerun
@@ -409,6 +424,7 @@ uninstall_state() {
     uninstall_findings || return 1
     uninstall_update_record || return 1
     uninstall_llm_files || return 1
+    uninstall_scan_dir || return 1
     uninstall_reenable_record || return 1
     rm -f -- "$GSG_STATE_FILE" || return 1
     ui_prefix 1 ok

@@ -20,7 +20,12 @@ audit_report_build() {
         if [ "${AUDIT_OCC_VARIANT[i]}" = with ]; then
             with_key["${AUDIT_OCC_ENGINE[i]}$sep${AUDIT_OCC_RULE[i]}$sep${AUDIT_OCC_SCOPE[i]}$sep${AUDIT_OCC_UNIT[i]}$sep${AUDIT_OCC_PATH[i]}$sep${AUDIT_OCC_LINE[i]}$sep${AUDIT_OCC_VALUE[i]}"]=1
         fi
-        if [ "${AUDIT_OCC_SCOPE[i]}" = path ]; then AUDIT_PATH_VALUES+=("${AUDIT_OCC_VALUE[i]}"); fi
+        # ^ security an llm value is model text => never printed; its path finding masks the whole name instead
+        if [ "${AUDIT_OCC_SCOPE[i]}" = path ] && [ "${AUDIT_OCC_ENGINE[i]}" = llm ]; then
+            AUDIT_PATH_VALUES+=("${AUDIT_OCC_PATH[i]}")
+        elif [ "${AUDIT_OCC_SCOPE[i]}" = path ]; then
+            AUDIT_PATH_VALUES+=("${AUDIT_OCC_VALUE[i]}")
+        fi
     done
     for i in "${!AUDIT_OCC_VALUE[@]}"; do
         kind=finding
@@ -126,6 +131,16 @@ _audit_shown_path() {
 _audit_suppressed_by() {
     local i="$1" engine="${AUDIT_OCC_ENGINE[$1]}" scope="${AUDIT_OCC_SCOPE[$1]}" path="${AUDIT_OCC_PATH[$1]}" k="${AUDIT_OCC_UNIT[$1]}" row file line marker n=0
     S_KIND=other S_FILE="" S_LINE="" S_REASON="not reported once the exemptions at HEAD apply"
+    # ^ coupled lib/audit/llm.sh:_audit_llm_why writes kind US file US line US reason; an llm occurrence carries its own explanation
+    if [ -n "${AUDIT_OCC_SUPP[$i]:-}" ]; then
+        row="${AUDIT_OCC_SUPP[$i]}"
+        S_KIND="${row%%$'\x1f'*}" row="${row#*$'\x1f'}" S_FILE="${row%%$'\x1f'*}" row="${row#*$'\x1f'}"
+        S_LINE="${row%%$'\x1f'*}" S_REASON="${row#*$'\x1f'}"
+        _audit_shown_path "$i"
+        if [ "$S_KIND" = marker ]; then S_FILE="${REPLY:-$scope}"; fi
+        S_REASON="${S_REASON//[[:cntrl:]]/?}"
+        return 0
+    fi
     row="${AUDIT_EXCLUDED[$path]:-}"
     if [ -n "$path" ] && [ -n "$row" ]; then
         S_KIND=ignore-file S_FILE="$GSG_IGNORE_FILE" S_LINE="${AUDIT_IGN_LINE[row]}" S_REASON="${AUDIT_IGN_REASON[row]}"
@@ -185,7 +200,7 @@ _audit_group_sources() {
 
 # ^ invariant prints the text report on stdout = a block per finding, the suppressed count, gaps, engine errors, the summary line last; rc 1 = a write failed
 audit_report_text() {
-    local g i where engine shown_wt
+    local g i where engine shown_wt rule
     printf '%s scan: %s (%s commits, %s roots, work tree %s)\n' "$GSG_NAME" "${AUDIT_REPO_SHOWN//[[:cntrl:]]/?}" "$AUDIT_COMMITS" "$AUDIT_ROOTS" "$AUDIT_WORKTREE" || return 1
     for g in "${!AUDIT_G_KIND[@]}"; do
         if [ "${AUDIT_G_KIND[g]}" != finding ]; then continue; fi
@@ -198,7 +213,9 @@ audit_report_text() {
             *) where="${AUDIT_OCC_SCOPE[i]}" ;;
         esac
         audit_mask "${AUDIT_OCC_VALUE[i]}"
-        printf '\nFINDING  %s %s  %s  value %s\n' "${AUDIT_OCC_ENGINE[i]}" "${AUDIT_OCC_RULE[i]}" "$where" "$REPLY" || return 1
+        rule="${AUDIT_OCC_RULE[i]}"
+        if [ "${AUDIT_OCC_ENGINE[i]}" = llm ]; then rule+=" (${LLM_VERDICT_CODE[$rule]:-?})" REPLY=-; fi
+        printf '\nFINDING  %s %s  %s  value %s\n' "${AUDIT_OCC_ENGINE[i]}" "$rule" "$where" "$REPLY" || return 1
         _audit_group_sources "$g"
         _audit_in_worktree "$i"
         case "$REPLY" in true) shown_wt=yes ;; false) shown_wt=no ;; *) shown_wt=- ;; esac
@@ -251,8 +268,14 @@ _audit_json_group() {
     if [ -n "$REPLY" ]; then _audit_json_str "$REPLY" && o+=",\"path\":$REPLY"; else o+=',"path":null'; fi
     line="${AUDIT_OCC_LINE[i]}"
     if [[ $line =~ ^[0-9]+$ ]]; then o+=",\"line\":$line"; else o+=',"line":null'; fi
-    audit_mask "${AUDIT_OCC_VALUE[i]}"
-    _audit_json_str "$REPLY" && o+=",\"value\":$REPLY"
+    if [ "${AUDIT_OCC_ENGINE[i]}" = llm ]; then
+        o+=',"value":null'
+        _audit_json_str "${LLM_VERDICT_CODE[${AUDIT_OCC_RULE[i]}]:-?}" && o+=",\"code\":$REPLY"
+        _audit_json_str "${LLM_VERDICT_NAME[${AUDIT_OCC_RULE[i]}]:-?}" && o+=",\"name\":$REPLY"
+    else
+        audit_mask "${AUDIT_OCC_VALUE[i]}"
+        _audit_json_str "$REPLY" && o+=",\"value\":$REPLY"
+    fi
     _audit_group_sources "$g"
     _audit_json_str "$G_FIRST_LABEL" && o+=",\"first\":{\"label\":$REPLY"
     if [ -n "$G_FIRST_COMMIT" ]; then _audit_json_str "$G_FIRST_COMMIT" && o+=",\"commit\":$REPLY}"; else o+=',"commit":null}'; fi
@@ -287,6 +310,11 @@ audit_report_json() {
         if [ "$errs" != "[]" ]; then complete=false; fi
         engines+="${engines:+,}{\"name\":\"$engine\",\"complete\":$complete,\"errors\":$errs}"
     done
+    if [ "$AUDIT_LLM_ACTIVE" -eq 1 ]; then
+        complete=true
+        if [[ " ${AUDIT_GAP_KIND[*]} " == *" llm "* ]]; then complete=false; fi
+        engines+="${engines:+,}{\"name\":\"llm\",\"complete\":$complete,\"errors\":[]}"
+    fi
     _audit_json_str "$AUDIT_REPO_SHOWN"
     printf '{"schema":"git-secret-guard-scan","version":1,"repository":%s,"status":"%s","coverage":{"commits":%s,"roots":%s,"work_tree":"%s"},"engines":[%s],"findings":[%s],"suppressed":[%s],"gaps":[%s]}\n' \
         "$REPLY" "$AUDIT_STATUS" "$AUDIT_COMMITS" "$AUDIT_ROOTS" "$AUDIT_WORKTREE" "$engines" "$findings" "$suppressed" "$gaps" >"$AUDIT_WORK/report.json" || return 1

@@ -25,6 +25,11 @@ scans it. Content admitted by a local scanner's marker or allowlist can still be
 entries and reasons from the allow file are used locally. Only description entries become an allow-file header in the
 request.
 
+The [repository scan](audit.md#the-llm-pass) (`git-secret-guard scan`) reuses this step for every commit of a history and also
+sends each commit's message, as a section `=== :message <commit>`. The shared prompt describes that section; the hook never writes
+one, so a commit check sends exactly what it sent before (the prompt's pinned digest in `llm_scan_assets_ok` changed, the notice
+revision `GSG_LLM_NOTICE_REV` did not).
+
 The adapter starts in an empty private directory and receives the commit data on stdin. Claude Code runs with tools,
 ordinary setting sources, slash commands, session persistence and auto-memory disabled, and with strict MCP configuration.
 The child gets a restricted environment for login and connectivity, without Git variables or exported functions. Its
@@ -294,7 +299,7 @@ See [Adding a CLI adapter](llm-cli-adapters.md) for the discovery and execution 
 
 ### The CLI runner
 
-`lib/scan/llm-run.sh` (hook only, after `lib/core/common.sh` and `lib/core/proc.sh`, before the adapters in `lib/scan/llm-cli/`) runs
+`lib/scan/llm-run.sh` (the hook, and `scan` through `audit_scan_load`; after `lib/core/common.sh` and `lib/core/proc.sh`, before the adapters in `lib/scan/llm-cli/`) runs
 one chunk as one job: `llm_run_chunk ADAPTER BIN BLOCK PROMPT SCHEMA JOB REG DEADLINE`. `DEADLINE` is an absolute `$SECONDS`
 of the caller's shell, and `JOB` must not exist yet. It prints exactly one line and returns 0:
 

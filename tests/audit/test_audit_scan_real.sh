@@ -6,19 +6,12 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/real_helpers.sh"
 # shellcheck source=tests/support/lfs_fixture.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lfs_fixture.sh"
+# shellcheck source=tests/support/claude_standin.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/claude_standin.sh"
+# shellcheck source=tests/audit/audit_scan_helpers.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/audit_scan_helpers.sh"
 
 MASKED_TOKEN='ghp_**********************************J6'
-
-# ^ invariant links the sandbox share as the installed share under $SANDBOX/xdg-data, the XDG_DATA_HOME of every scan here
-scan_share() {
-    if [ ! -e "$SANDBOX/xdg-data/git-secret-guard" ]; then mkdir -p -- "$SANDBOX/xdg-data" && ln -s -- "$SHARE" "$SANDBOX/xdg-data/git-secret-guard" || return 1; fi
-}
-
-# ^ invariant runs the scan command of the checkout on $@ with the sandbox share as the installed share (XDG_DATA_HOME)
-scan_cli() {
-    scan_share || return 1
-    run_cap env -i "${GSG_ENV[@]}" XDG_DATA_HOME="$SANDBOX/xdg-data" "${EXTRA_ENV[@]}" "$GSG_PROJECT/bin/git-secret-guard" scan "$@"
-}
 
 # ^ see doc:docs/audit.md#exit-status; before #179 a report or the next scanner still came after a Ctrl-C, the worker unit stops both
 # ^ external a background job starts with SIGINT ignored, env --default-signal restores it; INT goes to the whole group like a terminal's Ctrl-C
@@ -131,10 +124,17 @@ test_a_library_the_scan_loads_that_is_missing_or_unreadable_is_named_and_nothing
 test_the_whole_history_the_work_tree_and_head_exemptions_are_scanned_and_no_value_is_printed() {
     need_real_tools
     history_repo || { fail "the repository could not be built"; return 1; }
-    local before rows
+    llm_on && claude_standin_scenario clean || return 1
+    local before rows sent
     before="$(gitx for-each-ref; sha256sum <"$REPO/.git/index"; gitx status --porcelain)"
     scan_cli --format json "$REPO"
     assert_rc 1 "findings in a complete scan"
+    sent="$(cat -- "$CLAUDE_STANDIN_LOG"/*.stdin)"
+    llm_no_leak "$(fake_github_token)"
+    llm_no_leak "$(fake_aws_key)"
+    assert_contains "$sent" "[withheld]" "a flagged or exemption-hidden row goes as [withheld]"
+    assert_contains "$sent" "=== :message " "each commit message is a section"
+    assert_not_contains "$sent" "=== fixtures/" "a path HEAD's .secret-scan-ignore excludes is not sent"
     assert_eq "$(gitx for-each-ref; sha256sum <"$REPO/.git/index"; gitx status --porcelain)" "$before" "refs, index and status are unchanged"
     no_leak "$(fake_github_token)"
     no_leak "$(fake_aws_key)"
@@ -249,6 +249,12 @@ test_usage_errors_exit_2() {
     assert_rc 2 "a missing directory"
     scan_cli a b
     assert_rc 2 "two repositories"
+    scan_cli --no-llm --dry-run
+    assert_rc 2 "--no-llm with --dry-run"
+    assert_contains "$ERR" "--no-llm cannot be combined" "names the conflict"
+    scan_cli --no-llm --fresh
+    assert_rc 2 "--no-llm with --fresh"
+    assert_contains "$ERR" "--no-llm cannot be combined" "names the conflict"
 }
 
 run_file_tests

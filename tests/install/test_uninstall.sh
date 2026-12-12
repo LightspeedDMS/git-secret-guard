@@ -15,6 +15,7 @@ test_uninstall_removes_what_install_added_and_keeps_the_tools() {
     assert_eq "$(gitx config --global --get-all hook.git-secret-guard.event | tr '\n' ' ')" "pre-commit commit-msg " "install wrote both events"
     printf 'git-secret-guard re-enable record 1\n' >"$LC_STATE/reenabled" && : >"$LC_STATE/reenabled.tmp.abc123" || return 1
     seed_findings && : >"$LC_STATE/findings.AbCdEf" && ln -s "$dead_pid" "$LC_STATE/findings.lock" || return 1
+    mkdir -p -- "$LC_STATE/scan/repo1" && printf '{}\n' >"$LC_STATE/scan/repo1/chunks.jsonl" && printf '1\n' >"$LC_STATE/scan/notice" || return 1
     gsg uninstall
     assert_rc 0 "uninstall"
     assert_eq "$(gitx config --global --get-regexp '^hook\.git-secret-guard\.' | wc -l)" 0 "no hook.git-secret-guard keys, so neither event is left"
@@ -24,7 +25,7 @@ test_uninstall_removes_what_install_added_and_keeps_the_tools() {
     hooks_path_is_unset || fail "core.hooksPath is not unset"
     assert_no_file "$LC_DATA" "share dir removed"
     assert_no_file "$LC_BIN/git-secret-guard" "CLI link removed"
-    assert_no_file "$LC_STATE" "state removed (no backup, so the state dir goes too), with the findings record, its temp file and the dead lock"
+    assert_no_file "$LC_STATE" "state removed (no backup, so the state dir goes too), with the findings record, its temp file, the dead lock, the scan checkpoint and notice"
     assert_eq "$("$LC_BIN/trufflehog$LC_EXE" --version)" "trufflehog 3.99.2" "trufflehog left in place"
     assert_eq "$("$LC_BIN/betterleaks$LC_EXE" --version)" "betterleaks version 1.9.0" "betterleaks left in place"
     cfg="$(cat -- "$SANDBOX/gitconfig")"
@@ -77,6 +78,10 @@ test_uninstall_restores_the_recorded_hooks_path_verbatim_and_keeps_the_backup() 
             assert_rc 0 "takeover of [$value]"
         fi
         backup="$(state_value backup_path)"
+        # ^ see lib/install/uninstall.sh:uninstall_scan_dir; the scan never makes a link there (audit_llm_ckpt_open refuses one)
+        if [ -z "$value" ]; then
+            mkdir -p -- "$SANDBOX/elsewhere" && printf 'mine\n' >"$SANDBOX/elsewhere/keep.txt" && ln -s -- "$SANDBOX/elsewhere" "$LC_STATE/scan" || return 1
+        fi
         gsg uninstall
         assert_rc 0 "uninstall after the takeover of [$value]"
         assert_eq "$(gitx config --global --get core.hooksPath)" "$value" "core.hooksPath is back, verbatim"
@@ -86,6 +91,13 @@ test_uninstall_restores_the_recorded_hooks_path_verbatim_and_keeps_the_backup() 
             assert_file "$backup" "the backup tarball is kept"
             assert_contains "$OUT" "$backup" "and its location is printed"
             assert_file "$dir/pre-commit" "the old hooks dir is untouched"
+        fi
+        if [ -z "$value" ]; then
+            assert_file "$SANDBOX/elsewhere/keep.txt" "a scan folder link is never followed"
+            [ -L "$LC_STATE/scan" ] || fail "the scan folder link is left in place"
+            assert_contains "$ERR" "is not a folder the scan made; left in place" "says so"
+            # ^ hazard the file's tests share one sandbox => a later test would find the link
+            rm -f -- "$LC_STATE/scan"
         fi
     done
 }

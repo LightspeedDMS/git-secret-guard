@@ -184,7 +184,27 @@ _llm_verdict_identity_drop() {
     return 1
 }
 
-declare -a LLM_VERDICT_IDENTITY=()
+declare -ga LLM_VERDICT_IDENTITY=()
+
+# ^ invariant args = rule, value, raw path, kind, row wire text; REPLY = keep or the C2 filter dropping it (identity organization literal star scope)
+# ^ invariant one cascade for the hook and the scan, first match wins; rc 2 = rule not loaded by llm_verdict_rules_load
+llm_verdict_filter_one() {
+    local how=keep
+    [ -n "${LLM_VERDICT_SCOPE[$1]:-}" ] || return 2
+    # ^ hazard the allow helpers overwrite REPLY => decide in how, assign REPLY last
+    if _llm_verdict_identity_drop "$1" "$2"; then
+        how=identity
+    elif llm_allow_org_drop "$1" "$2"; then
+        how=organization
+    elif llm_allow_drop_literal "$3" "$4" "$2" "$5"; then
+        how=literal
+    elif llm_allow_drop_star "$3" "$4" "$1"; then
+        how=star
+    elif [ "$4" = file ] && [ "${LLM_VERDICT_SCOPE[$1]}" = settings-only ] && llm_allow_is_settings "$3"; then
+        how=scope
+    fi
+    REPLY="$how"
+}
 
 # ^ hazard rewrites LLM_ALLOW_A_VALUE => call only inside the _llm_verdict_collect subshell
 # ^ coupled literal encoding with llm-payload.sh:_llm_payload_awk phase=header; apply the row wire transform to each line
@@ -221,6 +241,7 @@ _llm_verdict_collect() (
         _llm_verdict_manifest "$payload/manifest" wired_files new_names &&
         _llm_verdict_index "$payload/body.$chunk" added wire_rows name_rows || return 2
     umask 077
+    : >"$out/resolved" || return 2
     while IFS= read -r -d '' file; do
         IFS= read -r -d '' coordinate && IFS= read -r -d '' rule &&
             IFS= read -r -d '' value && IFS= read -r -d '' claim &&
@@ -237,6 +258,8 @@ _llm_verdict_collect() (
         raw_rows[row_id]="$raw" kind_rows[row_id]="$kind" coordinates[row_id]="$coordinate"
         key="$row_id:$rule:$value"
         _llm_verdict_disposition "$claim" "$allow_line" "$accepted" "$raw" "$kind" "$rule" "${wire_rows[row_id]}" || return 2
+        # ^ coupled lib/audit/llm_dispatch.sh:_audit_llm_ckpt_save reads resolved; one record per candidate before the C2 filters, ten NUL-terminated fields
+        printf '%s\0' "$file" "$raw" "$kind" "$coordinate" "$rule" "$value" "$REPLY" "$claim" "$allow_line" "${wire_rows[row_id]}" >>"$out/resolved" || return 2
         if [ "$REPLY" -gt "${dispositions[$key]:--1}" ]; then dispositions["$key"]="$REPLY"; fi
     done <"$out/candidates" && [ -z "$file" ] || return 2
 
@@ -250,20 +273,15 @@ _llm_verdict_collect() (
         row_id="${key%%:*}" rest="${key#*:}"
         rule="${rest%%:*}" value="${rest#*:}"
         raw="${raw_rows[row_id]}" kind="${kind_rows[row_id]}"
-        [ -n "${LLM_VERDICT_SCOPE[$rule]:-}" ] || return 2
-        if _llm_verdict_identity_drop "$rule" "$value"; then
-            identity_count=$((identity_count + 1))
-        elif llm_allow_org_drop "$rule" "$value"; then
-            organization_count=$((organization_count + 1))
-        elif llm_allow_drop_literal "$raw" "$kind" "$value" "${wire_rows[row_id]}"; then
-            literal_count=$((literal_count + 1))
-        elif llm_allow_drop_star "$raw" "$kind" "$rule"; then
-            star_count=$((star_count + 1))
-        elif [ "$kind" = file ] && [ "${LLM_VERDICT_SCOPE[$rule]}" = settings-only ] && llm_allow_is_settings "$raw"; then
-            scope_count=$((scope_count + 1))
-        else
-            printf '%s\0' "$raw" "$kind" "${coordinates[row_id]}" "$rule" "$value" "$rejected" || return 2
-        fi
+        llm_verdict_filter_one "$rule" "$value" "$raw" "$kind" "${wire_rows[row_id]}" || return 2
+        case "$REPLY" in
+            identity) identity_count=$((identity_count + 1)) ;;
+            organization) organization_count=$((organization_count + 1)) ;;
+            literal) literal_count=$((literal_count + 1)) ;;
+            star) star_count=$((star_count + 1)) ;;
+            scope) scope_count=$((scope_count + 1)) ;;
+            *) printf '%s\0' "$raw" "$kind" "${coordinates[row_id]}" "$rule" "$value" "$rejected" || return 2 ;;
+        esac
     done >"$out/findings" || return 2
     for coordinate in "${!name_rows[@]}"; do
         [ -n "${new_names[$coordinate]:-}" ] || return 2
@@ -285,29 +303,30 @@ llm_verdict_check() {
     LLM_VERDICT_ERROR=''
 }
 
-declare -A LLM_VERDICT_CODE=() LLM_VERDICT_SUMMARY=() LLM_VERDICT_SCOPE=()
-declare -A LLM_VERDICT_MASKED=()
+declare -gA LLM_VERDICT_CODE=() LLM_VERDICT_NAME=() LLM_VERDICT_SUMMARY=() LLM_VERDICT_SCOPE=()
+declare -gA LLM_VERDICT_MASKED=()
 LLM_VERDICT_MASK_READY=0
 
 # ^ invariant load the shipped C1 catalogue for one reporting pass; the name column feeds only the prompt headings
 llm_verdict_rules_load() {
     local catalogue="$1" header rule code name scope summary extra
-    LLM_VERDICT_CODE=() LLM_VERDICT_SUMMARY=() LLM_VERDICT_SCOPE=()
+    LLM_VERDICT_CODE=() LLM_VERDICT_NAME=() LLM_VERDICT_SUMMARY=() LLM_VERDICT_SCOPE=()
     [ -f "$catalogue" ] && [ -r "$catalogue" ] || return 2
-    local -A codes=() summaries=() scopes=()
+    local -A codes=() names=() summaries=() scopes=()
     {
         IFS= read -r header && [ "$header" = $'rule_id\tcode\tname\tscope\tsummary' ] || return 2
         while IFS=$'\t' read -r rule code name scope summary extra; do
             [ -n "$rule" ] && [ -n "$code" ] && [ -n "$name" ] && [ -n "$summary" ] && [ -z "$extra" ] || return 2
             case "$scope" in settings-only | never) ;; *) return 2 ;; esac
             [ -z "${scopes[$rule]+present}" ] || return 2
-            codes["$rule"]="$code" summaries["$rule"]="$summary" scopes["$rule"]="$scope"
+            codes["$rule"]="$code" names["$rule"]="$name" summaries["$rule"]="$summary" scopes["$rule"]="$scope"
         done
     } <"$catalogue" 2>/dev/null || return 2
     [ "${#scopes[@]}" -gt 0 ] || return 2
+    # shellcheck disable=SC2034 # LLM_VERDICT_NAME is read by lib/audit/report.sh
     for rule in "${!scopes[@]}"; do
         LLM_VERDICT_CODE["$rule"]="${codes[$rule]}" LLM_VERDICT_SUMMARY["$rule"]="${summaries[$rule]}"
-        LLM_VERDICT_SCOPE["$rule"]="${scopes[$rule]}"
+        LLM_VERDICT_SCOPE["$rule"]="${scopes[$rule]}" LLM_VERDICT_NAME["$rule"]="${names[$rule]}"
     done
 }
 

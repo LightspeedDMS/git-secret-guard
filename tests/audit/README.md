@@ -19,7 +19,18 @@ must exit 130 with nothing on stdout, no Betterleaks start, no process and no wo
 own group Ctrl-C test (no process groups there). A new scenario joins one of these repositories rather than adding a scan. Every scan
 asserts with `no_leak` that no value reaches stdout, stderr or the JSON.
 
+`test_audit_llm.sh` runs the LLM pass with the stand-in CLI (never a real LLM), one repository per scenario group: the first-run
+notice; a finding without its value, the private checkpoint, a resume and the first line of a key winning; a failed chunk between
+findings (a gap, the other chunks still checked) and a quota stop (the running chunks finish, the unsent ones are gaps, exit 3); Ctrl-C
+during the pass (exit 130, nothing on stdout, no CLI left, the checkpoint kept) with the dry runs and the resume after it, during which
+one saved checkpoint line is removed and another gets a bad disposition (each a gap of its own unit, never a silent pass, the other
+units' findings kept; skipped on Windows like the other group Ctrl-C tests); the opt-out by
+a scan, the disable by a dry run and an estimate basis that cannot be read; an invalid then a valid HEAD `.sensitive-info-allow` and a
+finding in a commit message. `--no-llm` runs in every scan of `test_audit_scan_real.sh`. `llm_no_leak` checks that no forbidden value reached the CLI's stdin.
+
 - **Covers:** `lib/audit/` and the `scan` dispatch of `bin/git-secret-guard`.
-- **Helpers owned:** none. The files load `tests/support/lib.sh`; `test_audit_scan_real.sh` also loads `tests/support/real_helpers.sh`
-  and `tests/support/lfs_fixture.sh` (both shared with `tests/scan/`) and skips without the pinned scanners.
+- **Helpers owned:** `audit_scan_helpers.sh` (`scan_share`, `scan_cli`, `llm_on`, `llm_no_leak`, `llm_ckpt_file`), loaded by both scan
+  files. The files load `tests/support/lib.sh`; `test_audit_scan_real.sh` also loads `tests/support/real_helpers.sh`
+  and `tests/support/lfs_fixture.sh` (both shared with `tests/scan/`) and skips without the pinned scanners; `test_audit_llm.sh`
+  loads `tests/support/claude_standin.sh`.
 - **Runs:** `tests/run.sh tests/audit`.

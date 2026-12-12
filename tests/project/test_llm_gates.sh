@@ -10,7 +10,7 @@ LG_MIN_ADAPTERS=1
 LG_MIN_LLM_FILES=15
 LG_MIN_LOCALE_FUNCTIONS=10
 LG_MIN_JQ_FILES=60
-LG_STEPS=(version_ok argv env classify extract)
+LG_STEPS=(version_ok argv env classify extract estimate)
 LG_ALLOW_PATHS=$'lib/scan/llm-prompt.md\ntests/scan/test_llm_allow.sh'
 
 # ^ invariant lg_findings OUT = OUT without its count line; awk exits 0 on an empty result => empty output = clean scan, never a failed filter

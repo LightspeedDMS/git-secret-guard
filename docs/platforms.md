@@ -842,6 +842,14 @@ Result: not yet recorded.
   `GSG_FINDINGS_LOCK_MAX_AGE_MIN` and a live holder's lock was broken at 60 s instead of refused. The wait is bounded in
   seconds there (`GSG_FINDINGS_LOCK_WAIT_SECONDS_WINDOWS`, 45): fewer attempts made a queued run give up under load, an
   intermittent failure of `test_concurrent_runs_over_different_roots_keep_both_sets`. A holder in a test must outlive the whole wait.
+- **Windows: every process start is expensive.** On the Windows test machine, with nothing else running (#173):
+  - a bash fork (`$(...)`, a pipeline stage, a subshell) costs about 20 ms, against about 1 ms on Linux;
+  - `rm` costs about 50 ms and `git config` about 30 ms;
+  - about half of one install's 7.7 s went to its roughly 200 forks.
+
+  So install code in a loop or on every install sets `REPLY` instead of printing through a `$(...)`. Examples: `tools_binary_fill` next
+  to `tools_binary_name`, and `hp_include_target`. A hash is read with one `$(sha256sum -- FILE)` and `${x%% *}`, not a
+  `sha256sum | cut` pipeline. The include walk is in [install.md](install.md#maintainer-notes).
 - **Windows: a running script pins its directory.** Windows refuses to rename the share dir while `bin/git-secret-guard` runs
   from it, so `install_prepare_share` and `install_swap_share` rewrite only the generated files when `GSG_ROOT` is the share dir. A working directory in it
   pins it as well, and so does a non-`exec` parent waiting for a child (all probed). `update` therefore `exec`s a private copy of

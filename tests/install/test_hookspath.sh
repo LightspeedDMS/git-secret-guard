@@ -191,6 +191,18 @@ test_install_refuses_when_there_are_more_included_files_than_it_will_read() {
     assert_no_file "$LC_STATE" "no state"
 }
 
+test_an_included_file_with_a_valueless_hooks_path_and_an_include_is_read_whole() {
+    local before
+    lc_begin && lc_real_lookup && lc_make_fixtures && lc_use_fixtures || return 1
+    printf '[user]\n\tname = T\n[includeIf "gitdir:/no/such/place/"]\n\tpath = a.conf\n' >"$LC_HOME/.gitconfig" || return 1
+    printf '[core]\n\thooksPath\n[INCLUDE]\n\tPath = b.conf\n' >"$LC_HOME/a.conf" || return 1
+    printf '[Core]\n\tHooksPath = /b/hooks\n' >"$LC_HOME/b.conf" || return 1
+    before="$(tree_digest "$LC_HOME")" || return 1
+    gsg install
+    assert_refused_and_untouched "$before" "$LC_HOME/b.conf" "/b/hooks" "a value two includes deep, behind a file that also holds a valueless key"
+    assert_contains "$ERR" "core.hooksPath is set to [] in $LC_HOME/a.conf" "the valueless key counts as an empty value"
+}
+
 test_a_failing_global_config_read_shows_git_s_reason_and_names_GIT_CONFIG() {
     local cmd
     lc_begin && lc_make_fixtures && lc_use_fixtures || return 1

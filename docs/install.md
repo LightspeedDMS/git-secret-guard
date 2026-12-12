@@ -774,6 +774,16 @@ repository, so only an absolute value gives a reliable answer.
   `GSG_HP_MAX_INCLUDES`), `hp_include_target` skips missing targets like git, `hp_report_unresolved` refuses unresolvable
   ones. `lifecycle_realpath_m` works without GNU `realpath -m`; `lifecycle_note_global_config` prints the
   `GIT_CONFIG_GLOBAL` note (every lifecycle test's stderr has it).
+  The read is built to start as few processes as it can, because process starts are what cost time on Windows
+  ([platforms.md](platforms.md#maintainer-notes); #173):
+  - Each included file is read with one `git config -z --get-regexp` for `core.hookspath` and the include keys together. A valueless
+    `core.hooksPath` counts as `""` (`test_an_included_file_with_a_valueless_hooks_path_and_an_include_is_read_whole`).
+  - Every `hp_records` call of one read writes to the same two files, in a folder made once by `mktemp -d` (`GSG_HP_TMP`). Without that
+    folder each call makes its own temp files.
+  - `hp_realpath_m_fill` probes `realpath -m` once per read.
+  - `hp_resolve_queue` resolves up to `GSG_HP_MAX_INCLUDES` queued targets with one `realpath -m -z` and sets `REPLY` to the queue
+    index after them. On any failure, each of those targets goes to `hp_include_target`, which applies its own skips and refusals and
+    returns the target's real path in `REPLY`.
 - **Backup bounds** (`install_check_backup_bounds`): test `/` only at the resolver level
   (`test_the_resolver_refuses_root_before_anything_could_back_it_up`), never by running install.
 - **Download override**: `GSG_TOOLS_BASE_URL` + `GSG_TOOLS_LOCK` cannot skip verification

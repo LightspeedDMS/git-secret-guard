@@ -23,10 +23,12 @@ install_placed_hashes() {
 install_owns_file() {
     local path got h
     local -a want=()
-    path="$GSG_BIN_DIR/$(tools_binary_name "$1")"
+    tools_binary_fill "$1"
+    path="$GSG_BIN_DIR/$REPLY"
     read -r -a want <<<"$(install_placed_hashes "$1")"
     if [ "${#want[@]}" -eq 0 ] || [ -L "$path" ] || [ ! -f "$path" ]; then return 1; fi
-    got="$(sha256sum -- "$path" | cut -d' ' -f1)"
+    got="$(sha256sum -- "$path")" || got=""
+    got="${got%% *}"
     if [ -z "$got" ]; then return 1; fi
     for h in "${want[@]}"; do
         if [ "$h" = "$got" ]; then return 0; fi
@@ -55,17 +57,19 @@ install_prune_replaced() {
 # ^ order after state_read and before install_plan_lock => jq joins the parallel arrays and gets the same lock, staging, ownership and aside handling
 install_manage_jq() {
     if ! tools_is_windows; then return 0; fi
+    tools_binary_fill jq
+    local jq_path="$GSG_BIN_DIR/$REPLY"
     if [[ " $ST_PLACED " != *" jq:"* ]]; then
         if [ -z "$INSTALL_JQ_BIN" ]; then
             install_adopt_jq || true
-        elif [ "$INSTALL_JQ_BIN" -ef "$GSG_BIN_DIR/$(tools_binary_name jq)" ]; then
+        elif [ "$INSTALL_JQ_BIN" -ef "$jq_path" ]; then
             install_adopt_jq || return 0
         else
             return 0
         fi
     fi
     GSG_TOOL_NAMES+=(jq)
-    INSTALL_JQ_BIN="$GSG_BIN_DIR/$(tools_binary_name jq)"
+    INSTALL_JQ_BIN="$jq_path"
     # shellcheck disable=SC2034
     INSTALL_JQ_WRAPPER="$GSG_SHARE/jq"
 }
@@ -75,9 +79,11 @@ install_manage_jq() {
 # ^ invariant rc 1 = nothing adopted, no error; tools_installed_by_us gets the tool too = uninstall_tools walks only the list of tools_installed_by_us
 install_adopt_if_hash() {
     local tool="$1" expect="$2" path sha
-    path="$GSG_BIN_DIR/$(tools_binary_name "$tool")"
+    tools_binary_fill "$tool"
+    path="$GSG_BIN_DIR/$REPLY"
     if [ -z "$expect" ] || [ ! -f "$path" ] || [ -L "$path" ]; then return 1; fi
-    sha="$(sha256sum -- "$path" | cut -d' ' -f1)" || return 1
+    sha="$(sha256sum -- "$path")" || return 1
+    sha="${sha%% *}"
     if [ -z "$sha" ] || [ "$sha" != "$expect" ]; then return 1; fi
     ST_PLACED+="${ST_PLACED:+ }$tool:$sha"
     if [[ " $ST_TOOLS " != *" $tool "* ]]; then ST_TOOLS+="${ST_TOOLS:+ }$tool"; fi
@@ -123,21 +129,23 @@ install_plan_lock() {
 # ^ invariant parallel arrays indexed like GSG_TOOL_NAMES; NEED=1 means the pinned version is not in ~/.local/bin yet; needs install_plan_lock first
 # ^ invariant ASIDE = name the user's file moves to (<tool>.gsg-replaced-<UTC stamp>); "" when the path is empty or holds install's own file, replaced in place
 install_plan_tools() {
-    local i tool stamp aside
+    local i tool stamp aside bin
     GSG_TOOL_NEED=() GSG_TOOL_ASIDE=()
     stamp="$(date -u +%Y%m%dT%H%M%SZ)" || return 1
     install_prune_replaced
     for i in "${!GSG_TOOL_NAMES[@]}"; do
         tool="${GSG_TOOL_NAMES[$i]}"
         aside=""
-        if tools_has_version "$GSG_BIN_DIR/$(tools_binary_name "$tool")" "${GSG_TOOL_VER[$i]}" "$INSTALL_TIMEOUT_BIN"; then
+        tools_binary_fill "$tool"
+        bin="$GSG_BIN_DIR/$REPLY"
+        if tools_has_version "$bin" "${GSG_TOOL_VER[$i]}" "$INSTALL_TIMEOUT_BIN"; then
             GSG_TOOL_NEED+=(0)
         else
             GSG_TOOL_NEED+=(1)
-            if { [ -e "$GSG_BIN_DIR/$(tools_binary_name "$tool")" ] || [ -L "$GSG_BIN_DIR/$(tools_binary_name "$tool")" ]; } && ! install_owns_file "$tool"; then aside="$tool.gsg-replaced-$stamp"; fi
+            if { [ -e "$bin" ] || [ -L "$bin" ]; } && ! install_owns_file "$tool"; then aside="$tool.gsg-replaced-$stamp"; fi
         fi
         if [ -n "$aside" ] && { [ -e "$GSG_BIN_DIR/$aside" ] || [ -L "$GSG_BIN_DIR/$aside" ]; }; then
-            printf '%s: %s already exists, so %s cannot be moved there; %s\n' "$GSG_NAME" "$GSG_BIN_DIR/$aside" "$GSG_BIN_DIR/$(tools_binary_name "$tool")" "$(brew_unchanged_text)" >&2
+            printf '%s: %s already exists, so %s cannot be moved there; %s\n' "$GSG_NAME" "$GSG_BIN_DIR/$aside" "$bin" "$(brew_unchanged_text)" >&2
             return 1
         fi
         GSG_TOOL_ASIDE+=("$aside")
@@ -214,7 +222,8 @@ install_stage_refused() {
 install_check_binary_sha() {
     local tool="$1" bin="$2" want="$3" got
     if [ -z "$want" ]; then return 0; fi
-    got="$(sha256sum -- "$bin" | cut -d' ' -f1)" || return 1
+    got="$(sha256sum -- "$bin")" || return 1
+    got="${got%% *}"
     if [ "$got" = "$want" ]; then return 0; fi
     printf '%s: the extracted %s does not match the SHA-256 in the lock for the binary (want %s, got %s)\n' "$GSG_NAME" "$tool" "$want" "${got:-none}" >&2
     return 1
@@ -227,7 +236,8 @@ GSG_STAGE_QUOTE_MAX_CHARS=200
 # ^ external GNU timeout exits 126 when exec is denied (noexec mount, Windows execute deny); a binary of another machine goes to /bin/sh => bash 126, dash 127
 install_stage_check_version() {
     local tool="$1" i="$2" bin out rc=0
-    bin="$GSG_STAGE/out/$(tools_binary_name "$tool")"
+    tools_binary_fill "$tool"
+    bin="$GSG_STAGE/out/$REPLY"
     out="$("$INSTALL_TIMEOUT_BIN" "$GSG_VERSION_PROBE_SECONDS" "$bin" --version 2>&1)" || rc=$?
     if [ "$rc" -eq 0 ] && tools_version_matches "$out" "${GSG_TOOL_VER[$i]}"; then return 0; fi
     if [ "$rc" -eq 126 ]; then
@@ -255,7 +265,8 @@ install_stage_tools() {
         printf '%s: downloading %s %s\n' "$GSG_NAME" "$tool" "${GSG_TOOL_VER[$i]}" >&2
         tarball="$(tools_fetch_verified "$tool" "${GSG_TOOL_VER[$i]}" "${GSG_TOOL_PLAT[$i]}" "${GSG_TOOL_SHA[$i]}" "$GSG_STAGE")" || install_stage_refused || return 1
         tools_extract_binary "$tarball" "$tool" "$GSG_STAGE/out" || install_stage_refused || return 1
-        bin="$GSG_STAGE/out/$(tools_binary_name "$tool")"
+        tools_binary_fill "$tool"
+        bin="$GSG_STAGE/out/$REPLY"
         install_check_binary_sha "$tool" "$bin" "${GSG_TOOL_BSHA[$i]:-}" || install_stage_refused || return 1
         install_stage_check_version "$tool" "$i" || install_stage_refused || return 1
     done
@@ -288,7 +299,9 @@ install_hash_staged() {
         GSG_TOOL_NEWSHA+=("")
         if [ "${GSG_TOOL_NEED[$i]}" -ne 1 ]; then continue; fi
         tool="${GSG_TOOL_NAMES[$i]}"
-        sha="$(sha256sum -- "$GSG_STAGE/out/$(tools_binary_name "$tool")" | cut -d' ' -f1)"
+        tools_binary_fill "$tool"
+        sha="$(sha256sum -- "$GSG_STAGE/out/$REPLY")" || sha=""
+        sha="${sha%% *}"
         if [ -z "$sha" ]; then
             printf '%s: cannot hash the staged %s\n' "$GSG_NAME" "$tool" >&2
             install_stage_refused || return 1
@@ -336,17 +349,19 @@ install_record_rule_hash() {
 # ^ order install_write_state before install_commit_tools => every aside name and placed hash is recorded before a user's file moves
 # ^ external coreutils 8.32 (el9) mv -n exits 0 when it skips => the move is verified by looking at both paths
 install_commit_tools() {
-    local i tool target aside new err
+    local i tool target aside new err name
     mkdir -p -- "$GSG_BIN_DIR" || return 1
     for i in "${!GSG_TOOL_NAMES[@]}"; do
         if [ "${GSG_TOOL_NEED[$i]}" -ne 1 ]; then continue; fi
         tool="${GSG_TOOL_NAMES[$i]}"
-        target="$GSG_BIN_DIR/$(tools_binary_name "$tool")"
+        tools_binary_fill "$tool"
+        name="$REPLY"
+        target="$GSG_BIN_DIR/$name"
         aside="${GSG_TOOL_ASIDE[$i]}"
         new="$GSG_BIN_DIR/.$tool.gsg-new"
         # ^ why install -T, not a plain destination; a directory at $new would take the file inside it and the cleanup rm -f would add "Is a directory"
         # ^ why capture install's stderr, not let it through; coreutils prints its own line before ours, and the reason belongs inside the one message
-        err="$(install -m 755 -T -- "$GSG_STAGE/out/$(tools_binary_name "$tool")" "$new" 2>&1)" || {
+        err="$(install -m 755 -T -- "$GSG_STAGE/out/$name" "$new" 2>&1)" || {
             err="${err%%$'\n'*}"
             # ^ why strip through the name, not only its start; an absolute-path exec wrapper, as the lifecycle stand-ins are, makes install print its full path
             err="${err#*install: }"

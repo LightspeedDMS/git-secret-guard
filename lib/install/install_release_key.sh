@@ -348,6 +348,8 @@ install_release_key_prepare() {
         }
         IRK_REC_LINES=("${GSG_RELEASE_KEYS[@]}")
     fi
+    # ^ hazard a relative TMPDIR => git -C GSG_ROOT puts the index and verify-tag's temp file under the checkout, or fails (#126)
+    if gsg_tmpdir_refused; then return 1; fi
     IRK_DIR="$(mktemp -d)" || {
         install_release_key_refuse "cannot make a temp dir to check the release keys"
         return 1
@@ -653,6 +655,7 @@ install_release_key_action() {
 # ^ hazard the name is kept even when mktemp ends badly after making the file => install_cleanup removes it
 install_release_key_stage() {
     IRK_RECORD_TMP=""
+    release_record_drop || return 1
     if [ "$IRK_ACTION" = same ] || [ "$IRK_ACTION" = keep ]; then return 0; fi
     if ! state_make_dir || ! IRK_RECORD_TMP="$(umask 077 && mktemp "$GSG_STATE_DIR/allowed_signers.staged.XXXXXX")"; then
         printf '%s: cannot make a temp file in %s for the release key\n' "$GSG_NAME" "$GSG_STATE_DIR" >&2
@@ -734,4 +737,5 @@ install_release_key_report() {
     else
         printf '%s: not a verified release (%s); auto-update checks every release against the recorded key\n' "$GSG_NAME" "$IRK_WHY"
     fi
+    install_release_record_write
 }

@@ -385,3 +385,31 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **Why rare.** Git runs both events itself; such a client must bypass `commit-msg` on purpose, and `git hook list` still lists our hook.
 - **If hit.** Only Betterleaks judges the added lines.
 - **Possible fix.** A setting that keeps TruffleHog at `pre-commit` for such clients.
+
+## A release record with one huge line keeps status and doctor busy
+
+- **What.** The reader of `<state dir>/release` (#128) bounds the number of lines, not the length of one, like the readers of the
+  state, findings and `reenabled` records. A 50 MB one-line record kept `status` busy for minutes before it would call it not valid.
+- **Why rare.** Only someone who can write your own state dir (mode 700) can plant it; install writes a few short lines.
+- **If hit.** `status` and `doctor` are slow; nothing is trusted or changed. Remove the file, or run `install`.
+- **Possible fix.** Refuse a record over a few KiB by its size before reading it, in all four readers.
+
+## A release record with a C1 control under LC_ALL=C
+
+- **What.** The release record reader refuses control characters with `[[:cntrl:]]`. Under `LC_ALL=C` the UTF-8 form of a C1
+  control (U+0080 to U+009F, such as CSI) is two ordinary bytes to bash, passes, and reaches the terminal in the verdict line.
+  Under a UTF-8 locale it is refused.
+- **Why rare.** It needs a hand-written record in your own state dir (mode 700), as above.
+- **If hit.** A terminal may act on the control sequence in `status` or `doctor` output.
+- **Possible fix.** Accept only printable ASCII in the record's values.
+
+## The update verdict after a KILL that left the state ahead of the share
+
+- **What.** An update's child install records `verified at update` for an updater of 1.6.0 to 1.9.0, which name no checked tag,
+  judging the updater by the state's `version`. A `KILL` of an install after it wrote the state and before it moved the new share
+  in leaves the state ahead of the share; with a share of 1.5.1 or older and a state of 1.6.0 to 1.9.0, the next update (by
+  the old updater, which checks nothing) is recorded as verified.
+- **Why rare.** It needs that `KILL` window during an install from 1.5.1 or older to 1.6.0 to 1.9.0, then an update before any
+  other install. Updaters after 1.9.0 name the tag they checked and are never judged by version.
+- **If hit.** `status` says `verified at update` for one release that was not checked; the next release is checked with the record.
+- **Possible fix.** None planned: the window closes as installs move past 1.9.0.

@@ -3,16 +3,27 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 # shellcheck source=tests/support/lifecycle.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lifecycle.sh"
+# shellcheck source=tests/support/release_key.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/release_key.sh"
 
 lc_which() {
     # shellcheck disable=SC2016
     env -i HOME="$SANDBOX/home" PATH="$SANDBOX/pathbin:$TEST_BASE_PATH" bash -c 'type -P "$1"' _ "$1" </dev/null
 }
 
+# ^ coupled issue #72 lc_begin keeps the CLI folder off PATH; status reports it as information only, never as a PROBLEM or a WARNING
 test_status_shows_the_installation() {
     fresh_install
+    gsg llm-scan disable
     gsg status
     assert_rc 0 "status after install"
+    assert_contains "$OUT" "  info     CLI folder: $LC_BIN is not on the PATH this shell runs with" "the CLI folder information line"
+    # shellcheck disable=SC2016 # the line to add is expected literally, $HOME and $PATH stay unexpanded
+    if [ "$TEST_IS_WINDOWS" -ne 1 ]; then assert_contains "$OUT" 'add this line to your shell startup file: export PATH="$HOME/.local/bin:$PATH"' "with the line to add"; fi
+    assert_contains "$OUT" "summary: 0 problems, 0 warnings" "no problem and no warning is counted"
+    assert_contains "$OUT" "git in use: " "the git line exists on every run"
+    assert_contains "$OUT" "(git $("$GIT" --version | sed -e 's/^git version //' -e 's/ (Apple Git-[0-9]*)//' -e 's/.windows.*//' -e 's/.vfs.*//'))" "with the version"
+    assert_eq "$(st_tmp_listing)" "" "the throwaway repository is gone"
     assert_contains "$OUT" "installed version: $(<"$GSG_PROJECT/VERSION")" "version"
     assert_contains "$OUT" "hook command: $LC_DATA/hooks/secret-scan" "hook command path"
     assert_contains "$OUT" "global config: matches" "config matches"
@@ -26,29 +37,55 @@ test_status_shows_the_installation() {
     assert_eq "$ERR" "git-secret-guard: note: GIT_CONFIG_GLOBAL is set; the global git config used is $SANDBOX/gitconfig" "stderr is only the one-line note"
 }
 
-test_an_invalid_reenable_record_is_one_warning_in_status_and_doctor_never_a_problem() {
-    fresh_install
+# ^ invariant st_release LINE... writes the release record by hand with the installed version; tests/install and tests/autoupdate check what install writes
+st_release() { printf '%s\n' 'git-secret-guard release record 1' "version=$(<"$GSG_PROJECT/VERSION")" "$@" >"$LC_STATE/release"; }
+
+# ^ invariant #128; one install, every case of the key line and the verdict line in status; doctor once with a broken key and a verified update
+# ^ invariant an invalid reenabled record (#148) rides on the first status run and the doctor run; one WARNING, never a PROBLEM, its lines not shown
+test_status_and_doctor_show_the_release_key_and_whether_the_installed_release_was_verified() {
+    local v rec fpr two case_name
+    fresh_install && rk_require || return 1
+    v="$(<"$GSG_PROJECT/VERSION")" rec="$LC_STATE/allowed_signers" fpr="$(rk_fpr alpha)" two="$(rk_fpr alpha), $(rk_fpr beta)"
+    rk_signers alpha >"$rec" && cp -p -- "$LC_DATA/settings" "$SANDBOX/settings.keep" || return 1
+    st_release verdict=verified by=install "tag=v$v" "signers=${two/, / }" || return 1
     printf 're-enabled\tno header above this line\n' >"$LC_STATE/reenabled" || return 1
     gsg status
-    assert_rc 0 "a WARNING never changes the status of status"
+    assert_rc 0 "a verified release with a usable record; a WARNING never changes the status of status"
+    assert_contains "$OUT" "  ok       release key: $fpr ($rec)"$'\n' "the recorded key by its fingerprint"
+    assert_contains "$OUT" "  ok       installed release v$v: verified at install (tag v$v, signed by one of $two)"$'\n' "two keys: one of them signed"
     assert_contains "$OUT" "  WARNING  last install: the record of the last install ($LC_STATE/reenabled) is not valid (line 1 is not its header); the next install replaces it" "one WARNING"
     assert_contains "$OUT" "summary: 0 problems, 1 warning" "counted as a warning"
     assert_not_contains "$OUT" "no header above this line" "its lines are not shown"
-    gsg doctor --roots "$SANDBOX/repos"
-    assert_rc 0 "nor the status of doctor"
-    assert_contains "$OUT" "last install: the record of the last install ($LC_STATE/reenabled) is not valid" "doctor says it too"
-}
-
-# ^ coupled issue #72 lc_begin keeps the CLI folder off PATH; status reports it as information only, never as a PROBLEM or a WARNING
-test_status_says_when_the_cli_folder_is_not_on_path_as_information_only() {
-    fresh_install
-    gsg llm-scan disable
+    rm -f -- "$LC_STATE/reenabled" || return 1
+    rm -f -- "$LC_STATE/release" && printf 'SSH_KEYGEN_BIN=%s\n' "$SANDBOX/no-keygen" >>"$LC_DATA/settings" || return 1
     gsg status
-    assert_rc 0 "status after install"
-    assert_contains "$OUT" "  info     CLI folder: $LC_BIN is not on the PATH this shell runs with" "the information line"
-    # shellcheck disable=SC2016 # the line to add is expected literally, $HOME and $PATH stay unexpanded
-    if [ "$TEST_IS_WINDOWS" -ne 1 ]; then assert_contains "$OUT" 'add this line to your shell startup file: export PATH="$HOME/.local/bin:$PATH"' "with the line to add"; fi
-    assert_contains "$OUT" "summary: 0 problems, 0 warnings" "no problem and no warning is counted"
+    assert_contains "$OUT" "  info     installed release v$v: unknown (no record of it; installs by 1.9.0 and older keep none)"$'\n' "an older install"
+    assert_contains "$OUT" "  info     release key: ssh-ed25519 ($rec; fingerprint not shown: ssh-keygen is missing or not executable ($SANDBOX/no-keygen))"$'\n' "the raw key type"
+    cp -p -- "$SANDBOX/settings.keep" "$LC_DATA/settings" && rm -f -- "$rec" || return 1
+    st_release verdict=not-verified by=install "reason=HEAD is not at a release tag" || return 1
+    gsg status
+    assert_contains "$OUT" "  info     installed release v$v: not a verified release (HEAD is not at a release tag)"$'\n' "an unverified install"
+    assert_contains "$OUT" "  info     release key: none recorded ($rec)"$'\n' "no record without auto-update"
+    assert_contains "$OUT" "summary: 0 problems, 0 warnings" "neither is a warning"
+    cp -p -- "$LC_STATE/state" "$SANDBOX/state.keep" || return 1
+    awk '/^auto_update=/ { next } 1; END { print "auto_update=yes" }' "$SANDBOX/state.keep" >"$LC_STATE/state" || return 1
+    gsg status
+    assert_contains "$OUT" "  WARNING  release key: none recorded ($rec); auto-update skips every release (no-signing-key); run install from a release"$'\n' "with auto-update"
+    cp -p -- "$SANDBOX/state.keep" "$LC_STATE/state" || return 1
+    # ^ external MSYS reports every file as the user's with made-up mode bits => no owner or mode check on Windows; a directory there
+    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then case_name=directory; mkdir -- "$rec"; else case_name=group-writable; rk_signers alpha >"$rec" && chmod 664 -- "$rec"; fi || return 1
+    gsg status
+    assert_rc 1 "a record that cannot be used is a problem [$case_name]"
+    assert_contains "$OUT" "  PROBLEM  release key: the recorded release key cannot be used, $rec is " "names the record [$case_name]"
+    assert_contains "$OUT" "; auto-update skips every release (bad-signing-key) and install refuses; remove it and run install from a release"$'\n' "and what follows [$case_name]"
+    if [ "$TEST_IS_WINDOWS" -ne 1 ]; then assert_contains "$OUT" "$rec is writable by group or others" "the reason of the record check"; fi
+    st_release verdict=verified by=update "tag=v$v" "signers=$fpr" && printf 're-enabled\tno header above this line\n' >"$LC_STATE/reenabled" || return 1
+    gsg doctor --roots "$SANDBOX/repos"
+    assert_rc 1 "doctor exits 1 for it"
+    assert_contains "$OUT" "  PROBLEM  release key: the recorded release key cannot be used, $rec is " "with the same words"
+    assert_contains "$OUT" "  ok       installed release v$v: verified at update (tag v$v, signed by $fpr)"$'\n' "one key: signed by it"
+    assert_contains "$OUT" "  WARNING  last install: the record of the last install ($LC_STATE/reenabled) is not valid" "the invalid record is a WARNING in doctor too"
+    assert_eq "$(printf '%s\n' "$OUT" | grep -c '^  PROBLEM')" 1 "the release key is the only problem; the reenabled record adds none"
 }
 
 test_status_is_silent_about_the_cli_folder_when_it_is_on_path() {
@@ -176,24 +213,6 @@ EOF
 }
 
 # ^ invariant the old git is first on PATH => it is the git in use; the real one stays behind it as the wrapper's target
-test_status_names_the_git_in_use_and_its_version() {
-    fresh_install
-    gsg status
-    assert_rc 0 "a git that can run config hooks"
-    assert_contains "$OUT" "git in use: " "the line exists on every run"
-    assert_contains "$OUT" "(git $("$GIT" --version | sed -e 's/^git version //' -e 's/ (Apple Git-[0-9]*)//' -e 's/.windows.*//' -e 's/.vfs.*//'))" "with the version"
-}
-
-test_status_exits_1_when_the_git_in_use_is_older_than_2_54() {
-    fresh_install
-    st_git_stub "git version 2.52.0" || return 1
-    gsg status
-    assert_rc 1 "commits are not scanned"
-    assert_contains "$OUT" "git 2.52.0" "the version"
-    assert_contains "$OUT" "commits are not scanned" "says what it means"
-    assert_contains "$OUT" "install --upgrade-git" "and what to run"
-}
-
 test_status_skips_the_hook_check_when_the_git_is_too_old_or_unreadable() {
     fresh_install
     st_git_stub "git version 2.20.1" hook "git: 'hook' is not a git command" || return 1
@@ -269,6 +288,8 @@ test_status_names_usr_bin_git_when_bin_is_a_link_and_comes_first() {
     gsg status
     assert_rc 1 "an old git first"
     assert_contains "$OUT" "git in use: $r/usr/bin/git (git 2.52.0)" "the real spelling, not the link"
+    assert_contains "$OUT" "commits are not scanned" "says what it means"
+    assert_contains "$OUT" "install --upgrade-git" "and what to run"
     assert_not_contains "$OUT" "$r/bin/git" "the link spelling appears nowhere"
 }
 
@@ -316,16 +337,17 @@ test_status_exits_1_for_every_enabled_value_git_reads_as_off() {
 }
 
 test_status_stays_quiet_for_every_enabled_value_git_reads_as_on() {
-    local section v
+    local v
     st_install_for_hook_cases || return 1
     # ^ invariant git hook list says enabled => status never runs its scan; true and an unparsable value are the two shapes
-    for section in git-secret-guard pre-commit; do
-        for v in true garbage; do
-            st_hook_case "$section" 0 "enabled = $v"
-            assert_not_contains "$OUT" "MISMATCH (git hook list" "no false alarm [$v]"
-            assert_not_contains "$OUT" "hook list: MISMATCH" "no false alarm [$v]"
-        done
-        st_hook_case "$section" 0 "enabled = false" "enabled = true"
+    # ^ perf the two keys share a run; a wrong alarm from either shows => the absence checks still cover every case
+    for v in "true|garbage" "garbage|true" $'false\n\tenabled = true|false\n\tenabled = true'; do
+        cp -- "$SANDBOX/gitconfig.installed" "$SANDBOX/gitconfig" || return 1
+        printf '[hook "git-secret-guard"]\n\tenabled = %s\n[hook "pre-commit"]\n\tenabled = %s\n' "${v%%|*}" "${v#*|}" >>"$SANDBOX/gitconfig" || return 1
+        gsg status
+        assert_rc 0 "hook.git-secret-guard.enabled and hook.pre-commit.enabled [$v]"
+        assert_not_contains "$OUT" "MISMATCH (git hook list" "no false alarm [$v]"
+        assert_not_contains "$OUT" "hook list: MISMATCH" "no false alarm [$v]"
     done
 }
 
@@ -500,13 +522,6 @@ test_status_exits_1_when_only_its_own_mktemp_fails() {
     assert_rc 1 "no place for the throwaway repository"
     assert_contains "$OUT" "hook list: MISMATCH (cannot create a temp directory" "says so"
     assert_contains "$OUT" "core.hooksPath (effective)" "the rest of status still ran, so the exit comes from this check alone"
-}
-
-test_status_leaves_no_temp_directory_after_a_normal_run() {
-    fresh_install
-    gsg status
-    assert_rc 0 "a healthy install"
-    assert_eq "$(st_tmp_listing)" "" "the throwaway repository is gone"
 }
 
 # ^ security only the group this function started is signalled; setsid makes the sh its own group leader and kill -SIG -- -PID stays inside it

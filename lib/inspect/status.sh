@@ -470,6 +470,7 @@ status_run() {
     desktop_git_status_lines || status_line PROBLEM clients "the GitHub Desktop state could not be read; the lines above are incomplete"
     status_section auto-update
     autoupdate_status_lines
+    release_record_lines status_line
     llm_status_lines
     status_summary
     [ "$STATUS_PROBLEMS" -eq 0 ]

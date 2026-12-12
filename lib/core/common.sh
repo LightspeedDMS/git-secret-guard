@@ -386,6 +386,16 @@ gsg_posix_path() {
     printf '%s' "$1"
 }
 
+# ^ invariant rc 0 = TMPDIR is set and not absolute, the install refusal printed; rc 1 = unset, empty or absolute (a drive path on Windows)
+# ^ hazard a relative TMPDIR => mktemp names relative to the cwd; git -C reads them against the checkout (#126), a build against its own folder
+gsg_tmpdir_refused() {
+    case "${TMPDIR:-/}" in
+        /*) return 1 ;;
+        [A-Za-z]:[\\/]*) if gsg_is_windows; then return 1; fi ;;
+    esac
+    printf '%s: TMPDIR must be an absolute path (it is [%s]); install refused, %s\n' "$GSG_NAME" "${TMPDIR//[[:cntrl:]]/?}" "$(brew_unchanged_text)" >&2
+}
+
 # ^ security capture git's output privately; even an identity error cannot print its value
 # ^ invariant git_identity_read VAR fills GSG_IDENT_NAME, GSG_IDENT_EMAIL and GSG_IDENT_FULL; an empty email is valid
 git_identity_read() {

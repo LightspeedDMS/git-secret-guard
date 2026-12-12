@@ -359,10 +359,11 @@ uninstall_update_record() {
     # ^ coupled GSG_UPDATE_AGENT_LOG is this same path on macOS; uninstall_agent update owns it there (it leaves a foreign plist's or a linked log)
     # ^ coupled the wrapper of schtasks.sh moves a long log to update.log.1; it goes with the log
     if tools_is_windows; then logf="$GSG_UPDATE_LOG" logf1="$GSG_UPDATE_LOG.1"; fi
-    # ^ coupled lib/install/install_release_key.sh records the release key beside the update record (#104); it goes with it
-    # ^ coupled install_release_key_stage makes allowed_signers.staged.XXXXXX; a KILL during the share swap leaves it (review r6 N1)
+    # ^ coupled install_release_key.sh records the release key (#104), install_release_record.sh the release (#128), beside the update record; they go with it
+    # ^ coupled install_release_key_stage makes allowed_signers.staged.XXXXXX, the release record release.tmp.XXXXXX; a KILL can leave either (review r6 N1)
     # ^ security the staged shape only => a user's allowed_signers.backup is never taken (review r7 N3)
-    for f in "$GSG_UPDATE_RECORD" "$GSG_RELEASE_KEY_RECORD" "$logf" "$logf1" "$GSG_STATE_DIR"/update-tmp.?????? "$GSG_STATE_DIR"/allowed_signers.staged.??????; do
+    for f in "$GSG_UPDATE_RECORD" "$GSG_RELEASE_KEY_RECORD" "$GSG_STATE_DIR/$GSG_RELREC_NAME" "$logf" "$logf1" "$GSG_STATE_DIR"/update-tmp.?????? \
+        "$GSG_STATE_DIR"/allowed_signers.staged.?????? "$GSG_STATE_DIR/$GSG_RELREC_NAME".tmp.??????; do
         [ -n "$f" ] || continue
         if [ -f "$f" ] || [ -L "$f" ]; then
             rm -f -- "$f" || {

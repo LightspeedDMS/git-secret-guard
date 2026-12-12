@@ -234,10 +234,7 @@ gitup_source_remove_obsolete() {
 # ^ why the build dir from gsg_exec_dir, not TMPDIR; configure and make run programs they write there, a noexec /tmp stops them (#101)
 gitup_source_prepare() {
     local mover=XDG_STATE_HOME
-    if [ -n "${TMPDIR:-}" ] && [[ $TMPDIR != /* ]]; then
-        printf '%s: TMPDIR must be an absolute path (it is [%s]); install refused, %s\n' "$GSG_NAME" "${TMPDIR//[[:cntrl:]]/?}" "$(brew_unchanged_text)" >&2
-        return 1
-    fi
+    if gsg_tmpdir_refused; then return 1; fi
     if gitup_source_takeover_blocks; then
         printf '%s: %s; install refused, %s\n' "$GSG_NAME" "$REPLY" "$(brew_unchanged_text)" >&2
         return 1

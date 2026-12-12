@@ -239,6 +239,11 @@ This file is an index: each topic states what must not break and links the doc h
   or by update's child). Tests sign with sandbox keys
   of `tests/support/release_key.sh`, never the project key: [auto-update.md#signed-releases](docs/auto-update.md#signed-releases),
   [autoupdate-maintainer.md](docs/autoupdate-maintainer.md).
+  **Release record** (#128, `lib/install/install_release_record.sh`, `<state dir>/release`, its own file: `state_read` refuses an unknown key):
+  dropped in `install_release_key_stage` before the share swap, written in `install_release_key_report` (the update's child: verified by
+  `GSG_UPDATE_SIGNED_TAG`, or an updater of 1.6.0 to 1.9.0 only); `status` and `doctor` share `release_record_lines` and only read it,
+  one bounded `ssh-keygen -l` over all recorded keys per call (fingerprint count = key count, else the raw types), never git.
+  **A relative `TMPDIR` refuses every install** (`gsg_tmpdir_refused`, #126: git -C read the check's index in the tree).
 - **CLI on PATH** (`lib/install/install_path.sh`, `lib/platform/{macpath,winpath}.sh`, `bin/gsg-path.ps1`): the record (`cli_path`) goes into the
   state right before the change, never earlier (`INSTALL_PATH_NEWREC` moves into `INSTALL_PATH_RECORD` in `install_path_apply`,
   which writes the state first; a failed write skips the change), and is written again without it when nothing was written

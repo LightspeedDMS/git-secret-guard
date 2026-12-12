@@ -378,6 +378,8 @@ git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=lib/install/allowed_signers 
     can prove it is its own (a regular file, not a link, a name `mktemp` makes, owned by you; ownership is not judged on
     Windows) and names any other the same way; `uninstall` removes it with the state. A file you name yourself beside the
     record, such as `allowed_signers.backup`, is never touched by either.
+  - **A release record temp file** (`release.tmp.XXXXXX` in the state dir, left by a `KILL` while install writes
+    `<state dir>/release`). Nothing reads it and the next install does not remove it; `uninstall` removes it with the state.
 - **A record install cannot use refuses before any change** (a symbolic link, not a regular file, not owned by you,
   writable by group or others, or not a key file): `the recorded release key cannot be used, <why>; remove it to record
   the key of <tree> again`. Update treats the same record as the skip `bad-signing-key`. Owner and mode are not judged on
@@ -436,6 +438,30 @@ git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=lib/install/allowed_signers 
 - **Installs of 1.5.1 and older** check nothing: their updater installs the first signed release from its export, and
   that release's install (no `.git`) records the key. Every update made by the new updater after that is checked; the
   release that brought it was not.
+- **`status` and `doctor` show the record and the verdict** (#128): two lines with the same words and levels in both, at
+  the end of the `auto-update:` section of `status` and among the machine lines of `doctor`.
+  - `release key: <fingerprint>[, <fingerprint>...] (<state dir>/allowed_signers)` (ok). The fingerprints come from one
+    `ssh-keygen -l` over all recorded keys per `status` or `doctor` run, with the `SSH_KEYGEN_BIN` and `TIMEOUT_BIN` of the
+    settings (10 seconds); without a usable pair, or when it prints fewer or more fingerprints than there are keys, the line
+    names the key types and why: `release key: ssh-ed25519 (<file>; fingerprint not shown:
+    <why>)` (info). No record is `release key: none recorded (<file>)` (info), a WARNING while auto-update is on (`...;
+    auto-update skips every release (no-signing-key); run install from a release`). A record install and update cannot use
+    (the conditions of `bad-signing-key` above) is a PROBLEM, so both commands exit 1: `release key: the recorded release key
+    cannot be used, <why>; auto-update skips every release (bad-signing-key) and install refuses; remove it and run install
+    from a release`.
+  - `installed release v<x.y.z>: verified at install (tag v<x.y.z>, signed by <fingerprint>)` or `verified at update (...)`
+    (ok); with two or more keys `signed by one of <fingerprint>, <fingerprint>...`, since the check knows a listed key
+    signed, not which one. `not a verified release (<why>)` with install's own reason (info), or `unknown (no record
+    of it; installs by 1.9.0 and older keep none)` (info). Install and update write the verdict to `<state dir>/release`
+    when they decide it; `status` and `doctor` only read that file and run no git. An install lists the keys of its tree it
+    checked the tag with, an update the keys recorded before it. The update's child install writes it: verified when its
+    updater names the tag it checked and that tag is the one installed, or when the updater is 1.6.0 to 1.9.0 (they check
+    every tag and name none); an older updater gives `not a verified release (the update from <x.y.z> checks no release
+    signature)`, a newer one naming no matching tag `not a verified release (the update from <x.y.z> named no checked tag
+    for v<x.y.z>)`. Install removes the record before it replaces the share and writes it after, so an
+    install ending in between leaves `unknown`, never the verdict of the release before. A record of another version than
+    the state's reads `unknown (the record <file> is of v<x.y.z>; the next install replaces it)`, one that is not valid is
+    a WARNING, and `uninstall` removes it with the state.
 - **`ssh-keygen` (OpenSSH 8.2 or newer)** does the check, through `git verify-tag` with `gpg.format=ssh` and the pinned
   verifier settings above. Install records its path as `SSH_KEYGEN_BIN` in the settings. Install proves it works (it signs
   and verifies a test message with a throwaway key, each call bounded). An install that sets up auto-update

@@ -23,7 +23,8 @@ This file is an index: each topic states what must not break and links the doc h
   belongs there and what it may depend on: [core](lib/core/README.md) (shared kernel; sources nothing outside `lib/core/`),
   [scan](lib/scan/README.md) (hook only), [install](lib/install/README.md), [inspect](lib/inspect/README.md) (status, doctor),
   [autoupdate](lib/autoupdate/README.md), [gitup](lib/gitup/README.md), [integrations](lib/integrations/README.md) (`smartgit/`,
-  `desktop/`), [platform](lib/platform/README.md), [cli](lib/cli/README.md) (help text `usage.md`). New file: pick the folder by what it does.
+  `desktop/`), [platform](lib/platform/README.md), [cli](lib/cli/README.md) (help text `usage.md`), [audit](lib/audit/README.md) (the `scan`
+  command over a whole repository, CLI only, reuses `lib/scan/` unchanged: [audit.md](docs/audit.md)). New file: pick the folder by what it does.
 - One-line installers `bootstrap/install.sh` and `install.ps1` (release assets; thin wrappers, bash 3.2, last-line call): [README](bootstrap/README.md),
   [install.md#the-one-line-install](docs/install.md#the-one-line-install); tests `tests/bootstrap/`.
 - Behaviour per area: [install.md](docs/install.md) (install, status, uninstall, git upgrade), [doctor.md](docs/doctor.md),
@@ -31,10 +32,11 @@ This file is an index: each topic states what must not break and links the doc h
   exemption recipes: [trufflehog](docs/exemptions-trufflehog.md), [betterleaks](docs/exemptions-betterleaks.md), [LLM](docs/exemptions-llm.md);
   rare oddities go into [rarities.md](docs/rarities.md), never into an issue.
 - Tests: `tests/run.sh [FOLDER|FILE...]`, one folder per `lib/` context like `lib/` (`tests/{core,scan,install,inspect,autoupdate,gitup,
-  integrations/smartgit,integrations/desktop,platform,cli}`, a README in each), `tests/project/` for gates on the repository itself, and no
+  integrations/smartgit,integrations/desktop,platform,cli,audit}`, a README in each), `tests/project/` for gates on the repository itself, and no
   test or helper directly in `tests/` (`test_no_test_file_or_helper_sits_directly_in_tests`). Harness `tests/support/lib.sh`, helpers
-  `tests/support/{lifecycle,doctor,gitup,gitup_macos,apt,gitup_windows,smartgit,autoupdate_units,claude_standin,noexec}.sh` (knobs: their header comments and the
-  docs' maintainer notes); a helper only one folder loads lives in that folder. Stand-ins `tests/stubs/`; container and VM runs in `tests/platform/`, not in `run.sh`
+  `tests/support/{lifecycle,doctor,gitup,gitup_macos,apt,gitup_windows,smartgit,autoupdate_units,claude_standin,noexec,real_helpers,lfs_fixture}.sh`
+  (knobs: their header comments and the docs' maintainer notes); a helper only one folder loads lives in that folder.
+  Stand-ins `tests/stubs/`; container and VM runs in `tests/platform/`, not in `run.sh`
   ([platform-testing.md](docs/platform-testing.md)). Runner and CI:
   [CONTRIBUTING.md#running-the-tests](CONTRIBUTING.md#running-the-tests), [CONTRIBUTING.md#pull-requests](CONTRIBUTING.md#pull-requests).
   Where a new test goes: [CONTRIBUTING.md#where-a-new-test-goes](CONTRIBUTING.md#where-a-new-test-goes).

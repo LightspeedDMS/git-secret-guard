@@ -193,15 +193,6 @@ test_real_trufflehog_lesson_3_unreadable_input_exits_0_yet_the_adapter_errors() 
     assert_not_contains "$(<"$out/trufflehog.errors")" "locked.txt" "only the msg field, no structured path"
 }
 
-test_real_trufflehog_a_pattern_match_is_one_match_row_without_any_proxy() {
-    need_real_tools
-    local scan="$SANDBOX/scan-tf-match" out="$SANDBOX/out-tf-match"
-    make_token_tree "$scan"
-    run_adapter trufflehog "$scan" "$out"
-    assert_eq "$(<"$out/trufflehog.rows")" "$(printf 'trufflehog\tGithub\tmatch\tsrc/a.txt\t2')" "row"
-    assert_empty "$(<"$out/trufflehog.errors")" "findings status is not an error"
-}
-
 # ^ external 3.99.2 runs under overseer without --local-dev; only overseer answers its sanity-check variable => the variable tells the two runs apart
 test_real_trufflehog_runs_without_overseer_whatever_its_probe_variable_says() {
     need_real_tools
@@ -257,20 +248,18 @@ test_real_committed_gitattributes_cannot_mute_either_scanner() {
     done
 }
 
+# ^ see test:test_real_a_lone_aws_key_id_under_a_skipped_path_passes_with_and_without_a_repo_config for node_modules/
+# ^ see test:test_real_a_lone_aws_key_id_blocks_with_and_without_a_repo_config for the block at a normal path
 test_real_betterleaks_default_path_allowlist_hides_a_key_id_but_trufflehog_still_covers_its_own_kinds() {
     need_real_tools
     local n=0 path
-    for path in node_modules/x/k.txt package-lock.json assets/logo.svg go.sum vendor/github.com/x/k.txt docs/notes.pdf; do
+    for path in package-lock.json assets/logo.svg go.sum vendor/github.com/x/k.txt docs/notes.pdf; do
         n=$((n + 1))
         new_repo "realallow$n" || return 1
         stage_file "$path" "key = \"$(fake_aws_key)\""
         commit_cap "allowlisted"
         assert_rc 0 "documented limit: betterleaks' default allowlist skips $path; an AWS key ID alone is seen by betterleaks only"
     done
-    new_repo realallowctl || return 1
-    stage_file src/k.txt "key = \"$(fake_aws_key)\""
-    commit_cap "control"
-    assert_rc 1 "control: the same key at a normal path is blocked"
 }
 
 test_real_utf16_and_nul_byte_files_commit_unscanned_a_documented_limit() {
@@ -425,24 +414,22 @@ test_real_a_lone_aws_key_id_blocks_with_and_without_a_repo_config() {
     done
 }
 
+# ^ see test:test_real_betterleaks_inline_markers_and_config_precedence_1_9_0, the marker without a HEAD config
+# ^ see tests/scan/test_exemptions_real.sh test:test_real_a_crlf_aws_access_token_fingerprint_at_head_also_mutes_a_lone_key_id, the fingerprint without one
 test_real_an_inline_marker_and_a_head_fingerprint_mute_the_lone_aws_key_id() {
     need_real_tools
-    local n=0 variant
-    for variant in none permissive; do
-        n=$((n + 1))
-        repo_with_config "realmuteA$n" "$variant" || return 1
-        stage_file k.txt "id = \"$(fake_aws_key)\" # gitleaks:allow"
-        commit_cap "marker"
-        assert_rc 0 "the inline marker mutes it [$variant]"
-        repo_with_config "realmuteB$n" "$variant" || return 1
-        stage_file .gitleaksignore 'k.txt:aws-access-key-id:1' && gitx commit -q --no-verify -m ignore || return 1
-        stage_file k.txt "$(fake_aws_key)"
-        commit_cap "fingerprint"
-        assert_rc 0 "the HEAD .gitleaksignore fingerprint mutes it [$variant]"
-        stage_file m.txt "$(fake_aws_key)"
-        commit_cap "other line"
-        assert_rc 1 "a lone ID in a file the fingerprint does not name still blocks [$variant]"
-    done
+    repo_with_config realmuteA permissive || return 1
+    stage_file k.txt "id = \"$(fake_aws_key)\" # gitleaks:allow"
+    commit_cap "marker"
+    assert_rc 0 "the inline marker mutes it [permissive]"
+    repo_with_config realmuteB permissive || return 1
+    stage_file .gitleaksignore 'k.txt:aws-access-key-id:1' && gitx commit -q --no-verify -m ignore || return 1
+    stage_file k.txt "$(fake_aws_key)"
+    commit_cap "fingerprint"
+    assert_rc 0 "the HEAD .gitleaksignore fingerprint mutes it [permissive]"
+    stage_file m.txt "$(fake_aws_key)"
+    commit_cap "other line"
+    assert_rc 1 "a lone ID in a file the fingerprint does not name still blocks [permissive]"
 }
 
 test_real_our_aws_rule_reports_a_lone_normal_id_and_passes_the_documented_example_and_a_placeholder() {

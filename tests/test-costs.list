@@ -7,6 +7,8 @@
 # To update a value, read the TIME line of a CI log or time `tests/run.sh FILE`; to add a file, add a line with its measured seconds.
 test_adapter_betterleaks - 4
 test_adapter_trufflehog - 2
+test_audit_scan_real - 12
+test_audit_walk - 0
 test_autoupdate 331 24
 test_autoupdate_git_env - 4
 test_autoupdate_probes - 0
@@ -47,7 +49,7 @@ test_doctor_record_refusals - 2
 test_doctor_repos 286 37
 test_exempt - 1
 test_exemptions 315 17
-test_exemptions_real 396 89
+test_exemptions_real 371 72
 test_extract - 2
 test_frameworks - 1
 test_fresh_install - 1
@@ -74,7 +76,7 @@ test_hook_libraries - 3
 test_hook_signals - 33
 test_hookspath 232 15
 test_identity_real - 38
-test_ignore_and_markers_real - 26
+test_ignore_and_markers_real - 20
 test_inherited_config - 2
 test_install 423 24
 test_install_adopt 99 5
@@ -113,7 +115,7 @@ test_macos_ci - 0
 test_macos_intel - 5
 test_macos_path - 7
 test_message 104 14
-test_message_real 245 79
+test_message_real 245 78
 test_message_third_block - 0
 test_path_tool_gaps - 1
 test_pii_real - 27
@@ -127,7 +129,7 @@ test_platform_rpm - 1
 test_platform_vm - 0
 test_prerequisites - 10
 test_quality 98 278
-test_real 367 84
+test_real 351 70
 test_recorded_bash - 4
 test_regex_portability - 0
 test_release_key 511 41

@@ -145,7 +145,7 @@ extraction, exemptions or install. It is written for AI coding agents too. How t
 `lib/` holds one folder per bounded context and no file sits directly in it. Pick the folder by what the code does, not by a name
 prefix, and read that folder's README first: [core](lib/core/README.md), [scan](lib/scan/README.md), [install](lib/install/README.md),
 [inspect](lib/inspect/README.md), [autoupdate](lib/autoupdate/README.md), [gitup](lib/gitup/README.md),
-[integrations](lib/integrations/README.md), [platform](lib/platform/README.md), [cli](lib/cli/README.md). The hook loads only
+[integrations](lib/integrations/README.md), [platform](lib/platform/README.md), [cli](lib/cli/README.md), [audit](lib/audit/README.md). The hook loads only
 `lib/core/` and `lib/scan/` (the lists `GSG_HOOK_LIBS` and `GSG_HOOK_FILES` in `lib/core/common.sh`, relative to `lib/`), and `lib/core/`
 sources nothing outside itself. `tests/project/test_quality.sh` enforces this (`test_the_hook_lists_name_only_files_under_lib_core_and_lib_scan`,
 `test_lib_core_sources_nothing_outside_lib_core`, `test_every_library_source_target_exists`, `test_no_file_sits_directly_in_lib`).

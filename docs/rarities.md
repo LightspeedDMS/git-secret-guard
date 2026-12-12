@@ -413,3 +413,49 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   other install. Updaters after 1.9.0 name the tag they checked and are never judged by version.
 - **If hit.** `status` says `verified at update` for one release that was not checked; the next release is checked with the record.
 - **Possible fix.** None planned: the window closes as installs move past 1.9.0.
+
+## `scan`: a built-in Betterleaks path rule anchored at the start of the path
+
+- **What.** Without HEAD Betterleaks files, [`scan`](audit.md) runs Betterleaks once over all commits, each file under a per-commit
+  folder (`u<k>/<path>`). A built-in path allowlist written as `^dir/...` does not match there, so `scan` can report a value the hook
+  would let through.
+- **Why rare.** The built-in path allowlists match at any depth (`(?:^|/)`); HEAD files run per layer with the real paths.
+- **If hit.** One more finding than the hook gives, never one fewer.
+- **Possible fix.** Run the layered layout for every repository, at the cost of one Betterleaks run per layer.
+
+## `scan`: a path that is a file in one commit and a folder in another
+
+- **What.** `scan` matches `.secret-scan-ignore` patterns with `git ls-files` over one index of every scanned path. A path that is a
+  file in one commit and a folder in another cannot be in one index, so it is never excluded.
+- **Why rare.** A file replaced by a folder of the same name (or the reverse), under an ignore pattern.
+- **If hit.** Findings the hook would exclude are reported, never fewer.
+- **Possible fix.** One probe index per conflicting path.
+
+## `scan`: a value past the first 32 MiB of a work-tree file
+
+- **What.** `in work tree` reads each work-tree file up to 32 MiB (`AUDIT_WORKTREE_READ_MAX`), and up to its first NUL byte.
+- **Why rare.** A text file over 32 MiB, or a file with a NUL byte before the line, that holds a flagged value.
+- **If hit.** `in work tree: no` (`false`) although the file holds the value; the finding itself is reported.
+- **Possible fix.** Search the file with `grep -F` instead of reading it into the shell.
+
+## `scan`: a `.gitleaksignore` fingerprint for a message or a file name
+
+- **What.** The hook scans the message as `COMMIT_EDITMSG` and new names in its own path list, so a fingerprint written for one of
+  those does not match the names `scan` uses (`m<k>`, `p<k>`).
+- **Why rare.** Fingerprints are written for files; a message or a name finding is usually fixed, not fingerprinted.
+- **If hit.** `scan` reports it as a finding, never fewer.
+- **Possible fix.** Scan messages and names under the hook's names, one Betterleaks run per commit.
+
+## `scan`: a clean filter set in `.git/info/attributes`
+
+- **What.** The work-tree snapshot is a private `git add -A` with an empty attribute source, which does not switch off `$GIT_DIR/info/attributes`; a clean filter named there and defined in the repository's config runs.
+- **Why rare.** It needs a filter configured by hand in both places; it is the owner's own program, which `git add` would run too.
+- **If hit.** The filter runs once over the work tree; the scan reads what it produced.
+- **Possible fix.** Pass `-c filter.<name>.clean=` for each filter git lists, or an empty `core.attributesFile` plus a private info dir.
+
+## `scan`: a value in a file name shown unmasked in a path
+
+- **What.** `scan` masks a flagged value inside a shown path by its literal text; a name holding a control character, or one where TruffleHog's `Raw` differs from the name's text, keeps the value; LFS gap texts name paths unmasked.
+- **Why rare.** A secret as a file name is uncommon, and one with a control character or a decoded form even more so.
+- **If hit.** Part of the value can appear in the shown path or a gap text.
+- **Possible fix.** Show such a path fully masked when the value is not found in it literally.

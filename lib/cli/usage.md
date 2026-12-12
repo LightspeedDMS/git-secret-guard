@@ -146,6 +146,15 @@ commands:
         Each command rewrites that file under a lock and leaves the main state file alone. Exit 0 = saved, 1 = not saved
         (lock held, state directory not writable, file unclear: enable or disable repairs it) or an unregistered adapter,
         2 = usage error. One repository opts out with: git config --local gsg.llmScan false (until the next install)
+  scan [<repo>] [--format text|json]
+        Scan a whole repository (default: the current folder) with the installed scanners: every commit of every ref
+        (added lines, message, author, committer, new file names), the staged changes and the unstaged and untracked
+        files. HEAD's exemptions apply; what they hide is listed as suppressed with its entry. Each finding names the
+        engine, rule, place, first commit, commits, refs and whether the work tree still holds it; values are masked
+        (first 4 and last 2 characters, all * under 12). Writes nothing to the repository. --format json prints the
+        versioned document of docs/audit.md. Exit 0 = complete, no finding; 1 = complete, findings; 2 = usage error;
+        3 = incomplete (a gap such as a shallow clone, grafts or a missing Git LFS object, an invalid
+        .secret-scan-ignore, or an engine that did not run; the findings found are still listed).
   version (also --version)
         Print the package version.
   help (also --help, -h)

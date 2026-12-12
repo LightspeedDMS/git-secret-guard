@@ -946,7 +946,9 @@ Why the scan code is shaped this way; each point was probed on the pinned versio
   Lifecycle (`tests/support/lifecycle.sh`): `lc_begin` wipes the sandbox and installs `lc_systemctl_standin` (log in
   `$SANDBOX/systemctl.log`, failures from `$SANDBOX/systemctl.fail`) and `lc_brew_standin` (`brew.map`, `brew.fail`,
   `brew.failon`, `brew.nopopulate`); `gsg` runs the CLI under `env -i`; also `lc_make_fixtures`/`lc_use_fixtures`,
-  `lc_path_without TOOL`, `lc_git_wrapper '<sh condition>'` and `lc_real_lookup` with `gitreal`. Doctor (`tests/support/doctor.sh`):
+  `lc_path_without TOOL...` (sets `PATH`, and `LC_PATH_WITHOUT` for a test that builds its own, to `$SANDBOX/pathfarm-<first TOOL>`
+  with the stand-ins, then `TEST_BASE_PATH` where only a directory holding a TOOL becomes a link farm without them; it fails when a
+  TOOL still resolves; #172: each Windows `ln -s` writes a file), `lc_git_wrapper '<sh condition>'` and `lc_real_lookup` with `gitreal`. Doctor (`tests/support/doctor.sh`):
   `dr_begin`, `dr_repo NAME`, `doctor`. `fresh_install` (lifecycle) installs for real once per test file and restores a copy
   for every later test: the template is `LC_TEMPLATE_ITEMS` (home, xdg, gitconfig, fixtures) under `$SANDBOX/lc-install-template`,
   and `dr_begin` is `fresh_install` plus `dr_roots`. The first call lists the rest of the sandbox (`lc_outside_listing`) before and

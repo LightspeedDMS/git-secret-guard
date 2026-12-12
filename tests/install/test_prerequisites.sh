@@ -206,14 +206,6 @@ test_os_release_fields_are_read_as_data() {
     done
 }
 
-# ^ invariant farm_strip NAME TOOL... builds the PATH farm without NAME (lc_path_without) and removes the other TOOLs from it
-farm_strip() {
-    local name="$1" t
-    shift
-    lc_path_without "$name" || return 1
-    for t in "$@"; do rm -f -- "$SANDBOX/pathfarm-$name/$t" || return 1; done
-}
-
 # ^ invariant farm_old_git NAME VERSION swaps git in the farm NAME for a stand-in reporting only VERSION
 farm_old_git() {
     local dir="$SANDBOX/pathfarm-$1"
@@ -221,7 +213,7 @@ farm_old_git() {
 }
 
 test_an_old_git_and_a_missing_jq_are_both_named_in_one_refusal() {
-    lc_begin && farm_strip jq && farm_old_git jq 2.43.0 && ubuntu_release || return 1
+    lc_begin && lc_path_without jq && farm_old_git jq 2.43.0 && ubuntu_release || return 1
     gsg install
     assert_rc 1 "old git and no jq"
     assert_contains "$ERR" "jq is required but was not found on PATH; install it with: sudo apt install jq" "the jq line"
@@ -244,7 +236,7 @@ test_a_failing_realpath_of_the_git_on_path_refuses_with_a_message_and_changes_no
 
 test_every_missing_prerequisite_is_named_at_once() {
     local tool pkg
-    lc_begin && lc_make_fixtures && lc_use_fixtures && farm_strip jq setsid timeout curl && ubuntu_release || return 1
+    lc_begin && lc_make_fixtures && lc_use_fixtures && lc_path_without jq setsid timeout curl && ubuntu_release || return 1
     gsg install
     assert_rc 1 "four tools missing"
     for tool in jq:jq setsid:util-linux timeout:coreutils; do
@@ -257,7 +249,7 @@ test_every_missing_prerequisite_is_named_at_once() {
 }
 
 test_a_missing_systemctl_is_named_with_the_other_missing_tools_when_the_timer_is_wanted() {
-    lc_begin && lc_make_fixtures && lc_use_fixtures && farm_strip systemctl jq && ubuntu_release || return 1
+    lc_begin && lc_make_fixtures && lc_use_fixtures && lc_path_without systemctl jq && ubuntu_release || return 1
     gsg install --with-timer
     assert_rc 1 "no systemctl and no jq"
     assert_contains "$ERR" "jq is required but was not found on PATH" "jq"

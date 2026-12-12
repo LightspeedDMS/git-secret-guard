@@ -189,7 +189,7 @@ exit 1" || return 1
     gm_stub "$SANDBOX/root/usr/bin/xcode-select" 'echo "xcode-select: error: unable to get active developer directory" >&2
 exit 2' || return 1
     rm -f -- "$SANDBOX/shim.log" || return 1
-    set_env GSG_GITUP_ROOT="$SANDBOX/root" PATH="$SANDBOX/root/usr/bin:$GM_PREFIX/bin:$SANDBOX/pathfarm-git"
+    set_env GSG_GITUP_ROOT="$SANDBOX/root" PATH="$SANDBOX/root/usr/bin:$GM_PREFIX/bin:$LC_PATH_WITHOUT"
 }
 
 # ^ invariant the refusal for the shim comes before the offer, with or without the flag; Homebrew needs the Command Line Tools too and is never called

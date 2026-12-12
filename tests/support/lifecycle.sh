@@ -624,22 +624,49 @@ au_share_state() {
     (cd -- "$LC_BIN" && find . -type f -exec sha256sum {} + | LC_ALL=C sort)
 }
 
+# ^ invariant lc_path_without NAME... => PATH = LC_PATH_WITHOUT = $SANDBOX/pathfarm-$1 (stand-ins) + TEST_BASE_PATH, a dir holding a NAME as a farm without
+# ^ perf only a dir holding a NAME is linked, once per -ef dir; on Windows each ln -s writes a file (System32 = ~4,000, #172)
 lc_path_without() {
-    local dir="$SANDBOX/pathfarm-$1" d i name
-    local -a dirs=()
-    rm -rf -- "$dir" || return 1
-    mkdir -p -- "$dir" || return 1
-    IFS=: read -r -a dirs <<<"$TEST_BASE_PATH"
-    for ((i = ${#dirs[@]} - 1; i >= 0; i--)); do
-        d="${dirs[$i]}"
-        if compgen -G "$d/*" >/dev/null; then ln -sfn "$d"/* "$dir/" || return 1; fi
-    done
-    rm -f -- "$dir/$1" || return 1
+    local farm="$SANDBOX/pathfarm-$1" trims="$SANDBOX/pathtrim-$1" wanted=" $* " d i j name trim held rc
+    local -a dirs=() farm_src=() farm_dst=()
+    rm -rf -- "$farm" "$trims" || return 1
+    mkdir -p -- "$farm" "$trims" || return 1
     for name in systemctl schtasks launchctl dscl brew uname git sudo dnf restorecon make df ldd rpm apt-get apt-cache add-apt-repository gpg; do
-        if [ "$1" = "$name" ] || [ ! -e "$SANDBOX/pathbin/$name" ]; then continue; fi
-        ln -sfn -- "$SANDBOX/pathbin/$name" "$dir/$name" || return 1
+        if [[ $wanted == *" $name "* ]] || [ ! -e "$SANDBOX/pathbin/$name" ]; then continue; fi
+        ln -s -- "$SANDBOX/pathbin/$name" "$farm/$name" || return 1
     done
-    set_env PATH="$dir"
+    LC_PATH_WITHOUT="$farm"
+    IFS=: read -r -a dirs <<<"$TEST_BASE_PATH"
+    for ((i = 0; i < ${#dirs[@]}; i++)); do
+        d="${dirs[$i]}" trim="" held=0
+        # ^ external MSYS -e dir/git is true for dir/git.exe; the farm drops both names
+        for name; do
+            if [ -e "$d/$name" ] || [ -L "$d/$name" ]; then held=1; fi
+        done
+        if [ "$held" -eq 0 ]; then
+            LC_PATH_WITHOUT+=":$d"
+            continue
+        fi
+        for ((j = 0; j < ${#farm_src[@]}; j++)); do
+            if [ "$d" -ef "${farm_src[$j]}" ]; then trim="${farm_dst[$j]}" && break; fi
+        done
+        if [ -z "$trim" ]; then
+            trim="$trims/$i"
+            mkdir -- "$trim" && ln -s -- "$d"/* "$trim/" || return 1
+            for name; do rm -f -- "$trim/$name" "$trim/$name.exe" || return 1; done
+            farm_src+=("$d") farm_dst+=("$trim")
+        fi
+        LC_PATH_WITHOUT+=":$trim"
+    done
+    # ^ invariant only status 1 = every NAME absent; bash runs by path => a PATH without bash cannot pass as absent
+    # shellcheck disable=SC2016 # the child shell expands its own "$@"
+    env -i PATH="$LC_PATH_WITHOUT" "$BASH" -c 'for n; do type -P -- "$n" && exit 0; done; exit 1' _ "$@" </dev/null >/dev/null
+    rc=$?
+    if [ "$rc" -ne 1 ]; then
+        printf 'lc_path_without: %s not provably absent from %s (status %s)\n' "$*" "$LC_PATH_WITHOUT" "$rc" >&2
+        return 1
+    fi
+    set_env PATH="$LC_PATH_WITHOUT"
 }
 
 # ^ invariant lc_standin NAME BODY puts a stand-in for command NAME first on the install's PATH; BODY runs before the real NAME gets the arguments

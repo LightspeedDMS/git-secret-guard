@@ -141,6 +141,11 @@ _llm_payload_select() {
     local kind key path class
     local -A skipped=() checked=()
     while IFS=$'\t' read -r kind key; do
+        # ^ coupled lib/audit/llm_payload.sh writes kind message for a commit message; the hook never does, no allow glob reaches it
+        if [ "$kind" = message ]; then
+            printf 'code\t%s\n' "$key" || return 1
+            continue
+        fi
         _llm_payload_path "$key"
         path="$REPLY"
         if [ -z "${checked[$path]:-}" ]; then

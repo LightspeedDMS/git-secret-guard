@@ -1,10 +1,12 @@
-# shellcheck shell=bash
+# shellcheck shell=bash disable=SC2034 # the AUDIT_LLM_* options set here are read by lib/audit/llm.sh
 
 # ^ why loaded by the command, not at CLI start; a missing hook file stopped status and doctor from reporting it (tests/inspect/test_status.sh)
 # ^ invariant rc 0 = every library is loaded; rc 3 = the first missing or unreadable one is named on stderr, nothing was scanned
 audit_scan_load() {
     local lib
-    for lib in core/proc scan/extract scan/scanners/trufflehog scan/scanners/betterleaks audit/mask audit/walk audit/policy audit/engines audit/report; do
+    for lib in core/proc scan/extract scan/scanners/trufflehog scan/scanners/betterleaks audit/mask audit/walk audit/policy audit/engines audit/report \
+        scan/llm-allow scan/llm-payload scan/llm-verdict scan/llm-run scan/llm-cli/claude scan/llm-scan \
+        audit/llm_payload audit/llm_dispatch audit/llm; do
         # shellcheck source=/dev/null
         if [ ! -f "$GSG_ROOT/lib/$lib.sh" ] || [ ! -r "$GSG_ROOT/lib/$lib.sh" ] || ! source "$GSG_ROOT/lib/$lib.sh"; then
             printf '%s: scan: cannot load lib/%s.sh; nothing was scanned\n' "$GSG_NAME" "$lib" >&2
@@ -15,10 +17,13 @@ audit_scan_load() {
 
 # ^ invariant exit 0 clean, 1 findings (complete), 2 usage, 3 incomplete, 129 130 143 interrupted (nothing on stdout); doc:docs/audit.md
 audit_scan_run() {
-    local format=text repo="" have_repo=0 problem base work rc
+    local format=text repo="" have_repo=0 problem base work rc dry=0 fresh=0 no_llm=0
     local -a args=("$@")
     while [ "$#" -gt 0 ]; do
         case "$1" in
+            --dry-run) dry=1 ;;
+            --fresh) fresh=1 ;;
+            --no-llm) no_llm=1 ;;
             --format)
                 if [ "$#" -lt 2 ]; then
                     usage_error "scan: --format needs text or json"
@@ -49,7 +54,13 @@ audit_scan_run() {
             return
             ;;
     esac
+    if [ "$no_llm" -eq 1 ] && [ "$((dry + fresh))" -gt 0 ]; then
+        usage_error "scan: --no-llm cannot be combined with --dry-run or --fresh"
+        return
+    fi
     audit_scan_load || return 3
+    AUDIT_LLM_DRY="$dry" AUDIT_LLM_FRESH="$fresh" AUDIT_LLM_MODE=on
+    if [ "$no_llm" -eq 1 ]; then AUDIT_LLM_MODE=off; fi
     paths_init || return 3
     if ! load_settings "$GSG_SHARE/settings" 2>/dev/null; then
         printf '%s: scan: no usable settings at %s; install git-secret-guard first (it records the scanners the scan runs)\n' "$GSG_NAME" "$GSG_SHARE/settings" >&2
@@ -158,6 +169,10 @@ audit_scan_body() {
             return 3
         fi
     done
+    # ^ order engines before the LLM pass => it knows the flagged rows; a dry run prints its estimate and no report
+    audit_llm_run "$w"
+    rc=$?
+    if [ "$AUDIT_LLM_DRY" -eq 1 ] || [ "$rc" -ne 0 ]; then return "$rc"; fi
     audit_report_build
     audit_report_status
     rc=$?

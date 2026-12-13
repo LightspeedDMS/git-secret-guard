@@ -107,8 +107,8 @@ test_the_llm_catalogue_matches_c1_and_c4() {
     prompt="$assets/llm-prompt.md"
     assert_file "$prompt" "benchmark prompt" || return 1
     hash="$(sha256sum <"$prompt")" || return 1
-    # ^ invariant prompt bytes = #157 danger-model prompt; a change requires rerunning the #132 C5 benchmark
-    assert_eq "${hash%% *}" 2e06ceacf3d4fe8d29b5bc4f23e1393bbc5641d22e9351a1a70d18ad76659c84 "benchmark prompt SHA-256" || return 1
+    # ^ invariant prompt bytes = #157 danger-model prompt plus #137's :message note (not benchmarked); any other change reruns the #132 C5 benchmark
+    assert_eq "${hash%% *}" bd6306d2198948c89268578b26127053325a37b480f32af363f6d0b42e9e610b "benchmark prompt SHA-256" || return 1
     check_llm_rule_table "$prompt" "$assets/llm-rules.tsv" || return 1
     check_llm_output_schema "$assets/llm-schema.json"
 }

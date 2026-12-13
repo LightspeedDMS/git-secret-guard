@@ -480,15 +480,40 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **If hit.** A Ctrl-C after the hour still stops the scan. Only a second signal during that `wait` can abort the supervisor's bash.
 - **Possible fix.** Raise the cap for `scan` only, or keep polling past it at a slower tick.
 
-## `scan` on Windows: a bash left for a while after Ctrl-C at the report step
+## `scan` on Windows: a slow exit and a bash left for a while after Ctrl-C
 
-- **What.** On Windows, a Ctrl-C that lands just after Betterleaks has ended, while the worker writes its report, still exits 130 in
-  a few seconds with nothing printed. In 2 of 7 such runs, though, one bash.exe of the scan (its command line names the
-  `git-secret-guard` CLI) stayed alive 36 s and 126 s after the exit. The one capture showed a process created at the signal, not
-  known to MSYS, whose parent was gone, with a Cygwin fork failure on stderr: most likely a fork child of the worker whose parent
-  `taskkill` ended while the child was still being copied.
-- **Why rare.** It takes that one moment of under a second, on Windows only; Ctrl-C during the history walk or a scanner, and every
-  run on Linux and macOS, left nothing ([#179](audit.md#maintainer-notes)).
-- **If hit.** Nothing is printed, no scanner runs and no work dir is left; the stuck process was gone within minutes, at the latest
-  when its login session ended.
+- **What.** On Windows, a Ctrl-C while a scanner runs or while the worker writes its report (just after Betterleaks has ended)
+  usually exits 130 in a few seconds with nothing printed. Now and then, though, one bash.exe of the scan (its command line names the
+  `git-secret-guard` CLI) stays alive for a while after the exit: 2 of 7 report-step runs (36 s and 126 s) in the first check, and
+  in the rerun 1 of 3 report-step runs (gone within 4.5 minutes) and 1 of 3 runs during TruffleHog (gone within about a minute).
+  The exit itself can be late too: that TruffleHog run exited 130 after 25 s instead of about 4 s. Cygwin may print fork-failure
+  lines on stderr, such as `child_copy: cygheap read copy failed ... Win32 error 299` and
+  `*** fatal error in forked process - WFSO timed out after longjmp`. The captures showed a process created at the signal, not known
+  to MSYS, whose parent was gone: most likely a fork child of the worker whose parent `taskkill` ended while the child was still
+  being copied.
+- **Why rare.** It takes a fork at the exact moment of the signal, on Windows only: 2 of 11 Ctrl-C runs in the rerun; Ctrl-C during
+  the history walk, and every run on Linux and macOS, left nothing ([#179](audit.md#maintainer-notes)).
+- **If hit.** Nothing is printed, no scanner starts after the signal and no work dir is left; the stuck process was gone within
+  minutes, at the latest when its login session ended. The fork-failure lines are Cygwin's, not the scan's, and mean no finding.
 - **Possible fix.** After `taskkill`, look once more for processes created since the walk under the worker's name and end them.
+
+## `scan`: two LLM passes over the same repository at once
+
+- **What.** Two `git-secret-guard scan` runs of the same repository at the same time both send every chunk neither has saved yet,
+  so those calls are paid twice. Both append to the one checkpoint under its lock and the first line of a key wins, so the report
+  stays right. A `--fresh` run started meanwhile removes the other run's saved lines; that run then names those chunks as gaps
+  (`its saved answer is no longer in the checkpoint`, [audit.md](audit.md#checkpoint-and-resume)) and exits 3, never a silent pass.
+- **Why rare.** It takes two scans of one repository started by hand within minutes of each other; nothing starts `scan` on its own.
+- **If hit.** Run the scan once more: it resumes from the checkpoint and sends only what is still missing.
+- **Possible fix.** A per-repository run lock in the checkpoint folder that makes a second scan wait or refuse.
+
+## `scan`: two units with the same chunk bytes share one LLM answer
+
+- **What.** The checkpoint key of a chunk covers its bytes, not its unit, so two units whose chunks are byte for byte the same (the
+  staged changes and the work tree when everything is staged, or two commits with the same diff and the same message) get one key.
+  Both chunks are sent, so that call is paid twice, and a finding in them is reported under one of the units only
+  (`AUDIT_LLM_KEYLOC` in `lib/audit/llm.sh` keeps the last). The finding is still reported and the exit status is the same, so
+  nothing is lost.
+- **Why rare.** It needs identical material in two units of one scan; a real history seldom repeats a diff with its message.
+- **If hit.** Nothing to do: the finding's text names what to fix, and fixing it fixes both units.
+- **Possible fix.** Queue one job per key and keep a list of units per key in `AUDIT_LLM_KEYLOC`, so each unit reports the finding.

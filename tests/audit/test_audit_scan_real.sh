@@ -6,19 +6,12 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/real_helpers.sh"
 # shellcheck source=tests/support/lfs_fixture.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lfs_fixture.sh"
+# shellcheck source=tests/support/claude_standin.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/claude_standin.sh"
+# shellcheck source=tests/audit/audit_scan_helpers.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/audit_scan_helpers.sh"
 
 MASKED_TOKEN='ghp_**********************************J6'
-
-# ^ invariant links the sandbox share as the installed share under $SANDBOX/xdg-data, the XDG_DATA_HOME of every scan here
-scan_share() {
-    if [ ! -e "$SANDBOX/xdg-data/git-secret-guard" ]; then mkdir -p -- "$SANDBOX/xdg-data" && ln -s -- "$SHARE" "$SANDBOX/xdg-data/git-secret-guard" || return 1; fi
-}
-
-# ^ invariant runs the scan command of the checkout on $@ with the sandbox share as the installed share (XDG_DATA_HOME)
-scan_cli() {
-    scan_share || return 1
-    run_cap env -i "${GSG_ENV[@]}" XDG_DATA_HOME="$SANDBOX/xdg-data" "${EXTRA_ENV[@]}" "$GSG_PROJECT/bin/git-secret-guard" scan "$@"
-}
 
 # ^ see doc:docs/audit.md#exit-status; before #179 a report or the next scanner still came after a Ctrl-C, the worker unit stops both
 # ^ external a background job starts with SIGINT ignored, env --default-signal restores it; INT goes to the whole group like a terminal's Ctrl-C
@@ -85,6 +78,9 @@ history_repo() {
     tok="$(fake_github_token)" key="$(fake_aws_key)"
     # ^ invariant creds.env holds a pw= value on lines 1 and 2; the line-2 match opens with line 1's newline (#179)
     printf -v PW_LINES 'pw=%s\npw=%s\n' "Zq9""xK7m-Wp3r" "Hb4y""T8n-Qs2vL"
+    # ^ invariant aws.env = key id line 1, its secret line 2 (trufflehog reports line 1 only), a clean line 3
+    # ^ invariant b64.txt = a token line in base64 on line 1 (trufflehog DecoderName BASE64), a clean line 2
+    AWS_PAIR_SECRET="$(fake_aws_secret)"
     new_repo hist || return 1
     printf 'clean\n' >w.txt && printf 'token = "%s"\n' "$tok" >r.txt && gitx add w.txt r.txt && ncommit "root" || return 1
     gitx rm -q r.txt && ncommit "drop r" || return 1
@@ -99,6 +95,8 @@ history_repo() {
     gitx checkout -q --orphan pages && gitx rm -rqf . && printf 'id = %s\n' "$key" >o.txt && gitx add o.txt && ncommit "pages" || return 1
     gitx checkout -q main && exempt_commit || return 1
     mkdir -p vendor && token_line >vendor/x.txt && printf '%s\n%s\n' "$(token_line)" "$(token_line)" >b.txt && printf '%s' "$PW_LINES" >creds.env || return 1
+    printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nregion_tail=pairtail\n' "$key" "$AWS_PAIR_SECRET" >aws.env || return 1
+    printf '%s\nb64tail\n' "$(printf 'token = "%s"' "$tok" | base64 | tr -d '\n')" >b64.txt || return 1
     token_line "# trufflehog:ignore" >t.txt && token_line "# gitleaks:allow" >g.txt && token_line "// gitleaks:allow trufflehog:ignore" >a2.txt || return 1
     gitx add . && ncommit "vendor" || return 1
     printf '[extend]\nuseDefault = true\n\n[[allowlists]]\npaths = [%s]\n' "'''^vendor/'''" >.gitleaks.toml && printf 'b.txt:github-pat:1\n' >.gitleaksignore || return 1
@@ -131,13 +129,24 @@ test_a_library_the_scan_loads_that_is_missing_or_unreadable_is_named_and_nothing
 test_the_whole_history_the_work_tree_and_head_exemptions_are_scanned_and_no_value_is_printed() {
     need_real_tools
     history_repo || { fail "the repository could not be built"; return 1; }
-    local before rows
+    llm_on && claude_standin_scenario clean || return 1
+    local before rows sent
     before="$(gitx for-each-ref; sha256sum <"$REPO/.git/index"; gitx status --porcelain)"
     scan_cli --format json "$REPO"
     assert_rc 1 "findings in a complete scan"
+    sent="$(cat -- "$CLAUDE_STANDIN_LOG"/*.stdin)"
+    llm_no_leak "$(fake_github_token)"
+    llm_no_leak "$(fake_aws_key)"
+    llm_no_leak "$AWS_PAIR_SECRET"
+    assert_not_contains "$sent" "pairtail" "a credential with a secret part off its reported line withholds its file section whole"
+    assert_not_contains "$sent" "b64tail" "a decoded trufflehog finding withholds its file section whole"
+    assert_contains "$sent" "[withheld]" "a flagged or exemption-hidden row goes as [withheld]"
+    assert_contains "$sent" "=== :message " "each commit message is a section"
+    assert_not_contains "$sent" "=== fixtures/" "a path HEAD's .secret-scan-ignore excludes is not sent"
     assert_eq "$(gitx for-each-ref; sha256sum <"$REPO/.git/index"; gitx status --porcelain)" "$before" "refs, index and status are unchanged"
     no_leak "$(fake_github_token)"
     no_leak "$(fake_aws_key)"
+    no_leak "$AWS_PAIR_SECRET"
     rows="$(rows_of)" || { fail "the JSON does not parse"; return 1; }
     assert_contains "$rows" $'trufflehog\tfile\tr.txt\tfirst\tfalse' "added then removed: not in the work tree"
     assert_contains "$rows" $'trufflehog\tfile\trp.txt\tfirst\tfalse' "a replace ref hides nothing"
@@ -249,6 +258,12 @@ test_usage_errors_exit_2() {
     assert_rc 2 "a missing directory"
     scan_cli a b
     assert_rc 2 "two repositories"
+    scan_cli --no-llm --dry-run
+    assert_rc 2 "--no-llm with --dry-run"
+    assert_contains "$ERR" "--no-llm cannot be combined" "names the conflict"
+    scan_cli --no-llm --fresh
+    assert_rc 2 "--no-llm with --fresh"
+    assert_contains "$ERR" "--no-llm cannot be combined" "names the conflict"
 }
 
 run_file_tests

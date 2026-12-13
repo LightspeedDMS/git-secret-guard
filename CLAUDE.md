@@ -21,10 +21,11 @@ This file is an index: each topic states what must not break and links the doc h
   (made-up internal names as samples; `test_llm_gates.sh` pins the list).
 - `lib/` is one folder per bounded context and no file sits directly in it (`test_no_file_sits_directly_in_lib`); each README says what
   belongs there and what it may depend on: [core](lib/core/README.md) (shared kernel; sources nothing outside `lib/core/`),
-  [scan](lib/scan/README.md) (hook only), [install](lib/install/README.md), [inspect](lib/inspect/README.md) (status, doctor),
+  [scan](lib/scan/README.md) (the hook; `scan` reuses it), [install](lib/install/README.md), [inspect](lib/inspect/README.md) (status, doctor),
   [autoupdate](lib/autoupdate/README.md), [gitup](lib/gitup/README.md), [integrations](lib/integrations/README.md) (`smartgit/`,
   `desktop/`), [platform](lib/platform/README.md), [cli](lib/cli/README.md) (help text `usage.md`), [audit](lib/audit/README.md) (the `scan`
-  command over a whole repository, CLI only, reuses `lib/scan/` unchanged: [audit.md](docs/audit.md)). New file: pick the folder by what it does.
+  command over a whole repository, CLI only, reuses `lib/scan/` unchanged, its LLM pass too (#137,
+  [audit.md#the-llm-pass](docs/audit.md#the-llm-pass)): [audit.md](docs/audit.md)). New file: pick the folder by what it does.
 - One-line installers `bootstrap/install.sh` and `install.ps1` (release assets; thin wrappers, bash 3.2, last-line call): [README](bootstrap/README.md),
   [install.md#the-one-line-install](docs/install.md#the-one-line-install); tests `tests/bootstrap/`.
 - Behaviour per area: [install.md](docs/install.md) (install, status, uninstall, git upgrade), [doctor.md](docs/doctor.md),
@@ -137,9 +138,9 @@ This file is an index: each topic states what must not break and links the doc h
   **Harness seed:** every sandbox and every installed fixture starts with the step off (`sandbox_llm_off` writes `enabled=0`;
   lifecycle `gsg install` reseeds it unless `LC_KEEP_LLM_DEFAULT=1`); an LLM test opts in with the stand-in:
   [tests/scan/README.md](tests/scan/README.md). **Adapters:** one name per CLI in `GSG_LLM_CLIS` (`lib/core/llm-cli/registry.sh`), plain `case` dispatch
-  (`llm_run_call`, `llm_locate_describe`), no `eval`, config never names a path; each has `lib/core/llm-cli/<name>.sh` and the five C7 functions in
-  `lib/scan/llm-cli/<name>.sh` (`test_llm_gates.sh` fails on a missing piece): [llm-cli-adapters.md](docs/llm-cli-adapters.md),
-  [llm-scan.md#the-cli-runner](docs/llm-scan.md#the-cli-runner).
+  (`llm_run_call`, `llm_locate_describe`), no `eval`, config never names a path; each has `lib/core/llm-cli/<name>.sh` and the six C7 functions
+  (`estimate` serves the scan's dry run) in `lib/scan/llm-cli/<name>.sh` (`test_llm_gates.sh` fails on a missing piece):
+  [llm-cli-adapters.md](docs/llm-cli-adapters.md), [llm-scan.md#the-cli-runner](docs/llm-scan.md#the-cli-runner).
 - **Output:** a clean commit prints one pass line, then the coverage reminder only after `REMINDER_READY=1`; the commit's exit status
   never depends on the reminder: [scan.md#the-coverage-reminder](docs/scan.md#the-coverage-reminder),
   [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). An LLM block prints that pass line first (`report_scan_pass_line`, one
@@ -187,6 +188,12 @@ This file is an index: each topic states what must not break and links the doc h
   caller's traps still remove the work dir; the worker traps TERM/INT/HUP (`worker_signal_traps`, `lib/core/proc.sh`, shared with the hook), so
   the Windows TERM stays pending until taskkill has ended its descendants; the worker's stdout goes to a file printed only after an end
   without a signal (never a partial report): [audit.md#maintainer-notes](docs/audit.md#maintainer-notes).
+  **The scan's LLM pass never stops at a finding or a failed chunk** (#137, maintainer rule): each failure is a gap of that chunk;
+  only `quota`, `rate-limit`, `provider-down` and `network` stop new sends, the running chunks finish, every unsent chunk is a gap
+  and the full report prints. It sends only what both scanners passed (a flagged file name drops its section) and the hook's payload
+  stays byte-identical: [audit.md#when-a-chunk-fails](docs/audit.md#when-a-chunk-fails). **Every secret part a scanner reports is withheld**
+  (TruffleHog `RawV2` and `SecretParts` too, `AUDIT_OCC_MORE`); a part off its reported line or a decoded finding withholds the file's whole
+  section in that unit, never less: [audit.md#what-is-sent](docs/audit.md#what-is-sent).
 - **Install order:** refusable checks before any lasting change, state before config, unset `core.hooksPath` last, uninstall restores it
   first; our scanner files are known by hash (recorded, or a kept file equal to the lock's binary-hash column); `/etc/os-release` is data:
   [install.md#maintainer-notes](docs/install.md#maintainer-notes).

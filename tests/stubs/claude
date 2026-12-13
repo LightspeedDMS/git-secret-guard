@@ -52,7 +52,7 @@ envelope_ok() {
 
 scenario="${HOME:-}/.gsg-claude-standin/scenario"
 [ -n "${HOME:-}" ] && [ -f "$scenario" ] || die "no scenario at \$HOME/.gsg-claude-standin/scenario"
-mode="" log_dir="" answer_file="" exit_status="" stdout_file="" stderr_text="" delay="" hang=0 version=2.1.339 n=0
+mode="" log_dir="" answer_file="" exit_status="" stdout_file="" stderr_text="" delay="" hang=0 version=2.1.339 n=0 switch_on="" switch_mode=""
 while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     [ "$n" -le 16 ] || die "the scenario has more than 16 lines"
@@ -66,6 +66,8 @@ while IFS= read -r line || [ -n "$line" ]; do
         delay=*) delay="${line#delay=}" ;;
         hang=*) hang="${line#hang=}" ;;
         version=*) version="${line#version=}" ;;
+        switch_on=*) switch_on="${line#switch_on=}" ;;
+        switch_mode=*) switch_mode="${line#switch_mode=}" ;;
         *) die "unknown scenario line: $line" ;;
     esac
 done <"$scenario"
@@ -78,6 +80,8 @@ case "$mode" in
     connection-failed) ;;
     *) die "unknown mode: $mode" ;;
 esac
+case "$switch_mode" in "" | findings | bad-citation | usage-limit | error-exit) ;; *) die "switch_mode= takes findings, bad-citation, usage-limit or error-exit" ;; esac
+if [ -n "$switch_on$switch_mode" ] && { [ -z "$switch_on" ] || [ -z "$switch_mode" ]; }; then die "switch_on= and switch_mode= come together"; fi
 case "$exit_status" in *[!0-9]*) die "exit= takes digits only" ;; esac
 if [ -n "$exit_status" ] && { [ "${#exit_status}" -gt 3 ] || [ "$((10#$exit_status))" -gt 255 ]; }; then die "exit= takes 0 to 255"; fi
 # ^ invariant 3 decimals at most < read -t's microseconds (bash 4.4+); a regcomp error (status 2) is refused too
@@ -124,6 +128,8 @@ if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
     exit 0
 fi
 cat >"$stdin_copy" || die "cannot copy stdin"
+# ^ invariant a call whose stdin holds switch_on plays switch_mode at once (no delay); every other call keeps mode and delay => one chunk fails among many
+if [ -n "$switch_on" ] && LC_ALL=C grep -qF -- "$switch_on" "$stdin_copy"; then mode="$switch_mode" delay=""; fi
 # ^ hazard a sleep child escapes taskkill /T on Windows (an MSYS child is no Windows child) => read -t in this bash, no child
 # ^ invariant the FIFO's name is gone before wait=start is logged => a group stop in the wait leaves only .log and .stdin; fd 9, not {fd} (bash 4.1)
 if [ -n "$delay" ]; then

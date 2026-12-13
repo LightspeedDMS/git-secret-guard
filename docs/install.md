@@ -380,7 +380,7 @@ takeover in place; the commands that undo it by hand are printed, since uninstal
 
 Removes the `hook.git-secret-guard` section from the global config, restores the recorded previous `core.hooksPath`
 **verbatim** (or leaves it unset when none was recorded), and removes the share dir, the CLI link and the state file, together with doctor's findings record (`findings`), its
-leftover `findings.XXXXXX` temp files, and the update record (`update`) with the leftovers of a killed `update` run, and the LLM check's settings file (`llm-scan`), outcome record (`llm-scan.last`) and nothing else of the check: a lock folder or temp file is kept ([rarities.md](rarities.md#a-kill-during-an-llm-check-settings-save-leaves-a-lock-folder-or-a-temp-file)). Uninstall takes `update.lock` and then `findings.lock`
+leftover `findings.XXXXXX` temp files, and the update record (`update`) with the leftovers of a killed `update` run, and the LLM check's settings file (`llm-scan`), outcome record (`llm-scan.last`), the folder of [the repository scan's LLM pass](audit.md#checkpoint-and-resume) (`scan`: its checkpoints and notice record; a link in its place is left with a note, and what it points to is never touched) and nothing else of the check: a lock folder or temp file is kept ([rarities.md](rarities.md#a-kill-during-an-llm-check-settings-save-leaves-a-lock-folder-or-a-temp-file)). Uninstall takes `update.lock` and then `findings.lock`
 **before it changes anything** (a dead or old lock is
 taken over). When a live doctor run holds the findings lock, or a live `update` or `install` run [the update lock](auto-update.md#the-update-lock)
 (`uninstall changed nothing: it did not get the update lock <path>; run git-secret-guard uninstall again once no other run is active`),

@@ -4,6 +4,11 @@
 # ^ invariant AUDIT_UNIT_LABEL[k] = first, boundary (a shallow boundary commit), staged or work tree; docs/audit.md names the four
 AUDIT_UNIT_ID=()
 AUDIT_UNIT_LABEL=()
+# ^ invariant AUDIT_UNIT_BASE[k], AUDIT_UNIT_TARGET[k], AUDIT_UNIT_MERGES[k] = the trees unit k was extracted from; AUDIT_UNIT_GAP[k] = 1 after its gap
+AUDIT_UNIT_BASE=()
+AUDIT_UNIT_TARGET=()
+AUDIT_UNIT_MERGES=()
+AUDIT_UNIT_GAP=()
 AUDIT_COMMITS=0
 AUDIT_ROOTS=0
 AUDIT_WORKTREE=none
@@ -190,7 +195,9 @@ _audit_extract_unit() {
     local k="$1" dir="$AUDIT_WORK/ext/u$1" files lines rc
     GSG_BASE_TREE="$2" GSG_STAGED_TREE="$3"
     GSG_MERGE_TREES=("${@:4}")
+    AUDIT_UNIT_BASE[k]="$2" AUDIT_UNIT_TARGET[k]="$3" AUDIT_UNIT_MERGES[k]="${*:4}"
     if ! staged_diff | extract_added_lines "$dir" "$dir.counts"; then
+        AUDIT_UNIT_GAP[k]=1
         audit_gap extraction "the added lines of $(_audit_unit_text "$k") could not be extracted"
         return 0
     fi
@@ -202,7 +209,10 @@ _audit_extract_unit() {
     case "$rc" in
         0) mv -- "$dir" "$AUDIT_WORK/base/scan/u$k" && _audit_unit_files "$k" "$AUDIT_WORK/base/scan/u$k" "$dir.files" || return 1 ;;
         1) rm -rf -- "$dir" || return 1 ;;
-        2) audit_gap extraction "$(_audit_unit_text "$k"): $REPLY" ;;
+        2)
+            AUDIT_UNIT_GAP[k]=1
+            audit_gap extraction "$(_audit_unit_text "$k"): $REPLY"
+            ;;
         *) return 1 ;;
     esac
     _audit_unit_names "$k" "$dir.names"
@@ -242,6 +252,7 @@ _audit_lfs_gaps() {
 _audit_unit_names() {
     local LC_ALL=C k="$1" names="$2" path="" n=0
     if ! staged_new_paths >"$names" 2>/dev/null; then
+        AUDIT_UNIT_GAP[k]=1
         audit_gap extraction "the new path names of $(_audit_unit_text "$k") could not be read"
         return 0
     fi

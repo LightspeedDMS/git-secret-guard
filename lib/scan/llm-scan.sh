@@ -12,9 +12,9 @@ LLM_SCAN_COOLDOWN=none LLM_SCAN_RESET=0 LLM_SCAN_CAUSE=none LLM_SCAN_ERROR='' LL
 LLM_SCAN_PAYLOAD='' LLM_SCAN_ALLOW_ERRORS=''
 # ^ security GSG_TRUFFLEHOG_CLEAN = 1 only after a clean trufflehog verdict on the added lines (hooks/secret-scan:run_scanners)
 GSG_TRUFFLEHOG_CLEAN=0
-declare -a LLM_SCAN_VALID=()
+declare -ga LLM_SCAN_VALID=()
 # shellcheck disable=SC2034 # LLM_SCAN_MISSING is read by the report library
-declare -A LLM_SCAN_PIDS=() LLM_SCAN_GROUPS=() LLM_SCAN_DETAILS=() LLM_SCAN_UNCHECKED=() LLM_SCAN_MISSING=()
+declare -gA LLM_SCAN_PIDS=() LLM_SCAN_GROUPS=() LLM_SCAN_DETAILS=() LLM_SCAN_UNCHECKED=() LLM_SCAN_MISSING=()
 
 # ^ invariant one boundary for the shared settings, notice, cooldown and outcome helpers
 # shellcheck disable=SC2034 # state warnings are read by the hook report
@@ -114,7 +114,7 @@ llm_scan_assets_ok() {
     for file in "$LLM_SCAN_PROMPT" "$LLM_SCAN_CATALOGUE" "$LLM_SCAN_SCHEMA"; do
         got="$(sha256sum <"$file")" || return 1
         case "${file##*/}:${got%% *}" in
-            llm-prompt.md:2e06ceacf3d4fe8d29b5bc4f23e1393bbc5641d22e9351a1a70d18ad76659c84 | \
+            llm-prompt.md:bd6306d2198948c89268578b26127053325a37b480f32af363f6d0b42e9e610b | \
             llm-rules.tsv:c2ca725dc5c54fcdfac328efc76d2cddac144476f369e8501feeb734a9925520 | \
             llm-schema.json:18439ca6e2feb5153048afdd4d7b2c67e2bd125c0401cf11eb7c1a7ec5d5846d) ;;
             *) return 1 ;;

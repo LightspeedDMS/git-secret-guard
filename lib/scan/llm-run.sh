@@ -59,6 +59,7 @@ llm_run_call() {
         claude/env) llm_cli_claude_env ;;
         claude/classify) llm_cli_claude_classify "$@" ;;
         claude/extract) llm_cli_claude_extract "$@" ;;
+        claude/estimate) llm_cli_claude_estimate "$@" ;;
         *) return 2 ;;
     esac
 }

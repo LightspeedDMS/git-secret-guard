@@ -81,6 +81,24 @@ llm_cli_claude_classify() {
     esac
 }
 
+# ^ external list price of claude-sonnet-5-5 (alias sonnet), US cents per million tokens; platform.claude.com/docs/en/about-claude/pricing, read 2026-12-12
+LLM_CLI_CLAUDE_EST_PRICE_IN=200
+LLM_CLI_CLAUDE_EST_PRICE_OUT=1000
+# ^ external measured 2026-12-12, CLI 2.1.346, 6 calls of 2.7 to 42.6 KB chunks; tokens of one pass = 8875 + bytes / 2.10 (docs/llm-cli-adapters.md)
+LLM_CLI_CLAUDE_EST_BYTES_PER_TOKEN_X10=21
+LLM_CLI_CLAUDE_EST_CALL_TOKENS=8900
+# ^ external same run; 3 of 6 calls took a third turn and read the input twice => mean 1.5 passes; output 78 to 96 tokens without findings
+LLM_CLI_CLAUDE_EST_PASSES_X10=15
+LLM_CLI_CLAUDE_EST_OUT_TOKENS=100
+# ^ see doc:llm-scan.md#limits-and-commit-outcomes, 9.7 s = the top of the #133 benchmark's p95 per commit
+LLM_CLI_CLAUDE_EST_P95_X10=97
+
+# ^ invariant prints bytes per token x10, prompt tokens per call, passes x10, output tokens per call, cents per Mtok in and out, p95 seconds x10
+llm_cli_claude_estimate() {
+    printf '%s %s %s %s %s %s %s\n' "$LLM_CLI_CLAUDE_EST_BYTES_PER_TOKEN_X10" "$LLM_CLI_CLAUDE_EST_CALL_TOKENS" "$LLM_CLI_CLAUDE_EST_PASSES_X10" \
+        "$LLM_CLI_CLAUDE_EST_OUT_TOKENS" "$LLM_CLI_CLAUDE_EST_PRICE_IN" "$LLM_CLI_CLAUDE_EST_PRICE_OUT" "$LLM_CLI_CLAUDE_EST_P95_X10"
+}
+
 # ^ invariant writes the envelope's structured_output object to ANSWER_FILE ($2); the generic checker never sees the envelope
 llm_cli_claude_extract() {
     "$JQ_BIN" -c '.structured_output | if type == "object" then . else error("no answer object") end' "$1" >"$2" 2>/dev/null && [ -s "$2" ]

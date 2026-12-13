@@ -9,11 +9,55 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lfs_fixture.sh"
 
 MASKED_TOKEN='ghp_**********************************J6'
 
+# ^ invariant links the sandbox share as the installed share under $SANDBOX/xdg-data, the XDG_DATA_HOME of every scan here
+scan_share() {
+    if [ ! -e "$SANDBOX/xdg-data/git-secret-guard" ]; then mkdir -p -- "$SANDBOX/xdg-data" && ln -s -- "$SHARE" "$SANDBOX/xdg-data/git-secret-guard" || return 1; fi
+}
+
 # ^ invariant runs the scan command of the checkout on $@ with the sandbox share as the installed share (XDG_DATA_HOME)
 scan_cli() {
-    local data="$SANDBOX/xdg-data"
-    if [ ! -e "$data/git-secret-guard" ]; then mkdir -p -- "$data" && ln -s -- "$SHARE" "$data/git-secret-guard" || return 1; fi
-    run_cap env -i "${GSG_ENV[@]}" XDG_DATA_HOME="$data" "${EXTRA_ENV[@]}" "$GSG_PROJECT/bin/git-secret-guard" scan "$@"
+    scan_share || return 1
+    run_cap env -i "${GSG_ENV[@]}" XDG_DATA_HOME="$SANDBOX/xdg-data" "${EXTRA_ENV[@]}" "$GSG_PROJECT/bin/git-secret-guard" scan "$@"
+}
+
+# ^ see doc:docs/audit.md#exit-status; before #179 a report or the next scanner still came after a Ctrl-C, the worker unit stops both
+# ^ external a background job starts with SIGINT ignored, env --default-signal restores it; INT goes to the whole group like a terminal's Ctrl-C
+# ^ security the sleep has this test's own random length => a stand-in of a concurrent run is never counted
+test_ctrl_c_while_the_first_scanner_runs_exits_130_with_no_report_and_starts_no_other_scanner() {
+    local dur pid rc t0 ms tries=0 slow wpid
+    new_repo sigint && printf 'one\n' >a.txt && gitx add a.txt && ncommit "one" || return 1
+    use_stubs "" && scan_share || return 1
+    dur="30.$RANDOM" && slow="^sleep ${dur//./\\.}\$"
+    "$TEST_SETSID" env --default-signal=INT,TERM,HUP -i "${GSG_ENV[@]}" XDG_DATA_HOME="$SANDBOX/xdg-data" STUB_TF_SLEEP="$dur" STUB_TF_INT_EXIT=0 STUB_LOG="$SANDBOX/stub.log" \
+        "$GSG_PROJECT/bin/git-secret-guard" scan "$REPO" >"$SANDBOX/int.out" 2>"$SANDBOX/int.err" &
+    pid=$!
+    while ! pgrep -f -- "$slow" >/dev/null && [ "$tries" -lt 150 ]; do sleep 0.1; tries=$((tries + 1)); done
+    if ! pgrep -f -- "$slow" >/dev/null; then
+        fail "sanity: the first scanner never started: $(cat -- "$SANDBOX/int.err")"
+        kill -KILL -- "-$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        return 1
+    fi
+    # ^ why TERM to the worker alone, not its group; the Windows stop sends one before taskkill ends its descendants (lib/core/proc.sh:proc_stop_worker)
+    # ^ why a fixed 0.3 s window, not a poll; it proves an absence, a worker without its trap dies at once
+    wpid="$(ps -eo pid=,pgid=,args= | awk -v r="bin/git-secret-guard scan $REPO" -v outer="$pid" '$1 == $2 && $1 != outer && index($0, r) { print $1 }')"
+    [ -n "$wpid" ] || fail "sanity: no worker leads its own process group"
+    [ -z "$wpid" ] || kill -TERM "$wpid"
+    sleep 0.3
+    { [ -n "$wpid" ] && kill -0 "$wpid" 2>/dev/null; } || fail "the worker died on a TERM to its pid alone while its child ran"
+    t0="$(date +%s%N)"
+    kill -INT -- "-$pid" || { fail "could not send SIGINT to the group"; return 1; }
+    wait "$pid"
+    rc=$?
+    ms=$((($(date +%s%N) - t0) / 1000000))
+    assert_eq "$rc" "130" "Ctrl-C exits 130"
+    [ "$ms" -lt 3000 ] || fail "the scan took $ms ms to stop"
+    assert_empty "$(cat -- "$SANDBOX/int.out")" "no report on stdout, not even part of one"
+    assert_contains "$(cat -- "$SANDBOX/stub.log")" "trufflehog " "the first scanner ran"
+    assert_not_contains "$(cat -- "$SANDBOX/stub.log")" "betterleaks " "the second scanner never started"
+    assert_eq "$(pgrep -f -- "$slow" | wc -l)" "0" "the scanner is gone"
+    assert_eq "$(pgrep -f -- "bin/git-secret-guard scan $REPO" | wc -l)" "0" "no scan process, supervisor or worker, is left"
+    assert_empty "$(find "$TEST_WORK_BASE" -maxdepth 1 -name 'gsg-scan.*')" "the work dir is removed"
 }
 
 # ^ invariant prints one TSV row per finding (per suppressed entry with $1 = suppressed) = engine, scope, path, first label, in work tree
@@ -39,6 +83,8 @@ exempt_commit() {
 history_repo() {
     local tok key
     tok="$(fake_github_token)" key="$(fake_aws_key)"
+    # ^ invariant creds.env holds a pw= value on lines 1 and 2; the line-2 match opens with line 1's newline (#179)
+    printf -v PW_LINES 'pw=%s\npw=%s\n' "Zq9""xK7m-Wp3r" "Hb4y""T8n-Qs2vL"
     new_repo hist || return 1
     printf 'clean\n' >w.txt && printf 'token = "%s"\n' "$tok" >r.txt && gitx add w.txt r.txt && ncommit "root" || return 1
     gitx rm -q r.txt && ncommit "drop r" || return 1
@@ -52,7 +98,7 @@ history_repo() {
     printf 'x\ntoken = "%s"\n' "$tok" >m.txt && gitx add m.txt && ncommit "merge side" || return 1
     gitx checkout -q --orphan pages && gitx rm -rqf . && printf 'id = %s\n' "$key" >o.txt && gitx add o.txt && ncommit "pages" || return 1
     gitx checkout -q main && exempt_commit || return 1
-    mkdir -p vendor && token_line >vendor/x.txt && printf '%s\n%s\n' "$(token_line)" "$(token_line)" >b.txt || return 1
+    mkdir -p vendor && token_line >vendor/x.txt && printf '%s\n%s\n' "$(token_line)" "$(token_line)" >b.txt && printf '%s' "$PW_LINES" >creds.env || return 1
     token_line "# trufflehog:ignore" >t.txt && token_line "# gitleaks:allow" >g.txt && token_line "// gitleaks:allow trufflehog:ignore" >a2.txt || return 1
     gitx add . && ncommit "vendor" || return 1
     printf '[extend]\nuseDefault = true\n\n[[allowlists]]\npaths = [%s]\n' "'''^vendor/'''" >.gitleaks.toml && printf 'b.txt:github-pat:1\n' >.gitleaksignore || return 1
@@ -110,6 +156,11 @@ test_the_whole_history_the_work_tree_and_head_exemptions_are_scanned_and_no_valu
     assert_contains "$rows" $'betterleaks\tfile\tb.txt\tfirst\ttrue' "a fingerprint mutes its own line only"
     assert_eq "$(json_of '[.findings[] | select(.engine == "betterleaks" and (.path == "b.txt" or .path == "m.txt" or .path == "s.txt" or .path == "w.txt")) | "\(.path):\(.line):\(.commits | length)"] | sort | join(" ")')" \
         "b.txt:2:1 m.txt:2:1 s.txt:1:1 w.txt:2:0" "an added line N stays at line N; a merge adds no row it inherits"
+    # ^ why .suppressed, not .findings; HEAD's .gitleaks.toml turns our rules off in the with variant, the without variant still cuts the value
+    assert_eq "$(json_of '[.suppressed[] | select(.path == "creds.env" and .rule == "password-assignment-bare") | "\(.line):\(.value)"] | sort | join(" ")')" \
+        "1:pw=Z*********3r 2:pw=H**********vL" "a match opening with the newline before it is cut whole from its own line (#179)"
+    no_leak "${PW_LINES%%$'\n'*}"
+    no_leak "${PW_LINES#*$'\n'}"
     assert_eq "$(json_of '[.schema, .version, .status, .coverage.roots, .coverage.work_tree, (.gaps | length)] | map(tostring) | join(" ")')" \
         "git-secret-guard-scan 1 findings 2 scanned 0" "schema, status and coverage"
     assert_eq "$(json_of '[.findings[] | select(.path == "o.txt") | .refs[]] | unique | join(",")')" "refs/heads/pages" "the refs holding the orphan root"
@@ -120,6 +171,8 @@ test_the_whole_history_the_work_tree_and_head_exemptions_are_scanned_and_no_valu
         "$(printf '%s\n' $'betterleaks\ta.txt\tmarker\ta.txt\t1\tinline gitleaks:allow' \
             $'betterleaks\ta2.txt\tmarker\ta2.txt\t1\tinline gitleaks:allow' \
             $'betterleaks\tb.txt\tgitleaksignore\t.gitleaksignore\t1\tfingerprint in .gitleaksignore' \
+            $'betterleaks\tcreds.env\tallowlist\t.gitleaks.toml\t-\tallowlist in .gitleaks.toml' \
+            $'betterleaks\tcreds.env\tallowlist\t.gitleaks.toml\t-\tallowlist in .gitleaks.toml' \
             $'betterleaks\tfixtures/k.txt\tignore-file\t.secret-scan-ignore\t1\ttest fixtures, fake values' \
             $'betterleaks\tg.txt\tmarker\tg.txt\t1\tinline gitleaks:allow' \
             $'betterleaks\tvendor/x.txt\tallowlist\t.gitleaks.toml\t-\tallowlist in .gitleaks.toml' \

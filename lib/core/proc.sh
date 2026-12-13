@@ -61,6 +61,15 @@ proc_supervise_stop() {
 # ^ invariant a foreground sleep polls kill -0 => the trap runs within one tick, or at once when Ctrl-C stops the sleep; past the cap wait blocks as before
 GSG_PROC_SUPERVISE_TICK_S=0.1
 GSG_PROC_SUPERVISE_MAX_TICKS=36000
+
+# ^ invariant each handler ignores the signals first => a second signal cannot cut the exit trap short, whatever the gap before it starts
+# ^ invariant a worker with these traps outlives a TERM until its foreground child returns => the Windows stop's taskkill finds its descendants
+worker_signal_traps() {
+    trap 'trap "" HUP INT TERM; exit 129' HUP
+    trap 'trap "" HUP INT TERM; exit 130' INT
+    trap 'trap "" HUP INT TERM; exit 143' TERM
+}
+
 # ^ invariant proc_supervise <command> [args...] runs the command as a unit and returns its status; HUP, INT and TERM stop the unit and exit 129, 130, 143
 # ^ order a signal before the pid is known is acted on right after => no unit runs unseen; a status above 128 keeps the group for the exit trap
 proc_supervise() {
@@ -71,9 +80,7 @@ proc_supervise() {
     trap 'SUP_SIGNAL=130' INT
     trap 'SUP_SIGNAL=143' TERM
     proc_start_group SUP_PID SUP_PGID "$@"
-    trap 'trap "" HUP INT TERM; exit 129' HUP
-    trap 'trap "" HUP INT TERM; exit 130' INT
-    trap 'trap "" HUP INT TERM; exit 143' TERM
+    worker_signal_traps
     if [ "$SUP_SIGNAL" -ne 0 ]; then exit "$SUP_SIGNAL"; fi
     # ^ why a failing sleep ends the poll, not a retry; a missing sleep falls through to the blocking wait and never spins
     for ((i = 0; i < GSG_PROC_SUPERVISE_MAX_TICKS; i++)); do

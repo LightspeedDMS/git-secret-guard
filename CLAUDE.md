@@ -182,6 +182,11 @@ This file is an index: each topic states what must not break and links the doc h
   loads only common.sh, proc.sh, the settings and the setsid check, anything else fails through to the worker's checks. A signal before the pid is recorded
   is acted on right after. Every signal trap ignores further signals first. Extraction has no timeout (docs/scan.md):
   [scan.md#maintainer-notes](docs/scan.md#maintainer-notes), [doctor.md#maintainer-notes](docs/doctor.md#maintainer-notes).
+  **`scan` is a supervisor plus a worker too** (#179): `audit_scan_supervise` reruns the CLI as the worker through `proc_supervise`
+  (`GSG_AUDIT_WORK` names the work dir, read once and unset, accepted only for a private `gsg-scan.*` dir of the scan), from a subshell so the
+  caller's traps still remove the work dir; the worker traps TERM/INT/HUP (`worker_signal_traps`, `lib/core/proc.sh`, shared with the hook), so
+  the Windows TERM stays pending until taskkill has ended its descendants; the worker's stdout goes to a file printed only after an end
+  without a signal (never a partial report): [audit.md#maintainer-notes](docs/audit.md#maintainer-notes).
 - **Install order:** refusable checks before any lasting change, state before config, unset `core.hooksPath` last, uninstall restores it
   first; our scanner files are known by hash (recorded, or a kept file equal to the lock's binary-hash column); `/etc/os-release` is data:
   [install.md#maintainer-notes](docs/install.md#maintainer-notes).

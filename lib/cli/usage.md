@@ -154,7 +154,8 @@ commands:
         (first 4 and last 2 characters, all * under 12). Writes nothing to the repository. --format json prints the
         versioned document of docs/audit.md. Exit 0 = complete, no finding; 1 = complete, findings; 2 = usage error;
         3 = incomplete (a gap such as a shallow clone, grafts or a missing Git LFS object, an invalid
-        .secret-scan-ignore, or an engine that did not run; the findings found are still listed).
+        .secret-scan-ignore, or an engine that did not run; the findings found are still listed); 130 (Ctrl-C),
+        129 or 143 = interrupted, nothing is printed on stdout.
   version (also --version)
         Print the package version.
   help (also --help, -h)

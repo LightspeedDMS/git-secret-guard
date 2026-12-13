@@ -61,16 +61,16 @@ test_a_partial_clone_blob_that_is_not_local_is_an_extraction_gap_and_is_never_fe
     assert_eq "$(gitx rev-list --objects --missing=print --all | grep -c '^?')" "$missing" "nothing was fetched"
 }
 
-# ^ perf the mask tests share this file and its sandbox (a test file start costs seconds on Windows)
-# ^ why the library in a plain bash, not the CLI; the mask is a pure function and a scan per case would cost seconds
+# ^ perf the mask and cut tests share this file and its sandbox (a test file start costs seconds on Windows)
+# ^ why the libraries in a plain bash, not the CLI; the mask and the cut are pure functions and a scan per case would cost seconds
 # shellcheck disable=SC2016 # bash -c program, not shell
-in_mask() {
-    run_cap env -i "${GSG_ENV[@]}" bash -c 'set -u; source "$1/lib/core/common.sh" && source "$1/lib/audit/mask.sh" && eval "$2"' _ "$SHARE" "$1"
+in_values() {
+    run_cap env -i "${GSG_ENV[@]}" bash -c 'set -u; source "$1/lib/core/common.sh" && source "$1/lib/audit/mask.sh" && source "$1/lib/audit/engines.sh" && eval "$2"' _ "$SHARE" "$1"
 }
 
 # shellcheck disable=SC2016 # bash -c program, not shell
 test_the_mask_hides_under_12_characters_and_shows_4_and_2_from_12_on() {
-    in_mask 'for v in abcdefghijk abcdefghijkl abcdefghijklm; do audit_mask "$v"; printf "[%s]" "$REPLY"; done'
+    in_values 'for v in abcdefghijk abcdefghijkl abcdefghijklm; do audit_mask "$v"; printf "[%s]" "$REPLY"; done'
     assert_rc 0 "audit_mask"
     assert_eq "$OUT" "[***********][abcd******kl][abcd*******lm]" "11 all stars, 12 and 13 show 4 and 2 with one star per hidden character"
 }
@@ -78,7 +78,7 @@ test_the_mask_hides_under_12_characters_and_shows_4_and_2_from_12_on() {
 # ^ invariant a character is a UTF-8 lead byte with its continuation bytes => 13 characters here, 4 of them two bytes long and one three bytes long
 # shellcheck disable=SC2016 # bash -c program, not shell
 test_the_mask_counts_multibyte_characters_and_never_cuts_one() {
-    in_mask 'audit_mask "äöüßabcdefgh€"; printf "[%s]" "$REPLY"; audit_mask "ääääääääääää"; printf "[%s]" "$REPLY"; audit_mask "€€€€€€€€€€€"; printf "[%s]" "$REPLY"'
+    in_values 'audit_mask "äöüßabcdefgh€"; printf "[%s]" "$REPLY"; audit_mask "ääääääääääää"; printf "[%s]" "$REPLY"; audit_mask "€€€€€€€€€€€"; printf "[%s]" "$REPLY"'
     assert_rc 0 "audit_mask"
     assert_eq "$OUT" "[äöüß*******h€][ääää******ää][***********]" "whole characters are shown and the stars count characters, not bytes"
 }
@@ -86,18 +86,52 @@ test_the_mask_counts_multibyte_characters_and_never_cuts_one() {
 # ^ invariant ab LF cdefghijk TAB m = 14 characters => 4 shown, 8 hidden, 2 shown; the shown LF and TAB become ?
 # shellcheck disable=SC2016 # bash -c program, not shell
 test_a_value_with_a_newline_or_a_control_character_gives_one_line() {
-    in_mask 'audit_mask "$(printf "ab\ncdefghijk\tm")"; printf "[%s]" "$REPLY"; audit_mask "$(printf "a\nb")"; printf "[%s]" "$REPLY"'
+    in_values 'audit_mask "$(printf "ab\ncdefghijk\tm")"; printf "[%s]" "$REPLY"; audit_mask "$(printf "a\nb")"; printf "[%s]" "$REPLY"'
     assert_rc 0 "audit_mask"
     assert_eq "$OUT" "[ab?c********?m][***]" "a shown newline or tab is ?, a hidden one is a star, the field has no line break"
 }
 
 # shellcheck disable=SC2016 # bash -c program, not shell
 test_a_flagged_value_inside_a_path_is_shown_masked() {
-    in_mask 'audit_path_shown "dir/xx-abcdefghijklmn-yy/abcdefghijklmn.txt" abcdefghijklmn; printf "[%s]" "$REPLY"; audit_path_shown "$(printf "a\tb")" zzzzzzzzzzzzzz; printf "[%s]" "$REPLY"
+    in_values 'audit_path_shown "dir/xx-abcdefghijklmn-yy/abcdefghijklmn.txt" abcdefghijklmn; printf "[%s]" "$REPLY"; audit_path_shown "$(printf "a\tb")" zzzzzzzzzzzzzz; printf "[%s]" "$REPLY"
         audit_path_shown "aXbcdefghijklm/a?bcdefghijklm" "a?bcdefghijklm"; printf "[%s]" "$REPLY"'
     assert_rc 0 "audit_path_shown"
     assert_eq "$OUT" "[dir/xx-abcd********mn-yy/abcd********mn.txt][a?b][aXbcdefghijklm/a?bc********lm]" \
         "every occurrence is masked, control characters become ?, a value with glob characters matches only itself"
+}
+
+# ^ external positions as betterleaks 1.9.0 reports them (#179); a match opening with line N's newline starts at its length + 1, EndColumn one short
+# ^ invariant f.txt lines = 15, 15, 13 and 12 bytes; line 3 holds a two-byte letter, lines 3 and 4 end in CR; [e] = the cut refused (rc 1)
+# shellcheck disable=SC2016 # bash -c program, not shell
+test_a_betterleaks_match_that_opens_with_the_previous_newline_is_cut_from_the_next_line() {
+    local prog
+    printf 'kk=abcdefghijkl\nkk=mnopqrstuvwx\nkk=\303\244bcdefgh\r\nkk=xyz12345\r\n' >"$SANDBOX/f.txt" || return 1
+    prog="f=$(printf '%q' "$SANDBOX/f.txt");"
+    prog+=' for p in "1 1 1 15" "1 16 2 14" "1 4 2 3" "3 14 4 10" "1 16 2 15" "1 17 2 3"; do
+            if audit_cut_value "$f" $p; then printf "[%s|%s]" "$AUDIT_CUT_LINE" "${REPLY//$'"'"'\n'"'"'/N}"; else printf "[e]"; fi
+        done'
+    in_values "$prog"
+    assert_rc 0 "audit_cut_value"
+    assert_eq "$OUT" "[1|kk=abcdefghijkl][2|kk=mnopqrstuvwx][1|abcdefghijklNkk=][4|kk=xyz12345][e][e]" \
+        "one line, a match opening with the newline before it (CRLF too), one over two lines; a position past a line end is refused"
+}
+
+# ^ hazard NTFS ignores the mode and MSYS ln -s copies => the mode and link cases run off Windows only
+# shellcheck disable=SC2016 # bash -c program, not shell
+test_the_scan_worker_accepts_only_a_private_work_dir_of_the_scan_holding_at_most_its_report() {
+    local expect="[ok][no][no][no]"
+    run_cap env -i "${GSG_ENV[@]}" W="$TEST_IS_WINDOWS" bash -c 'set -u; source "$1/lib/core/common.sh" && source "$1/lib/audit/scan.sh" || exit 9
+        c() { if audit_scan_work_ok "$1"; then printf "[ok]"; else printf "[no]"; fi; }
+        umask 077 && base="$(audit_scan_base)" && mkdir -p -- "$base/sub" || exit 9
+        w="$(mktemp -d "$base/gsg-scan.XXXXXX")" && : >"$w/report" && x="$(mktemp -d "$base/gsg-scan.XXXXXX")" && : >"$x/u.txt" || exit 9
+        o="$(mktemp -d "$base/mine.XXXXXX")" && s="$(mktemp -d "$base/sub/gsg-scan.XXXXXX")" || exit 9
+        c "$w"; c "$x"; c "$o"; c "$s"
+        if [ "$W" -eq 1 ]; then exit 0; fi
+        m="$(mktemp -d "$base/gsg-scan.XXXXXX")" && chmod 755 "$m" && ln -s "$w" "$base/gsg-scan.linked" || exit 9
+        c "$m"; c "$base/gsg-scan.linked"' _ "$SHARE"
+    if [ "$TEST_IS_WINDOWS" -eq 0 ]; then expect+="[no][no]"; fi
+    assert_rc 0 "audit_scan_work_ok"
+    assert_eq "$OUT" "$expect" "only its own name under the base, owner-only, not a link, at most the report inside"
 }
 
 run_file_tests

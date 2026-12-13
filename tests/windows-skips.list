@@ -1,4 +1,5 @@
 # Tests that cannot apply on Windows, one per line: file::test | reason. Read by tests/support/lib.sh; each is reported as SKIPPED with its reason.
+test_audit_scan_real::test_ctrl_c_while_the_first_scanner_runs_exits_130_with_no_report_and_starts_no_other_scanner | no process groups on Windows; a signal cannot be sent to the group of one run (as test_hook_signals); the shared stop is test_windows::test_stopping_a_worker_on_windows_*
 test_doctor::test_a_hook_command_that_is_missing_or_not_executable_is_a_problem | NTFS has no executable bit, chmod -x changes nothing
 test_doctor::test_doctor_checks_the_timer_only_when_the_state_says_one_is_installed | installs a systemd timer, Windows has none
 test_doctor_repos::test_a_repository_whose_config_hangs_git_becomes_a_timed_out_finding_instead_of_a_hang | needs a FIFO, which Git for Windows cannot create for native git

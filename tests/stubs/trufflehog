@@ -27,6 +27,9 @@ if [ -n "${STUB_TF_STUBBORN:-}" ]; then
     trap '' TERM
     for _ in 1 2 3; do sleep "${STUB_TF_SLEEP:-1}"; done
 fi
+# ^ external the real trufflehog handles SIGINT and exits normally => its caller is not killed with it (#179)
+# ^ see tests/audit/test_audit_scan_real.sh:test_ctrl_c_while_the_first_scanner_runs_exits_130_with_no_report_and_starts_no_other_scanner
+if [ -n "${STUB_TF_INT_EXIT:-}" ]; then trap 'exit "$STUB_TF_INT_EXIT"' INT; fi
 [ -n "${STUB_TF_SLEEP:-}" ] && sleep "$STUB_TF_SLEEP"
 
 found=0

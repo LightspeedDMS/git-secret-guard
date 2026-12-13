@@ -10,7 +10,7 @@ git-secret-guard scan path/to/repo       # another one
 git-secret-guard scan --format json      # the versioned JSON document below
 ```
 
-It needs an install (it reads the scanner paths from the installed `settings`, like the hook), jq and git >= 2.54. It is a CLI
+It needs an install (it reads the scanner and `setsid` paths from the installed `settings`, like the hook), jq and git >= 2.54. It is a CLI
 command, not part of a commit: the hook never loads it, and the LLM step of the hook does not run here.
 
 ## Exit status
@@ -20,9 +20,11 @@ command, not part of a commit: the hook never loads it, and the LLM step of the 
 | 0 | complete, no finding (suppressed entries may exist) |
 | 1 | complete, at least one finding |
 | 2 | usage error: an unknown option, a `--format` other than `text` or `json`, more than one repository, a path that is not a folder or not in a git repository |
-| 3 | incomplete: at least one gap or one engine that did not run or finish, or a step that failed (no install, no jq, an old git); findings that were found are still listed |
+| 3 | incomplete: at least one gap or one engine that did not run or finish, or a step that failed (no install, no jq, no usable `setsid` outside Windows, an old git); findings that were found are still listed |
+| 130, 129, 143 | interrupted by Ctrl-C (SIGINT), a hang-up (SIGHUP) or SIGTERM: the scan stops at once, during the history walk or a scanner alike, no further scanner starts, nothing is printed on stdout (no partial report), and the private work dir is removed |
 
-Exit 3 outranks exit 1: a scan with findings and a gap exits 3, and the findings are in the output.
+Exit 3 outranks exit 1: a scan with findings and a gap exits 3, and the findings are in the output. The report, text or JSON, is
+printed only once every step has finished.
 
 ## What is scanned
 
@@ -190,7 +192,25 @@ finish`) and the other engine's findings are still reported, with exit 3.
   files); `without/` is the same tree with every inline marker blanked to spaces (columns and line numbers kept). A value found only
   without is suppressed; the entry that hid it is looked up afterwards (`_audit_suppressed_by`).
 - **Values:** TruffleHog's `Raw` from its JSON results; Betterleaks runs with `--redact`, so its value is cut from the scanned file
-  at the reported columns (1.9.0: 1-based, inclusive, bytes). Values stay in memory; the raw scanner output and `trufflehog.values`
-  live only in the private work dir (owner-only, under `HOME` on Windows) that is removed on every exit, Ctrl-C included.
+  at the reported columns (1.9.0: 1-based, inclusive, bytes, a CR counted as a byte of its line; `audit_cut_value` in
+  `engines.sh`). A match that opens with the newline of the line before (our `*-bare` rules start `(?:^|[^a-z0-9_.])`) is reported
+  by 1.9.0 with `StartLine` = that previous line, `StartColumn` = its length + 1 and an `EndColumn` one byte short (#179, probed
+  with LF and CRLF, on one or more lines): the cut starts at column 1 of the next line, ends one byte later, and the finding is
+  reported on the line the value is on. A position past the end of its line is an engine error, never a guessed value. Values stay
+  in memory; the raw scanner output and `trufflehog.values` live only in the private work dir (owner-only, under `HOME` on Windows)
+  that is removed on every exit, Ctrl-C included.
+- **Supervisor and worker (#179):** `audit_scan_run` makes the work dir, then `audit_scan_supervise` runs the CLI again as the
+  worker (`scan` with the same arguments and `GSG_AUDIT_WORK` naming the work dir, read once and unset) through the hook's
+  `proc_supervise` (`lib/core/proc.sh`): the worker is a unit of its own (`setsid` group; on Windows the stop is TERM, then
+  `taskkill` of its descendants, as in the hook), the supervisor only polls with a foreground `sleep`, and HUP, INT or TERM stops
+  the unit and exits 129, 130 or 143. The worker traps TERM/INT/HUP (`worker_signal_traps`, shared with the hook), so the Windows
+  TERM stays pending until taskkill has ended its descendants. The worker accepts `GSG_AUDIT_WORK` only when it names a
+  `gsg-scan.XXXXXX` folder directly under the scan's base (`TMPDIR`, `HOME/.tmp` on Windows) that is not a link, is owned by the
+  user, is mode 0700 (not checked on Windows), and holds nothing but `report`. Anything else exits 3 with nothing scanned, so a
+  marker set by hand never writes the extracted lines into a folder of the user's. Before, the steps ran in a subshell of the CLI: a scanner that handles SIGINT and exits
+  normally (TruffleHog does) let it go on to Betterleaks and the report, and on Windows bash runs a trap only after its native
+  child returns. The worker's stdout goes to `report` in the work dir; the supervisor prints it only when the worker ended with
+  0 to 3, so an interrupted scan prints nothing. The supervisor runs in a subshell, so its traps never replace the caller's, which
+  remove the work dir. A TERM sent to the CLI's own pid alone (not its group) is acted on only once that subshell returns.
 - **Mask:** `audit_mask` runs under `local -x LC_ALL=C` and finds character starts as bytes outside 0x80-0xBF, so the count is the
   same in every locale.

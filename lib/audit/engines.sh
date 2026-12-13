@@ -150,7 +150,7 @@ _audit_betterleaks_values() {
         key="$rule"$'\t'"$file"$'\t'"$line"
         q="${queue[$key]:-}" i="${q%% *}"
         if [ -z "$q" ] || ! audit_cut_value "$out/scan/$file" "${sls[i]}" "${scs[i]}" "${els[i]}" "${ecs[i]}" ||
-            ! _audit_occ_add "$variant" betterleaks "$rule" "$root" "$file" "$line" "$REPLY"; then
+            ! _audit_occ_add "$variant" betterleaks "$rule" "$root" "$file" "$AUDIT_CUT_LINE" "$REPLY"; then
             audit_engine_error betterleaks "betterleaks: a finding could not be traced to a commit or a file"
             continue
         fi
@@ -160,6 +160,8 @@ _audit_betterleaks_values() {
 }
 
 # ^ invariant args = file, start line, start column, end line, end column (1-based, inclusive, bytes); REPLY = the bytes between, lines joined by LF
+# ^ invariant AUDIT_CUT_LINE = the line the value starts on; rc 1 = a position outside the file or past the end of its line
+# ^ external 1.9.0 puts a match opening with line N's newline at column length + 1 of N, EndColumn one short (#179) => cut from N+1 column 1
 audit_cut_value() {
     local -x LC_ALL=C
     local file="$1" sl="$2" sc="$3" el="$4" ec="$5" line n=0 out=""
@@ -167,6 +169,14 @@ audit_cut_value() {
     while [ "$n" -lt "$el" ] && IFS= read -r line; do
         n=$((n + 1))
         if [ "$n" -lt "$sl" ]; then continue; fi
+        if [ "$n" -eq "$sl" ] && [ "$sl" -lt "$el" ] && [ "$sc" -eq "$((${#line} + 1))" ]; then
+            sl=$((sl + 1)) sc=1 ec=$((ec + 1))
+            continue
+        fi
+        if { [ "$n" -eq "$sl" ] && [ "$sc" -gt "${#line}" ]; } || { [ "$n" -eq "$el" ] && [ "$ec" -gt "${#line}" ]; } ||
+            { [ "$sl" -eq "$el" ] && [ "$sc" -gt "$ec" ]; }; then
+            return 1
+        fi
         if [ "$sl" -eq "$el" ]; then
             out="${line:sc-1:ec-sc+1}"
         elif [ "$n" -eq "$sl" ]; then
@@ -178,7 +188,7 @@ audit_cut_value() {
         fi
     done <"$file"
     [ "$n" -eq "$el" ] || return 1
-    REPLY="$out"
+    REPLY="$out" AUDIT_CUT_LINE="$sl"
 }
 
 # ^ invariant args = variant, engine, rule, root (scan, identity, layer:<j>), file below the root, line, value; rc 1 = the file maps to no unit

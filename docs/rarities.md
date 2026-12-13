@@ -459,3 +459,36 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **Why rare.** A secret as a file name is uncommon, and one with a control character or a decoded form even more so.
 - **If hit.** Part of the value can appear in the shown path or a gap text.
 - **Possible fix.** Show such a path fully masked when the value is not found in it literally.
+
+## `scan`: a fingerprint that mutes a match opening with the previous newline is not named
+
+- **What.** Betterleaks 1.9.0 numbers a match that opens with the newline before it (our `*-bare` rules) by the previous line, and so
+  does its fingerprint (`file:rule:N-1`). `scan` reports such a finding on its own line N ([#179](audit.md#maintainer-notes)), so when
+  HEAD's `.gitleaksignore` mutes it, the lookup of the entry that hid it (`file:rule:N`) finds none.
+- **Why rare.** A `*-bare` match below another line is common; a `.gitleaksignore` entry for exactly that match is not.
+- **If hit.** The entry is still suppressed; `suppressed_by` reads `allowlist` (with a HEAD `.gitleaks.toml`) or `other` instead of
+  `gitleaksignore` with the fingerprint's line.
+- **Possible fix.** Keep Betterleaks' own start line beside the reported one and look the fingerprint up with it.
+
+## `scan` or the hook running longer than an hour
+
+- **What.** The supervisor (`proc_supervise` in `lib/core/proc.sh`) polls its worker for at most `GSG_PROC_SUPERVISE_MAX_TICKS`
+  ticks (about an hour), then falls back to a blocking `wait`. There a second trapped signal can make bash abort (the hazard noted
+  in `proc.sh`).
+- **Why rare.** A commit never gets near an hour. A whole-history `scan` of a large repository on Windows can: 545 commits took
+  about 9 minutes.
+- **If hit.** A Ctrl-C after the hour still stops the scan. Only a second signal during that `wait` can abort the supervisor's bash.
+- **Possible fix.** Raise the cap for `scan` only, or keep polling past it at a slower tick.
+
+## `scan` on Windows: a bash left for a while after Ctrl-C at the report step
+
+- **What.** On Windows, a Ctrl-C that lands just after Betterleaks has ended, while the worker writes its report, still exits 130 in
+  a few seconds with nothing printed. In 2 of 7 such runs, though, one bash.exe of the scan (its command line names the
+  `git-secret-guard` CLI) stayed alive 36 s and 126 s after the exit. The one capture showed a process created at the signal, not
+  known to MSYS, whose parent was gone, with a Cygwin fork failure on stderr: most likely a fork child of the worker whose parent
+  `taskkill` ended while the child was still being copied.
+- **Why rare.** It takes that one moment of under a second, on Windows only; Ctrl-C during the history walk or a scanner, and every
+  run on Linux and macOS, left nothing ([#179](audit.md#maintainer-notes)).
+- **If hit.** Nothing is printed, no scanner runs and no work dir is left; the stuck process was gone within minutes, at the latest
+  when its login session ended.
+- **Possible fix.** After `taskkill`, look once more for processes created since the walk under the worker's name and end them.

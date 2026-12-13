@@ -196,7 +196,12 @@ The first run prints the full list (the notice, `lib/audit/llm-notice.md`). In s
 - the paths of changed files that already exist, and the descriptions and globs of HEAD's `.sensitive-info-allow`.
 
 Only what both scanners passed is sent. A row, a message line or a file name a scanner flags, also one an exemption at HEAD hides, goes
-as `[withheld]` or is left out, and a context row that holds a flagged value is withheld too. A file whose name holds a flagged value
+as `[withheld]` or is left out. Every secret part a scanner reports is withheld, not only the value its report shows: Betterleaks'
+match is cut from the file at the span it reports, and TruffleHog's `Raw`, `RawV2` and `SecretParts` are all kept (`RawV2` also cut at
+`:` and similar separators). Any row, context row or message line holding one of these parts, in any unit, is withheld. A part
+TruffleHog reports outside `Raw` (an AWS key's secret on the line after its key ID), a `Raw` over several lines, or a finding
+TruffleHog decoded (base64 and the like: its `Raw` is not the file's text) has no exact row, so the file's whole section in that
+unit is withheld (the whole message for a message finding). A file whose name holds a flagged value
 is not sent at all, since its section header would name it. Paths HEAD's `.secret-scan-ignore` excludes are not sent, nor removed rows
 or the author and committer recorded in a commit's header (a name or email inside the message or a row is sent). A large unit is cut into
 chunks; each chunk is one call.

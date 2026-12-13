@@ -191,7 +191,9 @@ This file is an index: each topic states what must not break and links the doc h
   **The scan's LLM pass never stops at a finding or a failed chunk** (#137, maintainer rule): each failure is a gap of that chunk;
   only `quota`, `rate-limit`, `provider-down` and `network` stop new sends, the running chunks finish, every unsent chunk is a gap
   and the full report prints. It sends only what both scanners passed (a flagged file name drops its section) and the hook's payload
-  stays byte-identical: [audit.md#when-a-chunk-fails](docs/audit.md#when-a-chunk-fails).
+  stays byte-identical: [audit.md#when-a-chunk-fails](docs/audit.md#when-a-chunk-fails). **Every secret part a scanner reports is withheld**
+  (TruffleHog `RawV2` and `SecretParts` too, `AUDIT_OCC_MORE`); a part off its reported line or a decoded finding withholds the file's whole
+  section in that unit, never less: [audit.md#what-is-sent](docs/audit.md#what-is-sent).
 - **Install order:** refusable checks before any lasting change, state before config, unset `core.hooksPath` last, uninstall restores it
   first; our scanner files are known by hash (recorded, or a kept file equal to the lock's binary-hash column); `/etc/os-release` is data:
   [install.md#maintainer-notes](docs/install.md#maintainer-notes).

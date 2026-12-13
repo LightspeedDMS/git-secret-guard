@@ -7,16 +7,30 @@ AUDIT_LLM_PARTS=()
 # ^ invariant a value part shorter than this is not matched inside other rows; the row of its own occurrence is withheld by position
 AUDIT_LLM_PART_MIN=4
 
+# ^ invariant adds each line of $1 of AUDIT_LLM_PART_MIN or more, %-encoded, to AUDIT_LLM_PARTS; SPLIT_LINES stays the lines of $1
+_audit_llm_add_parts() {
+    local part
+    split_lines "$1"
+    for part in "${SPLIT_LINES[@]}"; do
+        if [ "${#part}" -ge "$AUDIT_LLM_PART_MIN" ]; then AUDIT_LLM_PARTS+=("${part//%/%25}"); fi
+    done
+}
+
 # ^ invariant every scanner occurrence, finding or suppressed, withholds its row (decision 6 of #137); a HEAD exemption never lets a row reach the LLM
+# ^ security a secret part with no exact row (AUDIT_OCC_MORE) => matched in every row and its unit's whole file section or message withheld, never less
 audit_llm_flags() {
-    local i k line n part value
+    local i k line n value
     AUDIT_LLM_POS=() AUDIT_LLM_WHOLE=() AUDIT_LLM_MSG=() AUDIT_LLM_NAME=() AUDIT_LLM_PARTS=()
     for i in "${!AUDIT_OCC_VALUE[@]}"; do
         k="${AUDIT_OCC_UNIT[i]}" line="${AUDIT_OCC_LINE[i]}" value="${AUDIT_OCC_VALUE[i]}"
-        split_lines "$value"
-        for part in "${SPLIT_LINES[@]}"; do
-            if [ "${#part}" -ge "$AUDIT_LLM_PART_MIN" ]; then AUDIT_LLM_PARTS+=("${part//%/%25}"); fi
-        done
+        if [ -n "${AUDIT_OCC_MORE[$i]+set}" ]; then
+            _audit_llm_add_parts "${AUDIT_OCC_MORE[$i]}"
+            case "${AUDIT_OCC_SCOPE[i]}" in
+                file) AUDIT_LLM_WHOLE["$k"$'\t'"${AUDIT_OCC_PATH[i]}"]=1 ;;
+                message) AUDIT_LLM_MSG["$k"$'\t'all]=1 ;;
+            esac
+        fi
+        _audit_llm_add_parts "$value"
         case "${AUDIT_OCC_SCOPE[i]}" in
             file)
                 if [[ ! $line =~ ^[1-9][0-9]*$ ]]; then

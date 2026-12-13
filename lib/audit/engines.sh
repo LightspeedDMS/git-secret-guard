@@ -10,6 +10,8 @@ AUDIT_OCC_UNIT=()
 AUDIT_OCC_PATH=()
 AUDIT_OCC_LINE=()
 AUDIT_OCC_VALUE=()
+# ^ security AUDIT_OCC_MORE[i] set = trufflehog occurrence i has a secret part outside Raw or a multi-line Raw; value = its parts, LF-joined; memory only
+declare -gA AUDIT_OCC_MORE=()
 declare -gA AUDIT_ENGINE_ERR=()
 
 # ^ invariant args = engine, text; the text comes from an adapter's errors file or names a mapping failure, never a value
@@ -35,7 +37,7 @@ audit_engines_run() {
 # ^ why one trufflehog run over both variants, not two; it reads no repository policy, only the blanked markers differ
 # ^ invariant prefix i of the run = 0 with/scan, 1 with/identity/scan, 2 without/scan, 3 without/identity/scan
 _audit_trufflehog() {
-    local w="$1" out f s file line rule value n=0 rows=0 windows=0 prefixes
+    local w="$1" out f s file line rule value whole more n=0 rows=0 windows=0 prefixes
     local -a outs=("$w/with" "$w/with/identity" "$w/without" "$w/without/identity") prefix_list=() run_variant=(with with without without) run_root=(scan identity scan identity)
     if ! scan_trufflehog "$w/with/scan" "${outs[0]}" "${outs[@]:1}"; then
         audit_engine_error trufflehog "trufflehog: its scan step failed internally"
@@ -58,24 +60,37 @@ _audit_trufflehog() {
     # shellcheck disable=SC2016 # jq program, not shell
     prefixes="$("$JQ_BIN" -nc '$ARGS.positional' --args "${prefix_list[@]}" 2>/dev/null)" || return 1
     # ^ security jq stderr dropped => a parse error would quote the value; NUL in a value becomes ? (no contains( or inside(, see #143)
+    # ^ security RawV2/SecretParts outside Raw, a multi-line Raw or a decoded finding (DecoderName != PLAIN) have no exact row => field 6 = 1, 7 = parts
+    # ^ see test:test_the_whole_history_the_work_tree_and_head_exemptions_are_scanned_and_no_value_is_printed
     # shellcheck disable=SC2016 # jq program, not shell
     "$JQ_BIN" -j --argjson prefixes "$prefixes" --arg windows "$windows" "$GSG_JQ_CLEAN$GSG_TRUFFLEHOG_JQ_NO_CREDENTIAL"'
         select(type == "object") | select(no_credential | not)
+        | (.Raw // "" | tostring) as $raw
+        | [(.RawV2, (.SecretParts | if type == "object" or type == "array" then .[] else empty end))
+           | select(. != null) | (if type == "string" then . else tojson end) | select(. != "")
+           | select(. as $p | $raw | index($p) | not)] as $off
         | (.SourceMetadata.Data.Filesystem // {}) as $fs
         | ($fs.file // "" | tostring | if $windows == "1" then gsub("\\\\"; "/") else . end) as $file
         | (first($prefixes | keys[] as $i | select($file | startswith($prefixes[$i])) | $i) // -1) as $s
         | [($s | tostring), (if $s >= 0 then $file | ltrimstr($prefixes[$s]) else "" end),
            (if ($fs.line | type) == "number" and $fs.line >= 1 then ($fs.line | floor | tostring) else "?" end),
-           (.DetectorName // "?" | clean), (.Raw // "" | tostring | explode | map(if . == 0 then 63 else . end) | implode)]
+           (.DetectorName // "?" | clean), ($raw | explode | map(if . == 0 then 63 else . end) | implode),
+           (if ($off | length) > 0 or ($raw | test("\n")) or ((.DecoderName // "PLAIN") != "PLAIN") then "1" else "0" end),
+           ([$off[] | ., ((if $raw == "" then . else split($raw)[] end) | splits("[\\s:;,|@]+"))] | join("\n")
+            | explode | map(if . == 0 then 63 else . end) | implode)]
         | map(. + "\u0000") | add' "$w/with/trufflehog.json" >"$w/trufflehog.values" 2>/dev/null || {
         audit_engine_error trufflehog "trufflehog: its results could not be read again"
         return 0
     }
-    while IFS= read -r -d '' s && IFS= read -r -d '' file && IFS= read -r -d '' line && IFS= read -r -d '' rule && IFS= read -r -d '' value; do
+    while IFS= read -r -d '' s && IFS= read -r -d '' file && IFS= read -r -d '' line && IFS= read -r -d '' rule && IFS= read -r -d '' value &&
+        IFS= read -r -d '' whole && IFS= read -r -d '' more; do
         n=$((n + 1))
         if [[ ! $s =~ ^[0-3]$ ]] || ! _audit_occ_add "${run_variant[s]}" trufflehog "$rule" "${run_root[s]}" "$file" "$line" "$value"; then
             audit_engine_error trufflehog "trufflehog: a finding could not be traced to a commit or a file"
+            continue
         fi
+        # ^ coupled _audit_occ_add appends one element => last index
+        if [ "$whole" != 0 ]; then AUDIT_OCC_MORE["$((${#AUDIT_OCC_VALUE[@]} - 1))"]="$more"; fi
     done <"$w/trufflehog.values"
     if [ "$n" -ne "$rows" ]; then audit_engine_error trufflehog "trufflehog: $n results read again, $rows reported"; fi
     return 0

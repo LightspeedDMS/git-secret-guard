@@ -8,7 +8,8 @@ and link cases off Windows), and it runs the walker alone on what a real scan ca
 first on `PATH`, and a partial clone, whose missing blob is an `extraction` gap and is never fetched. `test_audit_scan_real.sh` runs
 `git-secret-guard scan` with the pinned scanners, one scan per test, each on a tiny synthetic repository seeded with several scenarios:
 the whole history and work tree (roots, an orphan branch, a merge that adds only its own rows, an added line N at line N, staged,
-unstaged and untracked changes, a `pw=` value on two adjacent lines), a commit hidden by a replace ref, every HEAD exemption kind and
+unstaged and untracked changes, a `pw=` value on two adjacent lines, an AWS key pair whose secret is on the line after its key ID
+and a base64-encoded token: each file's whole section is withheld from the LLM), a commit hidden by a replace ref, every HEAD exemption kind and
 each inline marker alone and both in either order as suppressed entries, a fingerprint muting one line of two (JSON); a clean bare
 repository (text, exit 0); a shallow SHA-256 clone with grafts, Git LFS pointers, an invalid `.secret-scan-ignore` and betterleaks
 missing (text, exit 3). The usage errors and a repository without commits and with nothing to scan run no scanner, nor does the

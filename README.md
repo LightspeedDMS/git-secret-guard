@@ -10,7 +10,9 @@ for secrets. Findings from either scanner block the commit.
   later, and runs alongside the hooks a repository brings (husky, the pre-commit framework, `.git/hooks`).
 - **Pattern scans fail closed.** A missing scanner, broken scanner settings or a scanner error blocks the commit.
 - **LLM check, on by default.** Eligible staged changes go to the provider of the local CLI (`claude`): [docs/llm-scan.md](docs/llm-scan.md).
-- **Never prints a secret.** Findings name the scanner, rule, file and line, never the value.
+- **Whole-repository scan.** `git-secret-guard scan` runs both scanners and the LLM check over every commit on every branch,
+  the commit messages, the identities and the uncommitted work, and prints one report: [docs/audit.md](docs/audit.md).
+- **Never prints a secret.** Commit findings name the scanner, rule, file and line, never the value; `scan` masks it.
 - **Pinned, verified tools.** The scanners are downloaded at the versions in `tools.lock` and checked by SHA-256.
 - **Coverage report.** `doctor` finds the repositories and git installs on the machine that are not protected, and why.
 
@@ -18,7 +20,7 @@ for secrets. Findings from either scanner block the commit.
 
 | Platform | You need | `install` handles |
 |---|---|---|
-| Linux x86_64 / arm64 | bash, `jq` 1.6 or newer, `setsid`, `timeout`, `awk`, `curl`, `tar` | an old or missing git on RHEL, Rocky, AlmaLinux, Fedora, Ubuntu and Debian, if you agree |
+| Linux x86_64 / arm64 | bash 4.4+, `jq` 1.6 or newer, `setsid`, `timeout`, `awk`, `curl`, `tar` | an old or missing git on RHEL, Rocky, AlmaLinux, Fedora, Ubuntu and Debian, if you agree |
 | macOS arm64 | Homebrew | bash 4.4+, `coreutils`, `util-linux`, `jq` and git, with Homebrew |
 | macOS x86_64 (Intel) | Homebrew, set up by hand | the same as arm64 (tested on macOS 12.7.6): [Homebrew on an Intel Mac](docs/platforms.md#homebrew-on-an-intel-mac) |
 | Windows x86_64 | [Git for Windows](https://git-scm.com/download/win) | `jq`, and an upgrade of Git for Windows if you agree |
@@ -40,9 +42,8 @@ irm https://github.com/LightspeedDMS/git-secret-guard/releases/latest/download/i
 ```
 
 It clones the newest release to `~/.local/src/git-secret-guard`, installs it with auto-update (and sets up SmartGit and GitHub
-Desktop when present), then runs `status` and `doctor`; run it again to upgrade. Rather not pipe a download into a shell? Download
-`install.sh` and `SHA256SUMS` from the [latest release](https://github.com/LightspeedDMS/git-secret-guard/releases/latest), check it
-with `grep ' install.sh$' SHA256SUMS | sha256sum -c -`, read it, then `bash install.sh`. Steps, exit codes and settings: [the one-line install](docs/install.md#the-one-line-install).
+Desktop when present), then runs `status` and `doctor`; run it again to upgrade. To check the script against `SHA256SUMS` before
+running it, and for steps, exit codes and settings: [the one-line install](docs/install.md#the-one-line-install).
 **Or by hand**, from a clone you keep:
 
 ```bash
@@ -51,14 +52,12 @@ cd git-secret-guard
 bin/git-secret-guard install --auto-update   # Windows PowerShell or cmd: bin\git-secret-guard.cmd install --auto-update
 ```
 
-`install` places the pinned scanners and the `git-secret-guard` command in `~/.local/bin` (on Windows and macOS it also puts that folder on your `PATH`, `--dont-change-path` skips that; on Linux add it yourself if your distribution does not) and adds
-the hook to your global git config. It refuses to replace an existing global `core.hooksPath` unless you pass
-`--replace-hooks-path`. Every flag and step: [docs/install.md](docs/install.md).
+`install` places the pinned scanners and the `git-secret-guard` command in `~/.local/bin` and adds the hook to your global git
+config; it refuses to replace a global `core.hooksPath` unless you pass `--replace-hooks-path`. `PATH` setup, every flag and step: [docs/install.md](docs/install.md).
 
 **`--auto-update` is the recommended install** (Linux, macOS and Windows): an hourly job of your own user fetches this clone,
-fast-forwards it to the newest released tag and installs that, so keep the clone where it is: [how](docs/auto-update.md#auto-update---auto-update-and-update).
-Where the job cannot run (WSL without systemd, no `systemctl`, `launchctl` or `schtasks`), install refuses before changing
-anything: run plain `install`, and run it again from a newer checkout to upgrade.
+fast-forwards it to the newest released tag and installs that, so keep the clone where it is. Where that job cannot run, use
+plain `install`: [how](docs/auto-update.md#auto-update---auto-update-and-update).
 
 ## Usage
 
@@ -66,6 +65,7 @@ anything: run plain `install`, and run it again from a newer checkout to upgrade
 git commit ...                      # scanned automatically
 git-secret-guard status             # what is installed and what git resolves; exit 1 on any MISMATCH or MISSING
 git-secret-guard doctor             # which repositories and gits on this machine are not protected, and why
+git-secret-guard scan [<repo>]      # check a repository's whole history and uncommitted work
 git-secret-guard llm-scan disable   # turn off the LLM check (enable, disable, timeout, cli)
 git-secret-guard uninstall          # restore what was there before
 git-secret-guard help               # every command and flag, llm-scan's too
@@ -79,6 +79,10 @@ git-secret-guard: scanned 2 files, 3 added lines (betterleaks 1.9.0; trufflehog 
 
 A blocked commit lists each finding without its value. While `doctor` has a coverage problem on record, each commit also
 ends with a reminder such as `1 coverage problem still open`; it never changes the commit's outcome. Output, settings and internals: [docs/scan.md](docs/scan.md); the coverage report: [docs/doctor.md](docs/doctor.md).
+
+**Before you publish a repository, run `git-secret-guard scan`**: the hook guards new commits, but a secret that got in earlier
+is still in the history. `scan` changes nothing, runs to the end (a step that fails is listed as a gap), exits 0 clean, 1 findings,
+3 incomplete, and `--dry-run` first shows what its LLM check would send and cost: [docs/audit.md](docs/audit.md).
 
 ## False positives
 
@@ -95,20 +99,16 @@ Exemptions are read from the last commit (HEAD), so a commit cannot exempt itsel
 ## Limits
 
 - Commits made by a git older than 2.54 are not scanned: check the git your IDE or GUI client bundles
-  ([SmartGit](docs/smartgit.md), [GitHub Desktop on Linux](docs/install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git)).
-  `install` points SmartGit at a git 2.54 or newer and links GitHub Desktop on Linux by itself; `--dont-configure-smartgit`
-  and `--dont-link-desktop-git` leave them as they are for one run.
+  ([SmartGit](docs/smartgit.md), [GitHub Desktop on Linux](docs/install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git));
+  `install` sets up both by itself.
 - Merge scans check added lines relative to every parent. Reverts, cherry-picks, `git am`, `rebase -i` picks, squash and fixup,
   tags and notes fall outside these checks. [Coverage by Git command](docs/scan.md#the-commit-message).
 - Binary files, including UTF-16 text, are not scanned.
-- The pattern scanners block PII too (US SSN, credit cards, IBAN, phone numbers), with limits: cards and IBANs only when their checksum passes, bare or
-  spaced SSNs and phone numbers only next to a keyword on the same line, no email addresses; a `.gitleaks.toml` at HEAD that betterleaks
-  loads turns these rules off, and a legitimate value that matches blocks until it is accepted
-  ([docs/scan.md#pii-rules](docs/scan.md#pii-rules), [docs/exemptions.md](docs/exemptions.md#accepting-a-pii-false-positive)).
+- The pattern scanners block PII too (US SSN, credit cards, IBAN, phone numbers), with limits; a HEAD `.gitleaks.toml` that loads turns them off
+  ([docs/scan.md#pii-rules](docs/scan.md#pii-rules), [accepting a PII false positive](docs/exemptions.md#accepting-a-pii-false-positive)).
 - Pattern scanners run without credential verification.
 - Each commit waits for both scans, the LLM step up to its timeout: [time per commit](docs/llm-scan.md#limits-and-commit-outcomes).
-
-The full list: [docs/scan.md#limits](docs/scan.md#limits).
+- The full list: [docs/scan.md#limits](docs/scan.md#limits).
 
 ## Documentation
 

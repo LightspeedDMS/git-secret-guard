@@ -414,7 +414,7 @@ As for `jq`, the test is the hash alone, so a byte-identical copy you put there 
   weekly timer (or the LaunchAgent),
   the CLI link (and on Windows `git-secret-guard.cmd`), the `PATH` entry, the share dir, the moved-aside originals are put back, the
   downloaded tools go (`--remove-tools`), on Windows the files of a git upgrade hand-off (`handoff.txt`, `Git-*-64-bit.exe`),
-  and last doctor's findings record, the update record and the state file; after the locks, the empty state dir and the empty directories install
+  and last doctor's findings record, the update record, the LLM check's files, the `scan` folder, the `reenabled` record and the state file; after the locks, the empty state dir and the empty directories install
   created. A step that fails stops uninstall there, so a rerun finds what is
   left. The `core.hooksPath` restore comes before the hook section is removed. If git refuses the restore, uninstall stops with `core.hooksPath not restored`, the hook config, share dir and
   state stay, commits stay scanned, and running `uninstall` again finishes the job.
@@ -470,7 +470,7 @@ As for `jq`, the test is the hash alone, so a byte-identical copy you put there 
 
 ## `status` and `version`
 
-`git-secret-guard status` names the git in use (the first on `PATH`, shown below `/usr/bin` where `/bin` is a link) and its version on every run, then prints the installed version, the share dir, the hook command path, the hook libraries, whether the global config matches (both events, in either order, and the command install would write), whether git runs the hook (below), the
+`git-secret-guard status` names the git in use (the first on `PATH`, shown below `/usr/bin` where `/bin` is a link) and its version on every run, as the first line of its `git:` section ([the sections](#sections-levels-and-the-summary)), and prints the installed version, the share dir, the hook command path, the hook libraries, whether the global config matches (both events, in either order, and the command install would write), whether git runs the hook (below), the
 recorded previous `core.hooksPath`, the **effective** `core.hooksPath` (every global-scope value with the file it
 lives in, also from the XDG config and included files; informational, config hooks run whatever it says), the backup
 path, the tools installed by us, the originals install moved aside, and each tool's path with its detected and
@@ -491,9 +491,9 @@ one that cannot be read adds the `last check:` WARNING `the update record <path>
 (never with auto-update off or after a clock failure), so a judged record is the one shown. `status`, like `doctor`, runs no `systemctl`, `launchctl` or
 `schtasks`, so it says what the files show, not what the manager has loaded, and a job that stopped is seen only once that limit has passed
 (#94). Information only: a stale updater or an install behind its checkout never changes the exit status, `doctor`
-reports those as PROBLEMs), and a `git build` line with the next step when a source build of git was interrupted while it was copied (information only). Without a state
+reports those as PROBLEMs), and a `git build` WARNING with the next step when a source build of git was interrupted while it was copied (no effect on the exit status). Without a state
 file it prints `not installed (no state file at <path>)` (plus a takeover line if there is one) and exits 1. A tool counts as `ok` only when it reports the pinned version the way install judges it (the version
-as a whole word, or with a `v` prefix), so `8.30.1-rc1` is a `MISMATCH` here exactly as install would replace it. It exits 0 when everything matches and 1 when it is not installed or a line says `MISMATCH` or
+as a whole word, or with a `v` prefix), so a betterleaks reporting `1.9.0-rc1` is a `MISMATCH` here exactly as install would replace it. It exits 0 when everything matches and 1 when it is not installed or a line says `MISMATCH` or
 `MISSING`. A `SmartGit settings` line for a directory it cannot judge (a symbolic link, not yours, or an unknown shape of `preferences.yml`) says `cannot tell whether SmartGit's commits are scanned` and gives the check by hand (Preferences, Commands, *Git Executable* must be a git 2.54 or newer); it does not change the exit status, since an exit 1 you could not clear would be wrong. A `SmartGit settings` line that says `commits are NOT scanned MISMATCH` exits 1 only while a SmartGit installation is found (a settings directory without one is left over). `git-secret-guard version` (also `--version`) prints `git-secret-guard <x.y.z>` from the `VERSION` file and exits 1 when that file is not `x.y.z`. `git-secret-guard help` (also `--help`, `-h`) prints `lib/cli/usage.md`. `status` looks at the machine (the
 installation, the git in use and the hook as git resolves it); the repositories are the job of [`doctor`](doctor.md).
 
@@ -508,10 +508,10 @@ singular). Every line has one of the four levels `doctor` already uses, written 
 | problem | red `✗` | `PROBLEM` | commits may go unscanned; the exit status is 1 (the wording `MISMATCH` / `MISSING` stays in the text) |
 | warning | yellow `▲` | `WARNING` | the user should act; never changes the exit status |
 | ok | green `✓` | `ok` | checked and good: the git in use, the hook command, the hook libraries, the global config, each tool, `bash`, `GNUBIN_DIR` and the `rule file` (the share's betterleaks rule file against the SHA-256 install recorded; a difference or a missing record is a PROBLEM, wording in the maintainer notes), a SmartGit settings directory that is scanned, a GitHub Desktop link that is current (Linux), `auto-update: on` (a recent check) |
-| info | dim `•` | `info` | everything else: share dir, previous `core.hooksPath`, the effective `core.hooksPath`, backup, tools installed by us, originals moved aside, conditional includes, the lines locating a disabled hook, a takeover that is active or absent, SmartGit install and left-overs, `auto-update: off`, `auto-update: installed` (the WARNING after it says why), a last check that is `current`, `updated` or `skipped`, and `no update run is recorded yet` |
+| info | dim `•` | `info` | everything else: share dir, previous `core.hooksPath`, the effective `core.hooksPath`, backup, tools installed by us, originals moved aside, conditional includes, the lines locating a disabled hook, a takeover that is active or absent, SmartGit install and left-overs, `auto-update: off`, `auto-update: installed` (the WARNING after it says why), a last check that is `current`, `updated` or `skipped` (not for a signature reason), and `no update run is recorded yet` |
 
 WARNING lines: the GitHub Desktop update advice on macOS and Windows, a GitHub Desktop on Linux whose bundled old git is not linked, an interrupted `git build` copy, `auto-update: on` with an
-unknown interval, an update record that cannot be read, a last check that `failed`, an `update job:` line (no recent check, or its age cannot be judged), and a SmartGit settings directory that cannot be judged,
+unknown interval, an update record that cannot be read, a last check that `failed` or was `skipped` for a signature reason (`bad-signature`, `bad-signing-key`, `no-signing-key`, `no-ssh-keygen`), an `update job:` line (no recent check, or its age cannot be judged), and a SmartGit settings directory that cannot be judged,
 whose git version could not be read, or that is not scanned while no SmartGit installation is found (as `doctor` grades them). The exit status is 1
 exactly when a PROBLEM line was printed (`STATUS_PROBLEMS` counts them in `status_line`); a not-installed machine prints one `installed:` PROBLEM
 line, the `git:` section and the summary. `last check` shows the recorded reason and detail of a skip or a failure, for example
@@ -583,8 +583,8 @@ Besides the `MISMATCH` and `MISSING` lines above, `status` reports whether commi
   in the default place gets one information line recommending the latest release. [doctor.md](doctor.md) grades the same states.
 - **A share of another version.** When a library this CLI lists is missing from a share whose own `VERSION` differs from the CLI's (an older install checked by a newer CLI, before `install` ran), `status` prints one line, `hook libraries: MISMATCH (the installed hook is git-secret-guard <installed>, this CLI is <cli version>; run git-secret-guard install)`, and exits 1. It does not say the hook blocks commits: the installed hook loads its own list (`test_status_names_the_version_difference_when_the_installed_share_lacks_a_library`).
 - **A damaged share directory.** The line `hook libraries: <n> files present and readable` is printed on every installed run. A file the hook
-  sources or runs from `<share>/lib` that is missing, unreadable, or not a regular file (`common.sh`, `extract.sh`, `exempt.sh`, `report.sh`,
-  `proc.sh`, `message.sh`, `extract.awk`, `run-scanner.sh`, `scanners/trufflehog.sh`, `scanners/betterleaks.sh`, `betterleaks-rule.toml`) gets one
+  sources, runs or reads from `<share>/lib` that is missing, unreadable, or not a regular file (`core/common.sh` and every entry of the two lists named
+  below, for example `scan/extract.sh`, `scan/extract.awk`, `scan/scanners/trufflehog.sh`, `scan/betterleaks-rule.toml` and the libraries and assets of the LLM step) gets one
   `hook libraries: MISMATCH (cannot read <path>: <reason>; the hook blocks every commit: nothing is scanned)` line each and exit 1, with the reason
   `missing` for an absent path and `not a readable file` for a file without read permission, a directory or a dangling link. The names come
   from the same lists the hook loads from (`GSG_HOOK_LIBS`, `GSG_HOOK_FILES` in `lib/core/common.sh`). A readable file is enough: `status` never
@@ -593,7 +593,8 @@ Besides the `MISMATCH` and `MISSING` lines above, `status` reports whether commi
   is unset or empty; ...)` and exits 1, through the same `hook_libs_listed` (`lib/core/common.sh`). `status` reads the lists from the `common.sh` of
   the CLI that runs: the installed `<share>/bin/git-secret-guard` reads the share's, so it sees this damage; a checkout CLI reads the checkout's
   own and cannot (the file checks above still look at the share).
-  **`common.sh` and `exempt.sh` are the exception for the installed CLI.** It sources both itself at startup, so with either missing or
+  **Six startup files are the exception for the installed CLI:** `core/common.sh`, `scan/exempt.sh`, `core/llm-cli/registry.sh`,
+  `core/llm-cli/claude.sh`, `core/llm-locate.sh` and `core/llm-settings.sh`. It sources them itself at startup, so with one missing or
   unreadable it never reaches `status`: bash prints its own error, `<start path>: line <n>: <share>/lib/scan/exempt.sh: No such file or
   directory` (`Permission denied` when unreadable), where `<start path>` is the path the CLI was started from (by name: `~/.local/bin/git-secret-guard`;
   `<share>/bin/git-secret-guard` only when the share copy is run directly), nothing goes to stdout, and the exit status is 1; there is no `hook libraries` line. The file
@@ -682,7 +683,7 @@ repository, so only an absolute value gives a reliable answer.
   names in `GSG_HOOK_FILES`; `status_hook_files` walks those same arrays, so there is no second list. The hook's own `for` loop took its list from
   the array, pinned by `test_the_hook_loads_exactly_the_libraries_in_the_shared_list` (each listed library moved away in turn makes the real
   commit say `cannot load <path>`; every library not listed moved away at once does not) and `test_the_hook_blocks_when_a_file_it_reads_is_missing`
-  (the five files). `test_status_exits_1_and_names_each_file_the_hook_reads_when_it_is_missing` moves every file of the same lists away in one
+  (every file of `GSG_HOOK_FILES`). `test_status_exits_1_and_names_each_file_the_hook_reads_when_it_is_missing` moves every file of the same lists away in one
   `status` run and expects one line per file; `test_status_flags_an_unreadable_file_a_directory_and_a_dangling_link_in_place_of_a_library`
   (skipped as root and on Windows) covers the other shapes. A new library the hook sources must be added to the
   array or the first test fails. `test_the_hook_blocks_on_its_own_when_the_library_list_is_empty_or_unset` pins the hook's own block for a list that

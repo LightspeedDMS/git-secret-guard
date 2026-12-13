@@ -278,7 +278,7 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 ## A hand-edited LLM check settings file read while it is being written
 
-- **What.** The reader takes one bounded snapshot of `llm-scan` (at most 13,064 bytes, counted as bytes, one open) and validates and parses that snapshot. A NUL byte,
+- **What.** The reader takes one bounded snapshot of `llm-scan` (at most 13,065 bytes, counted as bytes, one open) and validates and parses that snapshot. A NUL byte,
   a size at the bound or an unreadable file is reported as unclear. Our own saves rename a finished temp file over it, so only an editor writing the file in place can
   be caught half-written: the snapshot then holds a prefix of the new text.
 - **Why rare.** It needs an in-place hand edit that overlaps a commit by milliseconds.

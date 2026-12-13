@@ -3,7 +3,8 @@
 The locator and runner share the prompt, payload, answer checker and commit policy. Add two adapter files and one
 line in [the `GSG_LLM_CLIS` registry](../lib/core/llm-cli/registry.sh). The first entry is the default. Add arms to the
 plain `case` dispatch in `llm_locate_describe` and `llm_run_call`. Load discovery in [the CLI entry point](../bin/git-secret-guard)
-and add both files to `GSG_HOOK_LIBS` in [`lib/core/common.sh`](../lib/core/common.sh).
+and add both files to `GSG_HOOK_LIBS` in [`lib/core/common.sh`](../lib/core/common.sh), and the execution file to the
+library list of `audit_scan_load` in [`lib/audit/scan.sh`](../lib/audit/scan.sh).
 
 1. **Discovery** goes in `lib/core/llm-cli/<name>.sh`. Define `llm_cli_<name>_describe` to set `LLM_CLI_DISPLAY`,
    `LLM_CLI_NAMES` in lookup order and `LLM_CLI_KNOWN_DIRS` for the platform, using `GSG_UNAME_S`. The function is data

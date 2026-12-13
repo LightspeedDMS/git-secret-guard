@@ -4,7 +4,9 @@ False positives are recorded **in the repository**, so everyone who clones it ge
 is versioned and reviewable. All the in-repo exemption files are read
 **from HEAD**, never from the index or the work tree: a commit cannot exempt itself, and the first commit that an
 exemption covers is the one after it was committed. The one exception: `git commit --amend` of the commit that added an
-exemption is covered by it, because HEAD already holds it (the `git commit --amend` row below).
+exemption is covered by it, because HEAD already holds it (the `git commit --amend` row below). `git-secret-guard scan`
+applies the same HEAD exemptions to every commit and to the uncommitted work, and lists what they hide
+([audit.md](audit.md#exemptions-and-suppressed-entries)).
 
 Every message quoted on this page is printed with a leading `git-secret-guard: `, left out here unless shown.
 

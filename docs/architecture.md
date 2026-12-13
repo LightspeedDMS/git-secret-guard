@@ -11,13 +11,13 @@ takes the place of the default shown.
 
 | Part | Where | What it is |
 |---|---|---|
-| Checkout | the clone `install` ran from; `~/.local/src/git-secret-guard` when [the one-line install](install.md#the-one-line-install) (`bootstrap/`) made it | the source. Install copies from it; auto-update follows its released tags ([install.md](auto-update.md#auto-update---auto-update-and-update)) |
+| Checkout | the clone `install` ran from; `~/.local/src/git-secret-guard` when [the one-line install](install.md#the-one-line-install) (`bootstrap/`) made it | the source. Install copies from it; auto-update follows its released tags ([auto-update.md](auto-update.md#auto-update---auto-update-and-update)) |
 | Share copy | `${XDG_DATA_HOME:-~/.local/share}/git-secret-guard/` | `hooks/`, `lib/`, `bin/`, `tools.lock`, `VERSION` and the generated `settings`: what git and the installed CLI run. An install builds it complete and swaps it in, except a run from the installed copy on Windows or WSL 1, which rewrites only `settings` and the Windows `jq` wrapper ([install.md](install.md#what-install-does)) |
 | `settings` | `<share>/settings` | absolute tool paths, pinned versions, the scan timeout, `BASH_BIN`, the hash of our rule file; the hook sources it ([scan.md](scan.md#the-settings-file)) |
 | Global git config | `git config --global` | `hook.git-secret-guard.event` (`pre-commit`, `commit-msg`) and `hook.git-secret-guard.command`, which checks the recorded bash and `exec`s it with the installed hook |
 | Tools | `~/.local/bin/` | `trufflehog` and `betterleaks` (`.exe` on Windows, where a missing `jq` is downloaded too), kept when one reports the pinned version, else downloaded and checked against the SHA-256 of `tools.lock` ([install.md](install.md#pinned-tools-toolslock)) |
 | CLI | `~/.local/bin/git-secret-guard` | a link to `<share>/bin/git-secret-guard` (a wrapper and a `.cmd` on Windows); install puts the folder on `PATH` on macOS and Windows |
-| State dir | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/` | among them `state` (what install did, read by `status` and `uninstall`), `findings` (doctor's record), `update` (the last auto-update decision), `reenabled` (what the last install turned back on or could not, read by `status` and `doctor`), `allowed_signers` (the recorded release keys) and `release` (whether the installed release was verified, read by `status` and `doctor`), the locks, `update.log` (macOS, Windows), `update-task.cmd` (Windows) and `smartgit/` (SmartGit backups) |
+| State dir | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/` | among them `state` (what install did, read by `status` and `uninstall`), `findings` (doctor's record), `update` (the last auto-update decision), `reenabled` (what the last install turned back on or could not, read by `status` and `doctor`), `allowed_signers` (the recorded release keys) and `release` (whether the installed release was verified, read by `status` and `doctor`), `llm-scan` and `llm-scan.last` (the LLM check's settings and last outcome), `scan/` (the checkpoints and notice record of `scan`'s LLM pass), the locks, `update.log` (macOS, Windows), `update-task.cmd` (Windows) and `smartgit/` (SmartGit backups) |
 | Scheduled jobs | systemd user units, LaunchAgents, a Task Scheduler task | the weekly doctor (`--with-timer`) and the hourly update (`--auto-update`); only files with our marker line are rewritten or removed |
 
 ```mermaid
@@ -98,10 +98,10 @@ loads the CLI libraries listed in the script and dispatches. The commands:
 | `install` | platform, git, `core.hooksPath`, state, `tools.lock`, the checkout | in this order: the checks that can refuse (an accepted git upgrade runs among them), the hooks-dir backup, the state, tools, share tree, CLI link, global git config, `core.hooksPath` unset last of the hook changes; then the `PATH` change, the re-enable pass (disabled scanning turned back on, [install.md#what-install-does](install.md#what-install-does)), the timer, auto-update, SmartGit and Desktop steps ([install.md#maintainer-notes](install.md#maintainer-notes)) |
 | `status` | state, settings, share, global config, git's own hook listing, job files | nothing; exit 1 when not installed or on any `MISMATCH` or `MISSING` ([install.md#status-and-version](install.md#status-and-version)) |
 | `doctor` | the machine and every repository under the roots (default: home) | only its findings record ([doctor.md](doctor.md)) |
-| `update` | state, the recorded checkout | the owner's fetch and fast-forward, a tag export, a child `install`, the update record ([install.md](auto-update.md#what-one-run-does)) |
+| `update` | state, the recorded checkout | the owner's fetch and fast-forward, a tag export, a child `install`, the update record ([auto-update.md](auto-update.md#what-one-run-does)) |
 | `llm-scan` | the settings file `llm-scan` in the state dir (`status` and `doctor` read it and the outcome record `llm-scan.last`) | `enable`, `disable`, `timeout` and `cli` rewrite the settings file under a lock; `uninstall` removes `llm-scan` and `llm-scan.last` when each is a regular file, never a link (`lib/cli/llm_scan.sh`, [LLM controls](llm-scan.md#notice-and-controls)) |
-| `scan` | one repository: every commit of every ref, the index and the work tree; HEAD's exemptions; the settings | nothing of the repository (a private object dir and index copies); a private work dir it removes; the report on stdout, printed only after the worker unit (supervised like the hook, `lib/core/proc.sh`) ended without a signal ([audit.md](audit.md#maintainer-notes)) |
-| `uninstall` | state | after the update and findings locks: restores SmartGit and removes the Desktop link, restores `core.hooksPath` before it removes the hook config, then the timers, CLI link, `PATH` entry and share, puts back the originals install moved aside, removes the downloaded tools only with `--remove-tools`, and last the findings, update record and state ([install.md#uninstall](install.md#uninstall)) |
+| `scan` | one repository: every commit of every ref, the index and the work tree; HEAD's exemptions; the settings | nothing of the repository (a private object dir and index copies); a private work dir it removes; the LLM pass's checkpoint and notice record in `<state dir>/scan/` ([audit.md](audit.md#checkpoint-and-resume)); the report on stdout, printed only after the worker unit (supervised like the hook, `lib/core/proc.sh`) ended without a signal ([audit.md](audit.md#maintainer-notes)) |
+| `uninstall` | state | after the update and findings locks: restores SmartGit and removes the Desktop link, restores `core.hooksPath` before it removes the hook config, then the timers, CLI link, `PATH` entry and share, puts back the originals install moved aside, removes the downloaded tools only with `--remove-tools`, and last the findings, the update and release records, the LLM check's files, the `scan/` folder and the state ([install.md#uninstall](install.md#uninstall)) |
 
 `status` and `doctor` judge the hook with the same probe: one `git hook list` per event in a bare repository written by hand, so
 the verdict is git's own ([install.md#maintainer-notes](install.md#maintainer-notes)). `restore-system-git`, `restore-smartgit` and
@@ -114,8 +114,8 @@ One folder per context, no file directly in `lib/`. Each README says what belong
 | Folder | Holds | Loaded by |
 |---|---|---|
 | [core](../lib/core/README.md) | constants, settings loader, hook file lists, process groups, state record, message check | hook and CLI; sources nothing outside `lib/core/` |
-| [scan](../lib/scan/README.md) | extraction, exemptions, report, scanner runner and adapters, our rule file | hook; the CLI loads `exempt.sh` for doctor, and `extract.sh` and the adapters for `scan` |
-| [audit](../lib/audit/README.md) | `scan`: the walk over every commit and the work tree, the exemption variants, value recovery, the report and the value mask | CLI |
+| [scan](../lib/scan/README.md) | extraction, exemptions, report, scanner runner and adapters, our rule file | hook; the CLI loads `exempt.sh` for doctor, and `extract.sh`, the adapters and the LLM step's libraries for `scan` |
+| [audit](../lib/audit/README.md) | `scan`: the walk over every commit and the work tree, the exemption variants, value recovery, the LLM pass, the report and the value mask | CLI |
 | [install](../lib/install/README.md) | install, uninstall, tools, `core.hooksPath`, CLI on `PATH` | CLI |
 | [inspect](../lib/inspect/README.md) | `status`, `doctor` and its findings record | CLI |
 | [autoupdate](../lib/autoupdate/README.md) | the update cycle, the doctor and update timers | CLI |
@@ -144,7 +144,8 @@ library goes there and nowhere else. `tests/project/test_quality.sh` enforces th
   live ([scan.md#limits](scan.md#limits)).
 - **Pinned files.** A downloaded scanner is checked by SHA-256 against `tools.lock`, our rule file against `BETTERLEAKS_RULE_SHA256`
   ([install.md#what-install-does](install.md#what-install-does)).
-- **No value is printed**: findings name the scanner, rule, file and line ([scan.md#how-it-works](scan.md#how-it-works)).
+- **No value is printed**: findings name the scanner, rule, file and line ([scan.md#how-it-works](scan.md#how-it-works));
+  `scan` shows each value masked ([audit.md#the-value-mask](audit.md#the-value-mask)).
 - **Auto-update trusts the checkout's owner and whoever can push a release tag** ([auto-update.md#trust](auto-update.md#trust)).
   A change to the keys or the code that checks a tag is confirmed by a maintainer, never by an agent's judgment
   ([maintainers.md#review-a-release-trust-change](maintainers.md#review-a-release-trust-change)).
@@ -155,7 +156,7 @@ library goes there and nowhere else. `tests/project/test_quality.sh` enforces th
   `origin` (tags never forced) and fast-forwards to the newest valid tag, never past it; every user, owner or follower, exports
   that tag with `git archive` and runs its `install` as a child with no flags. The result is `updated` only when the installed
   `VERSION` is the tag's; a doubtful case is a recorded skip. Behaviour:
-  [install.md](auto-update.md#auto-update---auto-update-and-update); internals:
+  [auto-update.md](auto-update.md#auto-update---auto-update-and-update); internals:
   [autoupdate-maintainer.md](autoupdate-maintainer.md#maintainer-notes-auto-update).
 - **Coverage.** `doctor` (by hand or the weekly timer) writes the findings record; each commit's reminder re-checks it
   ([doctor.md#the-findings-record-and---recheck](doctor.md#the-findings-record-and---recheck)).

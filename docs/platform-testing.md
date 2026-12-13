@@ -153,7 +153,8 @@ The gitup tests that build the signed stand-in (a certificate with a key) skip w
 - **awk.** Ubuntu's default `awk` is **mawk**, RHEL's is **gawk**. The awk programs the portability test runs (`lib/scan/extract.awk`, the inline programs in
   `lib/scan/extract.sh`, `lib/install/install.sh`, `lib/scan/report.sh` and `lib/core/message.sh`, and `tests/comment-rules.awk`, `tests/coverage.awk`) are portable: they give
   identical results under both, so there is **no gawk dependency** there. The other inline programs (`lib/scan/scanners/betterleaks.sh`,
-  `lib/integrations/smartgit/smartgit.sh`, `lib/gitup/gitup_apt.sh`, `gitup_source.sh`, `gitup_takeover.sh`) are not run by it. `tests/scan/test_awk_portability.sh` runs the programs it covers under each interpreter that is
+  `lib/integrations/smartgit/smartgit.sh`, `lib/gitup/gitup_apt.sh`, `gitup_source.sh`, `gitup_takeover.sh`, `lib/scan/llm-verdict.sh`, the short
+  filters in `lib/scan/llm-payload.sh`, `lib/install/install_release_key.sh`, `lib/audit/policy.sh` and `lib/audit/llm_payload.sh`) are not run by it. `tests/scan/test_awk_portability.sh` runs the programs it covers under each interpreter that is
   installed and compares mawk with gawk when both are (the platform test installs both; on a machine with one of them the other tests skip with
   a reason). The corpus includes odd file names, `++`/`--`/`@@` lookalike lines, a 25000-line file, a 200000-character line, backslashes,
   malformed diffs, and numeric edge cases (9 against 10, a 3 GB file against a 2 GiB bound). Separate cases run payload mode in
@@ -190,7 +191,7 @@ written. It pulls the image when it is absent and runs it with `--rm --init`. Th
   - The NAMES of its variables (read NUL-safely from `/proc/1/environ` and from the shell, never a value) must all be on an allow-list
     (`PATH HOME HOSTNAME container PWD SHLVL _ OLDPWD`). `/src` must be read-only, `/run/secrets` empty (a count, never a name), and there must be no
     `~/.ssh`, `~/.gitconfig` or `.git`.
-  - Every mount point (field 5 of `/proc/self/mountinfo`) must be on an **exact list of mount points**: the 33 of an unmodified rootless podman 5
+  - Every mount point (field 5 of `/proc/self/mountinfo`) must be on an **exact list of mount points**: the 34 of an unmodified rootless podman 5
     container under this launcher, plus three masked files that other kernels add (`/proc/latency_stats`, `/proc/sched_debug`,
     `/proc/timer_stats`; their names come from the podman 5.6.0 binary and their fstype is by analogy, not probed here) and the masked directory
     `/sys/devices/virtual/powercap` (`tmpfs`, present on hosts with a powercap driver such as RAPL on physical Intel/AMD machines; absent on
@@ -232,8 +233,9 @@ written. It pulls the image when it is absent and runs it with `--rm --init`. Th
   needed. The container also fails its check when `/run/secrets` holds any entry (it counts them and never prints a name).
 - The only mount is a **fresh copy of the checkout**, made when the script starts, read-only at `/src` (`:ro,Z`); the container copies it to the
   test user's home. The copy holds exactly the files `git ls-files -co --exclude-standard` lists (tracked files plus untracked files that are not
-  ignored, so no `.git`), except a top-level file or directory whose name starts with `.gsg-release-` (a directory with everything under it), plus the launcher's release tar (below). Note that **untracked files that are not ignored are copied**, whatever they hold. The project `.gitignore` lists exactly
-  the scratch paths of the knowledge-base standard, `.tmp/`, `.analysis/` and `reports/troubleshooting/`, plus `.env*`, so those stay out
+  ignored, so no `.git`), except a top-level file or directory whose name starts with `.gsg-release-` (a directory with everything under it), plus the launcher's release tar (below). Note that **untracked files that are not ignored are copied**, whatever they hold. The project `.gitignore` lists
+  the scratch paths of the knowledge-base standard, `.tmp/`, `.analysis/` and `reports/troubleshooting/`, plus `.env*` (and the local files of
+  two developer tools, `.code-indexer/`, `.code-indexer-override.yaml` and `.ssh-mcp-server.port`), so those stay out
   (pinned by `test_the_project_gitignore_keeps_scratch_and_secret_paths_out_of_the_container_copy`). `reports/bugs/` (the bug tracker when
   there is no remote) and `reports/reviews/` are **not** ignored: they are committable, and while untracked they are copied. A secret file of
   another name that sits untracked in your checkout is copied unless you ignore it. Look at the `copy-file:` list that
@@ -251,8 +253,8 @@ written. It pulls the image when it is absent and runs it with `--rm --init`. Th
     and `test_signed_update.sh` fails in the container: no skip. The launcher does not stop on purpose: a run of other suite files does not
     need the tag, and the missing tag still shows as that test's failure, never as a pass. The dry run prints `copy-release: .gsg-release-v1.5.1.tar commit <id>` or
     `copy-release: none`.
-    The prepare phase installs `openssh-client`: without `ssh-keygen` the 23 tests of `test_signed_update.sh` that need it skip in the container (the v1.5.1 one among them) (a real run
-    showed all 23 skipped before it was added).
+    The prepare phase installs `openssh-client`: without `ssh-keygen` the 21 tests of `test_signed_update.sh` that need it skip in the container (the v1.5.1 one among them; only the two
+    tag-pattern tests run). A real run showed all of them skipped before it was added (23 then; two were later folded into other tests).
 - The cleanup `podman rm -f` runs under `timeout` (60 seconds), so a hung podman cannot keep the script from exiting.
 - **The time limit fires.** Bash is PID 1 in the container and has no `TERM` trap, so the signal podman forwards used to be dropped. `podman run --init`
   puts an init process in front, and the outer call is `timeout --foreground -k 60 <limit>`; a 20 second cap ended a run at 21 seconds in the check.
@@ -382,11 +384,11 @@ the step refuses ([install.md](install.md#what-install-does)). Where each scenar
 | A TERM leaves no check folder (takeover, GitHub Desktop) | `test_gitup_takeover::test_a_term_during_the_probe_commit_rolls_back_and_leaves_no_check_folder`, `test_desktop_git_install` | `suite (head)` |
 | The container check of a `--noexec-tmp` run | `test_platform_noexec` (wrong flags, fstype, duplicate, missing `/tmp`) | `suite (head)` |
 
-- **The noexec folder of a unit test** comes from `noexec_dir_or_skip` in `tests/support/noexec.sh`, in this order:
+- **The noexec folder of a unit test** comes from `noexec_dir_or_skip` in `tests/support/noexec.sh`. On Windows it is always a sandbox
+  folder with `icacls <dir> /deny *S-1-1-0:(OI)(X)` (`GSG_TEST_NOEXEC_DIR` is not read there). Elsewhere, in this order:
   1. `GSG_TEST_NOEXEC_DIR`, a folder on a noexec mount. The Linux suite action mounts a tmpfs at `/mnt/gsg-noexec` and sets it.
   2. On Linux, the first writable, sticky mount marked `noexec` in `/proc/self/mountinfo` (`/run/lock` on systemd hosts), never `/tmp`
      or one below it: the tests put the state dir there, and install never runs from a state dir inside `/tmp`.
-  3. On Windows, a sandbox folder with `icacls <dir> /deny *S-1-1-0:(OI)(X)`.
 
   Otherwise the test skips with the reason. A folder that still runs a copied `true` (`whoami.exe` on Windows) fails the test when it came from
   `GSG_TEST_NOEXEC_DIR`, and skips it otherwise, so a CI mount gone wrong never passes as covered.
@@ -413,7 +415,7 @@ GSG_TEST_NOEXEC_DIR=/mnt/gsg-noexec tests/run.sh FILE
 `.github/workflows/platforms.yml` runs what no unit test can: real containers, a real VM and real Windows installs, on disposable GitHub-hosted runners. It is not a pull request check
 and not part of `tests.yml`. It runs only by `workflow_dispatch`.
 
-- **Starting it.** By hand only: `gh workflow run platforms.yml --ref BRANCH` runs every job (about 45 minutes, the Rocky source builds and the three suites dominate). There is no push, pull request or schedule
+- **Starting it.** By hand only: `gh workflow run platforms.yml --ref BRANCH` runs every job (about 45 minutes, the Rocky source builds and the three suites dominate); `-f only=unit` runs only the `facts` job and `platform-unit` (the launcher and module unit tests), a quick check while iterating. There is no push, pull request or schedule
   trigger on purpose: a run costs hours of hosted runners and its answer changes only when the product or a pinned image does; run it before a release and when `lib/gitup/gitup*.sh`, the platform scripts or a pin change.
   A branch can iterate with a temporary `push:` trigger, which must not be merged. Third-party actions are pinned by full SHA. The concurrency group names the commit.
   Job logs are readable through the API only when the whole run has ended; every job uploads its log as an artifact (`gh run download RUN -n NAME`).

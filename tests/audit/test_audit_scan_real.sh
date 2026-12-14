@@ -249,11 +249,22 @@ test_a_shallow_sha256_clone_with_grafts_lfs_an_invalid_ignore_file_and_a_missing
     assert_contains "$OUT" "first: boundary $(gitx rev-parse HEAD~1)" "labelled boundary"
     assert_contains "$OUT" "the scan is incomplete (exit 3)" "incomplete"
     no_leak "$(fake_github_token)"
+    # ^ perf the SARIF proof with real scanners rescans this repository, the cheapest one with findings and gaps; see doc:docs/audit.md#sarif---format-sarif
+    scan_cli --format sarif "$REPO"
+    assert_rc 3 "sarif: the same exit status"
+    no_leak "$(fake_github_token)"
+    sarif_shape
+    assert_eq "$(json_of '.runs[0] | .tool.driver.version, .invocations[0].executionSuccessful, ([.invocations[0].toolExecutionNotifications[].message.text | split(":")[0]] | unique | join(",")),
+        (.results[] | "\(.ruleId) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine) \(.properties.first.label) \(.message.text)")' | sort)" \
+        "$(printf '%s\n' "$(<"$GSG_PROJECT/VERSION")" false "engine betterleaks did not run or did not finish,gap exemptions,gap grafts,gap lfs,gap shallow" \
+            "trufflehog/Github b.txt:1 boundary trufflehog Github: value $MASKED_TOKEN" "trufflehog/Github data/here.bin:1 first trufflehog Github: value $MASKED_TOKEN" | sort)" \
+        "sarif: the version, a failed run with one notification per gap and engine, each finding at its path and line with its masked value"
 }
 
 test_usage_errors_exit_2() {
     scan_cli --format xml
     assert_rc 2 "an unknown format"
+    assert_contains "$ERR" "--format is text, json or sarif" "names the formats"
     scan_cli "$SANDBOX/no-such-dir"
     assert_rc 2 "a missing directory"
     scan_cli a b

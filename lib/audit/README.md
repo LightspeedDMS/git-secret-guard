@@ -5,7 +5,8 @@ that reruns the CLI as a worker unit through `lib/core/proc.sh` and prints its r
 steps), `walk.sh` (every commit of every ref plus the staged and work-tree snapshots, extracted into one scan tree, and the gaps:
 shallow, grafts, LFS), `policy.sh` (HEAD's exemptions, the excluded paths and the two scan variants with and without them),
 `engines.sh` (one run of each scanner adapter over a variant, the values recovered from their results), `report.sh` (grouping by
-value and place, the suppressing entry, the text and the versioned JSON) and `mask.sh` (the one value mask). The LLM pass
+value and place, the suppressing entry, the text and the versioned JSON), `sarif.sh` (the SARIF 2.1.0 log, a jq rewrite of that
+JSON document) and `mask.sh` (the one value mask). The LLM pass
 ([docs/audit.md](../../docs/audit.md#the-llm-pass)): `llm.sh` (switches, notice, build, dry-run estimate, merge, gaps), `llm_payload.sh`
 (what is withheld, the `:message` section), `llm_dispatch.sh` (chunk key, checkpoint, parallel calls, the cause of every chunk not
 checked) and `llm-notice.md` (the text of its first-run notice).
@@ -17,4 +18,4 @@ checked) and `llm-notice.md` (the text of its first-run notice).
   share therefore never stops `status` or `doctor` from reporting it.
 - **Never loaded by the hook.** Nothing in `lib/scan/` or `lib/core/` calls into this folder.
 - **Values:** in memory only; raw scanner results stay in the private work dir. Nothing derived from a value but its mask is printed
-  or written to the JSON ([maintainer notes](../../docs/audit.md#maintainer-notes)).
+  or written to the JSON or the SARIF ([maintainer notes](../../docs/audit.md#maintainer-notes)).

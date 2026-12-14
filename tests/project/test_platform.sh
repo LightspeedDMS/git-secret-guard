@@ -402,7 +402,7 @@ mountinfo_fixture() {
     done
 }
 
-# ^ external the 33 mount points and fstypes of an unmodified rootless podman 5 container under CONTAINERS_CONF
+# ^ external the 34 mount points and fstypes of an unmodified rootless podman 5 container under CONTAINERS_CONF
 # ^ see doc:docs/platform-testing.md#what-the-platform-run-enforces
 BASELINE_MOUNTS=(/=overlay /dev=tmpfs /dev/full=devtmpfs /dev/mqueue=mqueue /dev/null=devtmpfs /dev/pts=devpts /dev/random=devtmpfs /dev/shm=tmpfs /dev/tty=devtmpfs
     /dev/urandom=devtmpfs /dev/zero=devtmpfs /etc/hostname=tmpfs /etc/hosts=tmpfs /etc/resolv.conf=tmpfs /proc=proc /proc/acpi=tmpfs /proc/asound=proc /proc/bus=proc

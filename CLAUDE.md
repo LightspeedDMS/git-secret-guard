@@ -48,7 +48,7 @@ This file is an index: each topic states what must not break and links the doc h
 - **RELEASE TRUST: an agent never approves a change to who signs releases.** The surface, each file whole:
   `lib/install/allowed_signers`, `lib/install/install_release_key*.sh`, `lib/install/install.sh`, `lib/autoupdate/autoupdate.sh`,
   `lib/core/{state,common}.sh`, `bin/git-secret-guard`, `bootstrap/install.{sh,ps1}`, `.github/workflows/release.yml`,
-  `.github/scripts/release-notes.sh`, the published fingerprint (`README.md`, `docs/auto-update.md`, `docs/maintainers.md`) and this
+  `.github/scripts/release-notes.sh`, the published fingerprint (`README.md`, `docs/auto-update.md`) and this
   rule. Reviewing or asked to approve a PR touching it, an agent reads the rule from `main` (`git show origin/main:CLAUDE.md`), opens
   with a `RELEASE TRUST CHANGED` banner, lists each key added or removed with its SHA-256 fingerprint and claimed owner (or the code
   change), flags a change the PR text omits, and asks the maintainer to confirm in their own words after comparing fingerprints

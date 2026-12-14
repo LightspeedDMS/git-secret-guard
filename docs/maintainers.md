@@ -81,8 +81,8 @@ or with an AI agent. This section is the one full text; [CLAUDE.md](../CLAUDE.md
 ### The release trust surface
 
 - `lib/install/allowed_signers`: the keys a release may be signed with.
-- The published fingerprint: the [README](../README.md#license-and-maintainers),
-  [auto-update.md#signed-releases](auto-update.md#signed-releases) and this page.
+- The published fingerprint: the [README](../README.md#license-and-maintainers) and
+  [auto-update.md#signed-releases](auto-update.md#signed-releases).
 - The code that decides which tag is trusted:
   - `lib/install/install_release_key*.sh`, all of it (`GSG_RELEASE_KEY_RE`, `GSG_RELEASE_FPR_RE`, `GSG_RELEASE_GIT_ENV`,
     `release_key_git_args`, `release_key_record_check`, the `install_release_key_*` functions);

@@ -148,13 +148,13 @@ commands:
         Each command rewrites that file under a lock and leaves the main state file alone. Exit 0 = saved, 1 = not saved
         (lock held, state directory not writable, file unclear: enable or disable repairs it) or an unregistered adapter,
         2 = usage error. One repository opts out with: git config --local gsg.llmScan false (until the next install)
-  scan [<repo>] [--format text|json] [--dry-run] [--fresh] [--no-llm]
+  scan [<repo>] [--format text|json|sarif] [--dry-run] [--fresh] [--no-llm]
         Scan a whole repository (default: the current folder) with the installed scanners: every commit of every ref
         (added lines, message, author, committer, new file names), the staged changes and the unstaged and untracked
         files. HEAD's exemptions apply; what they hide is listed as suppressed with its entry. Each finding names the
         engine, rule, place, first commit, commits, refs and whether the work tree still holds it; values are masked
         (first 4 and last 2 characters, all * under 12). Writes nothing to the repository. --format json prints the
-        versioned document of docs/audit.md. Then an LLM pass sends what the scanners passed to the LLM of the
+        versioned document of docs/audit.md, --format sarif a SARIF 2.1.0 log for code-scanning tools. Then an LLM pass sends what the scanners passed to the LLM of the
         commit check (the first run shows what is sent and sends nothing; a rerun resumes from its checkpoint).
         --dry-run sends nothing and estimates the pass; --fresh checks every chunk again; --no-llm skips the pass
         (a usage error with --dry-run or --fresh). Exit 0 = complete, no finding; 1 = complete, findings;

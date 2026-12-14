@@ -65,7 +65,7 @@ plain `install`: [how](docs/auto-update.md#auto-update---auto-update-and-update)
 git commit ...                      # scanned automatically
 git-secret-guard status             # what is installed and what git resolves; exit 1 on any MISMATCH or MISSING
 git-secret-guard doctor             # which repositories and gits on this machine are not protected, and why
-git-secret-guard scan [<repo>]      # check a repository's whole history and uncommitted work
+git-secret-guard scan [<repo>]      # check a repository's whole history and uncommitted work (text, JSON or SARIF)
 git-secret-guard llm-scan disable   # turn off the LLM check (enable, disable, timeout, cli)
 git-secret-guard uninstall          # restore what was there before
 git-secret-guard help               # every command and flag, llm-scan's too

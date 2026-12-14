@@ -40,3 +40,19 @@ llm_on() {
     if [ "${1:-}" = notice ]; then rm -f -- "$LLM_STATE/scan/notice" || return 1; else printf '1\n' >"$LLM_STATE/scan/notice" || return 1; fi
     claude_standin_install
 }
+
+# ^ invariant asserts OUT holds every field the SARIF 2.1.0 schema requires (sarifLog, run, tool, rule, result, invocation, notification, suppression)
+# ^ invariant and no fingerprint key; each ruleIndex names its rule; a region starts at line 1 or later; see doc:docs/audit.md#sarif---format-sarif
+sarif_shape() {
+    local ok
+    # shellcheck disable=SC2016 # a jq program, $r is jq's
+    ok="$(printf '%s' "$OUT" | "$TEST_JQ" -c '.version == "2.1.0" and (.["$schema"] | type) == "string" and (.runs | length) == 1
+        and (.runs[0] | . as $r | (.tool.driver.name == "git-secret-guard") and all(.tool.driver.rules[]; (.id | type) == "string")
+            and all(.results[]; (.message.text | type) == "string" and $r.tool.driver.rules[.ruleIndex].id == .ruleId and (.locations | length) == 1)
+            and all(.results[].suppressions[]?; .kind == "external" and (.justification | type) == "string")
+            and all(.results[].locations[].physicalLocation.region? // empty; .startLine >= 1)
+            and (.invocations | length) == 1 and (.invocations[0].executionSuccessful | type) == "boolean"
+            and all(.invocations[0].toolExecutionNotifications[]; (.message.text | type) == "string"))
+        and ([.. | objects | keys[] | select(. == "fingerprints" or . == "partialFingerprints")] | length) == 0')"
+    assert_eq "$ok" true "the SARIF log has every field the 2.1.0 schema requires and no fingerprint"
+}

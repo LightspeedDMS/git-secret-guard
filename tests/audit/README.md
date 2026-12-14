@@ -12,7 +12,8 @@ unstaged and untracked changes, a `pw=` value on two adjacent lines, an AWS key 
 and a base64-encoded token: each file's whole section is withheld from the LLM), a commit hidden by a replace ref, every HEAD exemption kind and
 each inline marker alone and both in either order as suppressed entries, a fingerprint muting one line of two (JSON); a clean bare
 repository (text, exit 0); a shallow SHA-256 clone with grafts, Git LFS pointers, an invalid `.secret-scan-ignore` and betterleaks
-missing (text, exit 3). The usage errors and a repository without commits and with nothing to scan run no scanner, nor does the
+missing (text, exit 3, then the same repository again as SARIF: each finding at its path and line with its masked value, one
+notification per gap and for the missing engine, a failed run). The usage errors and a repository without commits and with nothing to scan run no scanner, nor does the
 sandbox share with `bin/` copied beside its `lib/` (a missing and an unreadable library are named, exit 3). Ctrl-C sent to the scan's
 group while the TruffleHog stand-in sleeps (`tests/stubs/`, `STUB_TF_INT_EXIT` makes it exit normally on SIGINT like the real one),
 after a TERM to the worker's pid alone that it must outlive while its child runs (the Windows stop sends one before `taskkill`),
@@ -27,10 +28,13 @@ during the pass (exit 130, nothing on stdout, no CLI left, the checkpoint kept) 
 one saved checkpoint line is removed and another gets a bad disposition (each a gap of its own unit, never a silent pass, the other
 units' findings kept; skipped on Windows like the other group Ctrl-C tests); the opt-out by
 a scan, the disable by a dry run and an estimate basis that cannot be read; an invalid then a valid HEAD `.sensitive-info-allow` and a
-finding in a commit message. `--no-llm` runs in every scan of `test_audit_scan_real.sh`. `llm_no_leak` checks that no forbidden value reached the CLI's stdin.
+finding in a commit message (the valid file's scan prints SARIF, a jq rewrite of the same JSON document: the message finding's
+commit and logical location, the allow entry as the suppression's justification, each LLM rule and result by its catalogue code
+and name only). `--no-llm` runs in every scan of `test_audit_scan_real.sh`. `llm_no_leak` checks that no forbidden value reached the CLI's stdin.
 
 - **Covers:** `lib/audit/` and the `scan` dispatch of `bin/git-secret-guard`.
-- **Helpers owned:** `audit_scan_helpers.sh` (`scan_share`, `scan_cli`, `llm_on`, `llm_no_leak`, `llm_ckpt_file`), loaded by both scan
+- **Helpers owned:** `audit_scan_helpers.sh` (`scan_share`, `scan_cli`, `llm_on`, `llm_no_leak`, `llm_ckpt_file`, `sarif_shape`: every
+  field the SARIF 2.1.0 schema requires and no fingerprint, checked with jq), loaded by both scan
   files. The files load `tests/support/lib.sh`; `test_audit_scan_real.sh` also loads `tests/support/real_helpers.sh`
   and `tests/support/lfs_fixture.sh` (both shared with `tests/scan/`) and skips without the pinned scanners; `test_audit_llm.sh`
   loads `tests/support/claude_standin.sh`.

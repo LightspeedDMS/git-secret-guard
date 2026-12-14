@@ -4,7 +4,7 @@
 # ^ invariant rc 0 = every library is loaded; rc 3 = the first missing or unreadable one is named on stderr, nothing was scanned
 audit_scan_load() {
     local lib
-    for lib in core/proc scan/extract scan/scanners/trufflehog scan/scanners/betterleaks audit/mask audit/walk audit/policy audit/engines audit/report \
+    for lib in core/proc scan/extract scan/scanners/trufflehog scan/scanners/betterleaks audit/mask audit/walk audit/policy audit/engines audit/report audit/sarif \
         scan/llm-allow scan/llm-payload scan/llm-verdict scan/llm-run scan/llm-cli/claude scan/llm-scan \
         audit/llm_payload audit/llm_dispatch audit/llm; do
         # shellcheck source=/dev/null
@@ -26,7 +26,7 @@ audit_scan_run() {
             --no-llm) no_llm=1 ;;
             --format)
                 if [ "$#" -lt 2 ]; then
-                    usage_error "scan: --format needs text or json"
+                    usage_error "scan: --format needs text, json or sarif"
                     return
                 fi
                 format="$2"
@@ -48,9 +48,9 @@ audit_scan_run() {
         shift
     done
     case "$format" in
-        text | json) ;;
+        text | json | sarif) ;;
         *)
-            usage_error "scan: --format is text or json, got [${format//[[:cntrl:]]/?}]"
+            usage_error "scan: --format is text, json or sarif, got [${format//[[:cntrl:]]/?}]"
             return
             ;;
     esac
@@ -179,6 +179,11 @@ audit_scan_body() {
     if [ "$format" = json ]; then
         if ! audit_report_json; then
             printf '%s: scan: the JSON report could not be written; the scan did not finish (exit 3)\n' "$GSG_NAME" >&2
+            return 3
+        fi
+    elif [ "$format" = sarif ]; then
+        if ! audit_report_sarif; then
+            printf '%s: scan: the SARIF report could not be written; the scan did not finish (exit 3)\n' "$GSG_NAME" >&2
             return 3
         fi
     elif ! audit_report_text; then

@@ -115,7 +115,7 @@ One folder per context, no file directly in `lib/`. Each README says what belong
 |---|---|---|
 | [core](../lib/core/README.md) | constants, settings loader, hook file lists, process groups, state record, message check | hook and CLI; sources nothing outside `lib/core/` |
 | [scan](../lib/scan/README.md) | extraction, exemptions, report, scanner runner and adapters, our rule file | hook; the CLI loads `exempt.sh` for doctor, and `extract.sh`, the adapters and the LLM step's libraries for `scan` |
-| [audit](../lib/audit/README.md) | `scan`: the walk over every commit and the work tree, the exemption variants, value recovery, the LLM pass, the report and the value mask | CLI |
+| [audit](../lib/audit/README.md) | `scan`: the walk over every commit and the work tree, the exemption variants, value recovery, the LLM pass, the report (text, JSON, SARIF) and the value mask | CLI |
 | [install](../lib/install/README.md) | install, uninstall, tools, `core.hooksPath`, CLI on `PATH` | CLI |
 | [inspect](../lib/inspect/README.md) | `status`, `doctor` and its findings record | CLI |
 | [autoupdate](../lib/autoupdate/README.md) | the update cycle, the doctor and update timers | CLI |

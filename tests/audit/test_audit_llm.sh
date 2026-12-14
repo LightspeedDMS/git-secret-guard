@@ -80,14 +80,29 @@ test_the_allow_file_at_head_names_a_bad_line_and_exports_each_llm_suppression() 
     printf '[allow]\nhost-name a.txt %s  # approved test host\n' "$host" >.sensitive-info-allow && gitx add .sensitive-info-allow && gitx commit -q --no-verify -m "fix allow" || return 1
     # ^ invariant a commit with no file change => its :message section is the stand-in's first citable + row; other chunks may cite a message too
     gitx commit -q --no-verify --allow-empty -m "pinged $name about it" && msg_commit="$(gitx rev-parse HEAD)" || return 1
-    scan_cli --format json "$REPO"
-    assert_contains "$(printf '%s' "$OUT" | "$TEST_JQ" -r '.findings[] | select(.engine == "llm" and .scope == "message") | .first.commit')" "$msg_commit" \
-        "a finding in a commit message is reported as that commit's message"
+    # ^ why SARIF, not JSON; the SARIF is a jq rewrite of the same report.json => one scan proves both (lib/audit/sarif.sh)
+    scan_cli --format sarif "$REPO"
     no_leak "$name"
-    assert_eq "$(printf '%s' "$OUT" | "$TEST_JQ" -r '.suppressed[] | select(.engine == "llm" and .path == "a.txt") | .suppressed_by | [.kind, .file, .line, .reason] | @tsv')" \
-        $'sensitive-info-allow\t.sensitive-info-allow\t2\tapproved test host' "the suppression is exported with its line and reason"
-    assert_empty "$(printf '%s' "$OUT" | "$TEST_JQ" -r '.findings[] | select(.engine == "llm" and .path == "a.txt") | .path')" "the allowed host is no finding"
     no_leak "$host"
+    sarif_shape
+    assert_contains "$(printf '%s' "$OUT" | "$TEST_JQ" -r '.runs[0].results[] | select((.ruleId | startswith("llm/")) and .properties.scope == "message") | .properties.first.commit')" "$msg_commit" \
+        "a finding in a commit message is reported as that commit's message"
+    assert_eq "$(printf '%s' "$OUT" | "$TEST_JQ" -r '.runs[0].results[] | select(.properties.scope == "message") | .locations[0] | [(.physicalLocation // "none"), .logicalLocations[0].name] | map(tostring) | join(" ")' | sort -u)" \
+        "none message" "sarif: a message finding has a logical location only"
+    assert_eq "$(printf '%s' "$OUT" | "$TEST_JQ" -r '.runs[0].results[] | select((.ruleId | startswith("llm/")) and .locations[0].physicalLocation.artifactLocation.uri == "a.txt") | .suppressions[]
+        | (.properties | [.kind, .file, .line, .reason] | @tsv), .kind + " " + .justification')" \
+        $'sensitive-info-allow\t.sensitive-info-allow\t2\tapproved test host\nexternal sensitive-info-allow .sensitive-info-allow:2: approved test host' \
+        "the suppression is exported with its line and reason, the allow entry as its justification"
+    assert_empty "$(printf '%s' "$OUT" | "$TEST_JQ" -r '.runs[0].results[] | select((.ruleId | startswith("llm/")) and .locations[0].physicalLocation.artifactLocation.uri == "a.txt" and .suppressions == null) | .ruleId')" \
+        "the allowed host is no finding"
+    local rules
+    cut -f1-3 -- "$GSG_PROJECT/lib/scan/llm-rules.tsv" >"$SANDBOX/catalogue.tsv" || return 1
+    rules="$(printf '%s' "$OUT" | "$TEST_JQ" -r '.runs[0].tool.driver.rules[] | select(.properties.engine == "llm") | [(.id | ltrimstr("llm/")), .properties.code, .name] | @tsv')"
+    assert_eq "$(printf '%s\n' "$rules" | grep -cxF -f "$SANDBOX/catalogue.tsv")" "$(printf '%s\n' "$rules" | grep -c .)" "sarif: each llm rule is a catalogue row (id, code, name)"
+    # shellcheck disable=SC2016 # a jq program, $r and $i are jq's
+    assert_eq "$(printf '%s' "$OUT" | "$TEST_JQ" -r '. as $r | [.runs[0].results[] | select(.ruleId | startswith("llm/"))
+        | .message.text == (.ruleIndex as $i | $r.runs[0].tool.driver.rules[$i] | "\(.name) (\(.properties.code)); the LLM pass shows no value")] | length > 1 and all')" \
+        true "sarif: each llm result's message is its catalogue name and code, never model text"
 }
 
 # ^ invariant prints the llm findings' sorted paths and the llm gaps in unit order of the JSON report in OUT

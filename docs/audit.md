@@ -10,6 +10,7 @@ the repository and prints no secret: each value is masked, and no LLM finding sh
 git-secret-guard scan                    # the repository of the current folder
 git-secret-guard scan path/to/repo       # another one
 git-secret-guard scan --format json      # the versioned JSON document below
+git-secret-guard scan --format sarif     # a SARIF 2.1.0 log for code-scanning tools
 git-secret-guard scan --dry-run          # what the LLM pass would send, and an estimate of its cost; nothing is sent
 git-secret-guard scan --no-llm           # the two scanners only
 git-secret-guard scan --fresh            # forget the LLM checkpoint and check every chunk again
@@ -24,12 +25,12 @@ command, not part of a commit: the hook never loads it.
 |---|---|
 | 0 | complete, no finding (suppressed entries may exist) |
 | 1 | complete, at least one finding |
-| 2 | usage error: an unknown option, a `--format` other than `text` or `json`, more than one repository, a path that is not a folder or not in a git repository, `--no-llm` with `--dry-run` or `--fresh` |
+| 2 | usage error: an unknown option, a `--format` other than `text`, `json` or `sarif`, more than one repository, a path that is not a folder or not in a git repository, `--no-llm` with `--dry-run` or `--fresh` |
 | 3 | incomplete: at least one gap (an LLM pass that did not run or did not check every chunk is one) or one engine that did not run or finish, or a step that failed (no install, no jq, no usable `setsid` outside Windows, an old git); findings that were found are still listed |
 | 130, 129, 143 | interrupted by Ctrl-C (SIGINT), a hang-up (SIGHUP) or SIGTERM: the scan stops at once, during the history walk or a scanner alike, no further scanner starts, nothing is printed on stdout (no partial report), and the private work dir is removed |
 
-Exit 3 outranks exit 1: a scan with findings and a gap exits 3, and the findings are in the output. The report, text or JSON, is
-printed only once every step has finished.
+Exit 3 outranks exit 1: a scan with findings and a gap exits 3, and the findings are in the output. The report, text, JSON or SARIF, is
+printed only once every step has finished, and the exit status is the same in all three.
 
 `--dry-run` prints the [estimate](#dry-run) and exits 0, or exits 3 with the reason on stderr when the LLM pass is switched off, HEAD's
 `.sensitive-info-allow` is invalid, the checkpoint cannot be read or the adapter's estimate basis cannot be read.
@@ -77,7 +78,7 @@ identity, and in a bare repository).
 
 ## The value mask
 
-Every value is shown masked, by one function (`audit_mask` in `lib/audit/mask.sh`), in the text and in the JSON alike:
+Every value is shown masked, by one function (`audit_mask` in `lib/audit/mask.sh`), in the text, the JSON and the SARIF alike:
 
 - A value of 12 characters or more shows its first 4 and last 2 characters, with one `*` per hidden character between them.
 - A value under 12 characters is all `*`, one per character.
@@ -85,7 +86,8 @@ Every value is shown masked, by one function (`audit_mask` in `lib/audit/mask.sh
 - A newline, tab or other control character in the shown part becomes `?`, so a value is always one line.
 - A file name that holds a flagged value is shown with that value masked, also where the same file is named as a `file` finding.
 
-No other byte derived from a value is printed or written to the JSON: no hash, no length beyond the number of `*`, no fingerprint.
+No other byte derived from a value is printed or written to the JSON or the SARIF: no hash, no length beyond the number of `*`, no
+fingerprint.
 
 ## JSON (`--format json`)
 
@@ -133,6 +135,29 @@ One document on stdout, indented by jq. Version 1:
 | `gaps[].kind`, `gaps[].text` | what was not scanned (below) |
 
 A later version may add fields; a field changes meaning or goes away only with a new `version`.
+
+## SARIF (`--format sarif`)
+
+One [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log on stdout with one run, for code-scanning
+tools (GitHub code scanning's `upload-sarif`, GitLab, Azure DevOps). jq builds it from the JSON document above, so it holds the same
+findings, masks and suppressed entries and nothing more. Nothing is uploaded.
+
+| SARIF | From the JSON document |
+|---|---|
+| `tool.driver.name`, `version` | `git-secret-guard` and the installed version |
+| `tool.driver.rules[]` | one per engine and rule with a result: `id` = `<engine>/<rule>` (`trufflehog/Github`, `betterleaks/github-pat`, `llm/host-name`); `name` = the rule, or for `llm` the catalogue name, with `properties.code` the catalogue code ([llm-scan.md](llm-scan.md)) |
+| `results[]` | one per `findings[]` entry, then one per `suppressed[]` entry; `ruleId`, `ruleIndex`, `level` `error` |
+| `results[].message.text` | `<engine> <rule>: value <masked value>`; for `llm` `<name> (<code>); the LLM pass shows no value` |
+| `results[].locations[0]` | `file`: `physicalLocation` with the path (relative to the repository root, each segment URI-encoded, flagged values masked) and `region.startLine`; `path`: the new file name and a `logicalLocations` entry `path`; `message`, `author`, `committer`: only a `logicalLocations` entry with that name |
+| `results[].properties` | `scope`, `line`, `first`, `commits`, `uncommitted`, `refs`, `in_worktree` as in the JSON; `code` and `name` for `llm` |
+| `results[].suppressions[]` | suppressed entries only: `kind` `external`, `justification` = `<kind> <file>:<line>: <reason>` of `suppressed_by` (file and line when known), and `suppressed_by` itself as `properties` |
+| `invocations[0].executionSuccessful` | `false` when the scan is incomplete (exit 3), `true` otherwise |
+| `invocations[0].toolExecutionNotifications[]` | `level` `error`, one per gap (`gap <kind>: <text>`) and one per error line of an engine that did not run or finish (`engine <name> did not run or did not finish: <line>`) |
+| `properties` of the run | `repository`, `status` and `coverage` |
+
+No `fingerprints` or `partialFingerprints` are written: a fingerprint would be derived from the value. A code-scanning tool then
+matches a result across runs by its rule and location. An upload to GitHub code scanning is a check a maintainer may run by hand; the
+tests check every field the SARIF 2.1.0 schema requires with jq.
 
 ## Exemptions and suppressed entries
 
@@ -274,7 +299,8 @@ ended, no further call; the chunks saved before stay in the checkpoint.
 
 - **Code:** `lib/audit/` ([README](../lib/audit/README.md)): `scan.sh` (command and order of steps), `walk.sh` (commits and the two
   uncommitted snapshots into one scan tree), `policy.sh` (HEAD exemptions and the two variants), `engines.sh` (the adapter runs and
-  value recovery), `report.sh` (grouping, text, JSON), `mask.sh` (the one mask). Tests: `tests/audit/` ([README](../tests/audit/README.md)).
+  value recovery), `report.sh` (grouping, text, JSON), `sarif.sh` (the SARIF log: one jq program over the JSON document that
+  `audit_report_json_write` leaves in the work dir, never a second copy of the grouping or the mask), `mask.sh` (the one mask). Tests: `tests/audit/` ([README](../tests/audit/README.md)).
   `bin/git-secret-guard` loads only `scan.sh` at start; `audit_scan_load` loads `extract.sh`, both adapters and the other files when
   `scan` runs, and names a missing or unreadable one (exit 3), so a damaged share never stops `status` or `doctor` from reporting it.
 - **The hook's code, unchanged:** extraction (`extract.sh`: `staged_diff`, `extract_added_lines`, `extract_lfs_objects`), the HEAD

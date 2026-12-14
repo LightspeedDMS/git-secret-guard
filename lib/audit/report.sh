@@ -295,6 +295,12 @@ _audit_json_group() {
 
 # ^ invariant prints the versioned JSON document of docs/audit.md, checked and indented by jq; rc 1 = a write failed or jq refused it
 audit_report_json() {
+    audit_report_json_write || return 1
+    "$JQ_BIN" . "$AUDIT_WORK/report.json" 2>/dev/null
+}
+
+# ^ invariant writes the JSON document, unchecked, to $AUDIT_WORK/report.json; rc 1 = the write failed; see lib/audit/sarif.sh, its other reader
+audit_report_json_write() {
     local g i engine errs findings="" suppressed="" gaps="" engines="" complete
     for g in "${!AUDIT_G_KIND[@]}"; do
         _audit_json_group "$g"
@@ -318,5 +324,5 @@ audit_report_json() {
     _audit_json_str "$AUDIT_REPO_SHOWN"
     printf '{"schema":"git-secret-guard-scan","version":1,"repository":%s,"status":"%s","coverage":{"commits":%s,"roots":%s,"work_tree":"%s"},"engines":[%s],"findings":[%s],"suppressed":[%s],"gaps":[%s]}\n' \
         "$REPLY" "$AUDIT_STATUS" "$AUDIT_COMMITS" "$AUDIT_ROOTS" "$AUDIT_WORKTREE" "$engines" "$findings" "$suppressed" "$gaps" >"$AUDIT_WORK/report.json" || return 1
-    "$JQ_BIN" . "$AUDIT_WORK/report.json" 2>/dev/null
+    return 0
 }

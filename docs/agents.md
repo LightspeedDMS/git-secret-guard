@@ -19,7 +19,7 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
 - Feature, fix, docs, test and CI pull requests never touch `VERSION`; a release is a separate pull request that changes only `VERSION`,
   its merge commit is tagged, and a tag is never moved: [CONTRIBUTING.md#versions](../CONTRIBUTING.md#versions).
 - **A tag is a deploy.** Auto-update moves every install that follows a checkout to the newest released tag within the hour
-  ([install.md](auto-update.md#auto-update---auto-update-and-update)). A tag goes only on a commit whose `main` CI is green.
+  ([auto-update.md](auto-update.md#auto-update---auto-update-and-update)). A tag goes only on a commit whose `main` CI is green.
 - **The steps:**
   1. Nothing meant for this release is still open: `gh pr list --state open`, `gh issue list --state open`.
   2. `main` CI is green on the commit you release: `gh run list --workflow tests.yml --branch main --event push --limit 3`. Every
@@ -62,7 +62,7 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
   That transition file lists the old **and** the new key, and the release that carries it is still signed with the **old**
   key: installs accept it with the key they recorded, then record both. The following release lists the new key only and
   is signed with it (step 3 checks it against the transition file). An install offline across them tries every newer release,
-  newest first, and installs the transition release first ([install.md](auto-update.md#signed-releases), Rotation). A release signed with the new key before
+  newest first, and installs the transition release first ([auto-update.md](auto-update.md#signed-releases), Rotation). A release signed with the new key before
   a transition release exists is refused by every existing install.
 
 ## Repository settings (maintainers)
@@ -73,7 +73,7 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
   request with all other checks green ("Expected — Waiting for status to be reported"). Read a blocked pull request's
   `mergeStateStatus` and the check names on its head commit before suspecting the code.
 - The tag ruleset `release tags v*` covers `refs/tags/v*`: creating, moving and deleting such a tag is blocked for everyone but the
-  maintainers' team it lets through (who still never move or delete one, step 7). It does not check signatures; installs do ([install.md](auto-update.md#signed-releases)).
+  maintainers' team it lets through (who still never move or delete one, step 7). It does not check signatures; installs do ([auto-update.md](auto-update.md#signed-releases)).
 - No `.github/CODEOWNERS` yet: it comes once the team `gsg-release-managers` has write access to the repository, and blocks a merge
   only if `main` then requires code-owner review ([maintainers.md#what-enforces-it](maintainers.md#what-enforces-it)).
 - CodeQL runs as GitHub's default setup for the language `actions` (the workflows); its language is set explicitly: enabled on an

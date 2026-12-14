@@ -2,7 +2,8 @@
 
 `hooks/secret-scan` is the scan; the installed copy is what git runs. This page covers what one commit runs and prints
 (the added lines, the commit message, the author and committer identities, the coverage reminder), the settings file the hook reads, what happens on Ctrl-C,
-how to run the tests, and the limits of the scan. Exemptions have their own page, [exemptions.md](exemptions.md).
+how to run the tests, and the limits of the scan. Exemptions have their own page, [exemptions.md](exemptions.md). The hook checks
+only new commits; `git-secret-guard scan`, which checks a repository's whole history and uncommitted work, is on [audit.md](audit.md).
 
 ## How it works
 
@@ -287,7 +288,9 @@ git-secret-guard: 2 coverage problems still open (doctor run 2026-11-03):
 The hook reads `<share>/settings` (`<share>` = two levels above the resolved script path), written by `install` (`install_write_settings`, with `printf %q`, because the hook sources it):
 absolute `TRUFFLEHOG_BIN`, `BETTERLEAKS_BIN`, `JQ_BIN`, `SETSID_BIN` (`TASKKILL_BIN` on Windows), `TIMEOUT_BIN`, the pinned `TRUFFLEHOG_VERSION` and
 `BETTERLEAKS_VERSION` (shown on the pass line only) and `SCAN_TIMEOUT_SECONDS`, `BASH_BIN` (every platform), `BETTERLEAKS_RULE_SHA256` (the SHA-256 of
-`lib/scan/betterleaks-rule.toml`, [Limits](#limits)), plus the macOS key `GNUBIN_DIR`
+`lib/scan/betterleaks-rule.toml`, [Limits](#limits)), `GSG_INSTALLED_GLOBAL_CONFIG` (the global config file install wrote, which
+doctor compares, [doctor.md](doctor.md#maintainer-notes)), `SSH_KEYGEN_BIN` when install found one (the release-tag check of `update`, `status` and
+`doctor`, [auto-update.md](auto-update.md#signed-releases)), plus the macOS key `GNUBIN_DIR`
 and the timer key `SYSTEMCTL_BIN`, `LAUNCHCTL_BIN` (macOS) or `SCHTASKS_BIN` (Windows) (see [install.md](install.md)). On Windows `JQ_BIN` is the
 wrapper `<share>/jq` that install writes, whose shebang is the recorded `BASH_BIN` (never `env bash`) and which runs the `jq` it found or installed with `-b`. `DOCTOR_TIMEOUT_SECONDS` is read when present
 (by `doctor`, see [doctor.md](doctor.md)) but install never writes it. A missing,

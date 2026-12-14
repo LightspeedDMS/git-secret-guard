@@ -89,7 +89,8 @@ commands:
         (the README has the project's). update installs only tags signed by the recorded key; a failed check is a skip.
   uninstall [--remove-tools] [--keep-system-git]
         Remove what install added and restore the recorded core.hooksPath (SmartGit and the Desktop link are
-        undone first). Says "nothing to do" and exits 0 when nothing is installed.
+        undone first), with the records in the state directory, the checkpoints of scan included. Says
+        "nothing to do" and exits 0 when nothing is installed.
         --remove-tools also removes the scanners that install itself downloaded.
         Stops, changing nothing, while a system git takeover is active or half done; --keep-system-git lets it
         finish and prints the undo by hand.
@@ -107,7 +108,8 @@ commands:
         when there is nothing of ours. uninstall does the same.
   status
         Show the installed version, hook command, the git in use, tool versions and the recorded core.hooksPath, in the
-        sections install, git, tools, clients and auto-update. Every line has a level: PROBLEM (exit 1), WARNING (look at
+        sections install, git, tools, clients, auto-update (ending with the release key and whether the installed
+        release was verified) and llm-scan. Every line has a level: PROBLEM (exit 1), WARNING (look at
         it, no effect on the exit status), ok or info. The last line is "summary: N problems, M warnings".
         Exit 0 only when installed, the global config matches, git runs the hook (git hook list pre-commit and commit-msg), the
         first git on PATH is >= 2.54 and no line says MISMATCH or MISSING (tools, hook libraries, a system git takeover,

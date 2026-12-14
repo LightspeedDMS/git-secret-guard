@@ -261,7 +261,8 @@ than 1000 commits, `DCO_MAX_COMMITS`, is refused rather than cut short).
      changed), or when your branch's log has no `SUMMARY` line. Without a base run (the head passed, or a push to the default
      branch) any failure counts. The head run also publishes the [bypass catalog](docs/bypass-detection-scenarios.md#automated-coverage) table.
    - `windows-suite` (not on a push to a feature branch): the whole suite through `tests\run.cmd`; `windows` (every run): a
-     clean-machine install, leak and uninstall check. Each job fails on any failure (no comparison with the base).
+     clean-machine install, leak and uninstall check; `windows-noexec-temp` (every run): the same install with execute denied on
+     `%TEMP%` (#101). Each job fails on any failure (no comparison with the base).
    - `macos-suite` (not on a push to a feature branch): the whole suite on a GitHub-hosted arm64 Mac with the pinned scanners,
      one test file per core; it fails on any failure, and unless every test in `tests/macos-only.list` (the tests that skip anywhere else) shows as PASS. Add a test that
      can only run on a Mac to that list (the `macos-list-complete` job fails when one is missing).
@@ -281,7 +282,7 @@ than 1000 commits, `DCO_MAX_COMMITS`, is refused rather than cut short).
 ## Versions
 
 The version is the one line of `VERSION` (`x.y.z`; `git-secret-guard version` prints it, `install` records it in the state file
-and `status` shows it). It follows [Semantic Versioning](https://semver.org/); while it is `0.y.z`:
+and `status` shows it). It follows [Semantic Versioning](https://semver.org/):
 
 - **Feature and fix pull requests leave `VERSION` alone**, so two of them worked on in parallel never conflict on it. Docs never repeat
   the current version either; a sample of output writes it `<x.y.z>`.
@@ -297,8 +298,8 @@ and `status` shows it). It follows [Semantic Versioning](https://semver.org/); w
   after it checks the tag, `VERSION` and that pull request. When it fails, fix the cause and run the workflow by hand for the tag; the tag is
   never moved: [docs/agents.md](docs/agents.md#releases).
 - **Docs, tests and CI only** keep the version: merged alone, they need no release. Tests read `VERSION`, never a literal.
-- **After the release pull request is merged** its merge commit on `main` gets the tag `v<VERSION>`, **signed** with the
-  project's SSH release key, and the tag is pushed. Installs check every release tag against that key, so an unsigned tag is installed by no one.
+- **After the release pull request is merged** its merge commit on `main` gets the tag `v<VERSION>`, **signed** with a
+  maintainer's SSH release key, and the tag is pushed. Installs check every release tag against the recorded release keys, so an unsigned tag is installed by no one.
   The key is unlocked into `ssh-agent` only (`ssh-add -t 600 <encrypted private key file>`), the tag signed through the agent
   (`git -c gpg.format=ssh -c user.signingkey=<public key file> tag -s v<VERSION> -m "v<VERSION>" <merge commit>`), and the agent
   emptied (`ssh-add -D`): the decrypted key never touches disk. Step by step, with the check before the push: [docs/agents.md](docs/agents.md#releases).

@@ -221,7 +221,7 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
 - **The record** (`autoupdate_record_write`): seven keys, a temp file `update-tmp.XXXXXX` beside it and a rename; the temp
   name is not `update.XXXXXX`, so no sweep can match the record itself. A run kept out by the lock writes its record without
   the lock; the rename makes two writers safe. The detail is cut at `GSG_UPDATE_DETAIL_MAX` (159) plus the cut mark, 160 in
-  all (`DETAIL_MAX` in `tests/autoupdate/test_autoupdate.sh`). `result=failed` with an empty reason is deliberate for failures the
+  all (`DETAIL_MAX` in `tests/autoupdate/autoupdate.sh`). `result=failed` with an empty reason is deliberate for failures the
   reason list has no word for. Under the lock `autoupdate_work_make` removes every `update-work.??????` (only the lock
   holder makes them) and a temp record older than a minute; `uninstall_update_record`, which also runs under the lock,
   removes the record, every `update-tmp.??????` file and every `update-work.??????` that is a real directory (never through

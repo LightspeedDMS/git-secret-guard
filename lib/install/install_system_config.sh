@@ -42,8 +42,15 @@ sys_cfg_is() {
 
 sys_target_identity() { REPLY="$(stat -c '%d:%i' -- "$1")"; }
 
-# ^ invariant REPLY = mode, owner, group and SELinux context of FILE
-sys_cfg_meta() { REPLY="$(stat -c '%a:%u:%g:%C' -- "$1" 2>/dev/null)"; }
+# ^ invariant REPLY = mode, owner, group and SELinux context of FILE; rc 1 = mode, owner or group unreadable
+# ^ why /sys/fs/selinux/enforce, not selinuxenabled; kernel state, no tool to trust => no SELinux active = the label reads as ?
+# ^ external stat %C prints ? and exits 1 on an unlabelled file; a label left by an earlier SELinux boot != git's new file => compared only with SELinux active
+sys_cfg_meta() {
+    local m c="?"
+    m="$(stat -c '%a:%u:%g' -- "$1" 2>/dev/null)" || return 1
+    if [ -e /sys/fs/selinux/enforce ]; then c="$(stat -c '%C' -- "$1" 2>/dev/null)" || c="?"; fi
+    REPLY="$m:$c"
+}
 
 # ^ invariant sys_cfg_step FILE STEP OURS PREVIOUS; one git config call, the managed values checked before and after, metadata kept; rc 1 = said
 sys_cfg_step() {

@@ -6,7 +6,8 @@ folder load: `doctor.sh`, `gitup.sh`, `gitup_macos.sh`, `gitup_windows.sh`, `pro
 `tests/install/`, `tests/autoupdate/`, `tests/bootstrap/` and `tests/inspect/`), `winpath.sh` (the recording PowerShell stand-in for the Windows
 user `Path`; for `tests/install/` and `tests/platform/`), `system.sh` (the `--system` test seam of #87: a protected sandbox copy of the
 tree, a machine root, a farm of links to the real tools and the tool fixtures (both built once per test file), all below an optional
-base folder of `sys_begin` (default `SANDBOX`), `gsgsys`, `gsgsys_umask`,
+base folder of `sys_begin` (default `SANDBOX`; it sets umask 022 for the test, so a contributor's 002 (Ubuntu's private groups) does not
+make the sandbox group-writable; `gsgsys_umask` tests other masks), `gsgsys`, `gsgsys_umask`,
 `sys_lib_bash` (one install or uninstall --system step in one shell, no CLI start), `sys_machine_untouched`, `sys_reset_machine`,
 `sys_cfg`, `sys_state_value` and the end markers `SYS_DONE` and `SYS_STOP_PLANNED`; for `tests/install/` and
 `tests/inspect/`) and `noexec.sh` (a folder where no program can run, for the noexec `TMPDIR` tests, and `noexec_left`, a checked count of

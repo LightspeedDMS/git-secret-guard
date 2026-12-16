@@ -26,6 +26,8 @@ sys_require_linux() { [ "$TEST_OS" = Linux ] || skip_test "--system is Linux onl
 sys_begin() {
     local t p cache="$SANDBOX/sys-cache" base="${1:-$SANDBOX}"
     sys_require_linux
+    # ^ why umask 022, not the caller's; a 002 umask (Ubuntu private groups) => each folder or file a test makes is refused as group-writable
+    umask 022 || return 1
     SYS_SRC="$base/src" SYS_ROOT="$base/machine" SYS_BIN="$base/sysbin" SYS_GITBIN="$base/gitbin"
     # shellcheck disable=SC2034 # SYS_OPT is read by tests/install/test_system_*.sh
     SYS_TARGET="$SYS_ROOT/etc/gitconfig" SYS_OPT="$SYS_ROOT/opt/git-secret-guard" SYS_VAR="$SYS_ROOT/var/lib/git-secret-guard"

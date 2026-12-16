@@ -86,5 +86,42 @@ test_a_hard_linked_git_is_accepted() {
     assert_contains "$ERR" "$SYS_STOP_PLANNED"
 }
 
+# ^ invariant stat on a kernel without SELinux (the GitHub Ubuntu runner, AppArmor) prints ? for %C and exits 1; the stand-in does the same
+test_a_machine_without_selinux_labels_installs_and_a_changed_mode_still_refuses() {
+    local real
+    sys_begin || return 1
+    real="$(readlink -- "$SYS_BIN/stat")" && rm -f -- "$SYS_BIN/stat" || return 1
+    # shellcheck disable=SC2016 # the stand-in expands its own arguments
+    printf '#!/usr/bin/bash\ncase "$*" in *%%C*) %q "${@//%%C/?}"; exit 1 ;; esac\nexec %q "$@"\n' "$real" "$real" >"$SYS_BIN/stat" || return 1
+    # shellcheck disable=SC2016 # the wrapper expands its own arguments
+    printf '#!/usr/bin/bash\n%q "$@" || exit\ncase "$*" in *--get*) ;; *) chmod 600 -- "$3" ;; esac\n' "$SYS_GITBIN/git" >"$SANDBOX/modegit" || return 1
+    chmod 755 -- "$SYS_BIN/stat" "$SANDBOX/modegit" && : >"$SANDBOX/meta.cfg" && chmod 644 -- "$SANDBOX/meta.cfg" || return 1
+    EXTRA_ENV=(GSG_SYSTEM_TEST_FAIL_AT=planned)
+    gsgsys install --system
+    assert_rc 1 "the run reaches the plan without a label to read"
+    assert_contains "$ERR" "$SYS_STOP_PLANNED"
+    # shellcheck disable=SC2016 # expanded by the child bash
+    sys_lib_bash 'PATH="$1:$PATH" SYS_GIT="$2" && sys_cfg_step "$3" command ours ""' "$SYS_BIN" "$SANDBOX/modegit" "$SANDBOX/meta.cfg"
+    assert_rc 1 "a git changing the mode still refuses"
+    assert_contains "$ERR" "Git did not preserve the mode, owner or label of $SANDBOX/meta.cfg in the step command"
+}
+
+# ^ why its own test, not a half of the one above; a skip_test there => the runner reports SKIPPED and hides its failures on Ubuntu
+# ^ coupled lib/install/install_system_config.sh:sys_cfg_git; it runs "$SYS_GIT" config --file FILE ... => $3 of the wrapper = FILE
+test_a_git_changing_the_selinux_label_still_refuses() {
+    local want=user_tmp_t
+    [ -e /sys/fs/selinux/enforce ] || skip_test "SELinux is not active on this kernel; sys_cfg_meta compares no label there"
+    sys_begin || return 1
+    : >"$SANDBOX/label.cfg" && chmod 644 -- "$SANDBOX/label.cfg" || return 1
+    if [[ $(stat -c %C -- "$SANDBOX/label.cfg") == *:user_tmp_t:* ]]; then want=user_home_t; fi
+    # shellcheck disable=SC2016 # the wrapper expands its own arguments
+    printf '#!/usr/bin/bash\n%q "$@" || exit\ncase "$*" in *--get*) ;; *) chcon -t %q -- "$3" ;; esac\n' "$SYS_GITBIN/git" "$want" >"$SANDBOX/labelgit" || return 1
+    chmod 755 -- "$SANDBOX/labelgit" || return 1
+    # shellcheck disable=SC2016 # expanded by the child bash
+    sys_lib_bash 'SYS_GIT="$1" && sys_cfg_step "$2" command ours ""' "$SANDBOX/labelgit" "$SANDBOX/label.cfg"
+    assert_rc 1 "a git changing the SELinux type to $want still refuses"
+    assert_contains "$ERR" "Git did not preserve the mode, owner or label of $SANDBOX/label.cfg in the step command"
+}
+
 
 run_file_tests

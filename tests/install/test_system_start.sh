@@ -105,6 +105,20 @@ test_an_acl_on_a_source_file_is_refused() {
     sys_machine_untouched "an ACL"
 }
 
+# ^ invariant a folder above the seam's sandbox belongs to the host running the tests; an ACL there (the GitHub runner's /home) refuses nothing
+test_an_acl_above_the_seam_sandbox_refuses_nothing() {
+    sys_require_linux
+    [ -x /usr/bin/setfacl ] || skip_test "no setfacl (the GitHub Ubuntu image ships the acl package)"
+    mkdir -p -- "$SANDBOX/acl/box" && chmod 755 -- "$SANDBOX/acl" "$SANDBOX/acl/box" || return 1
+    /usr/bin/setfacl -m "u:$(id -u):rx" "$SANDBOX/acl" 2>/dev/null || skip_test "this file system takes no ACL"
+    sys_begin "$SANDBOX/acl/box" || return 1
+    set_env GSG_SYSTEM_TEST_FAIL_AT=planned
+    gsgsys install --system
+    assert_rc 1 "the run reaches the plan below a folder with an ACL"
+    assert_contains "$ERR" "$SYS_STOP_PLANNED"
+    assert_not_contains "$ERR" "has an ACL" "no folder above the sandbox is judged"
+}
+
 test_an_unprotected_trusted_dir_is_dropped_with_a_note() {
     sys_begin || return 1
     mkdir -p -- "$SANDBOX/loose" && chmod 777 "$SANDBOX/loose" || return 1

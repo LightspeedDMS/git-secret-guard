@@ -20,16 +20,16 @@ SYS_STOP_PLANNED="git-secret-guard: TEST OVERRIDE: stopped after phase planned"
 # ^ invariant skips the test off Linux; called first by a test driving a Linux-only primitive (GNU ls at /usr/bin/ls) without sys_begin
 sys_require_linux() { [ "$TEST_OS" = Linux ] || skip_test "--system is Linux only (#189, #190)"; }
 
-# ^ invariant sets SYS_SRC, SYS_ROOT, SYS_TARGET, SYS_BIN, SYS_GITBIN, SYS_OPT, SYS_VAR and SYS_ENV; skips the test off Linux
+# ^ invariant sys_begin [BASE] sets SYS_SRC, SYS_ROOT, SYS_TARGET, SYS_BIN, SYS_GITBIN, SYS_OPT, SYS_VAR and SYS_ENV below BASE (SANDBOX); skips off Linux
 # ^ security the tool fixtures of lifecycle.sh (binary column on) come with every run => no system run downloads from the network
 # ^ perf the link farm and the fixtures are built once per test file into SANDBOX/sys-cache; each call copies them
 sys_begin() {
-    local t p cache="$SANDBOX/sys-cache"
+    local t p cache="$SANDBOX/sys-cache" base="${1:-$SANDBOX}"
     sys_require_linux
-    SYS_SRC="$SANDBOX/src" SYS_ROOT="$SANDBOX/machine" SYS_BIN="$SANDBOX/sysbin" SYS_GITBIN="$SANDBOX/gitbin"
+    SYS_SRC="$base/src" SYS_ROOT="$base/machine" SYS_BIN="$base/sysbin" SYS_GITBIN="$base/gitbin"
     # shellcheck disable=SC2034 # SYS_OPT is read by tests/install/test_system_*.sh
     SYS_TARGET="$SYS_ROOT/etc/gitconfig" SYS_OPT="$SYS_ROOT/opt/git-secret-guard" SYS_VAR="$SYS_ROOT/var/lib/git-secret-guard"
-    LC_FIX="$SANDBOX/fixtures" LC_FAKE_OS="" LC_FAKE_ARCH=""
+    LC_FIX="$base/fixtures" LC_FAKE_OS="" LC_FAKE_ARCH=""
     chmod -R u+rwX -- "$SYS_SRC" "$SYS_ROOT" 2>/dev/null
     rm -rf -- "$SYS_SRC" "$SYS_ROOT" "$SYS_BIN" "$SYS_GITBIN" "$SANDBOX/marker" "$LC_FIX" || return 1
     mkdir -p -- "$SYS_SRC" "$SYS_ROOT/etc" || return 1

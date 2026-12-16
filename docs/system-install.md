@@ -288,7 +288,10 @@ The design is in `lib/install/install_system*.sh` (lifecycle), `lib/cli/system_c
 - **Seams only for non-root** (`GSG_SYSTEM_TEST_ROOT`, `GSG_SYSTEM_TEST_PATH`, `GIT_CONFIG_SYSTEM`, `GSG_SYSTEM_TEST_FAIL_AT`): root that
   sees one refuses, exit 2, before the re-exec; every seam run prints `TEST OVERRIDE active (...)`. They move the machine paths below a
   root, let the current user count as root and run the execution check as the current user, so the whole lifecycle runs in
-  `tests/run.sh` without root.
+  `tests/run.sh` without root. Under the seam both protection walks (the clean start's in `bin/git-secret-guard` and
+  `sys_path_protected`) judge from the seam's sandbox (the folder holding `GSG_SYSTEM_TEST_ROOT`) down and skip the folders above it
+  (`sys_above_seam`): those belong to the host running the tests (the GitHub runner's `/home` has an ACL). A root run has no seam and
+  judges every component from `/`.
 - **Protected paths** (`sys_path_protected`, `lib/install/install_system_paths.sh`): one `ls -ldn` per component, owner in the trusted
   uids, no group or other write (no sticky exception), no ACL, links resolved at most 40 times. Machine folders, the source tree, every
   tool, the target and every include go through it. A file (not an executable) must have one link; git's hard links are accepted

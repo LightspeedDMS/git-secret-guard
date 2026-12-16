@@ -16,6 +16,10 @@ SYS_MAX_TRUSTED_DIRS=32
 # ^ security the seam needs both a non-root uid and the variable; root refused it at the start (bin/git-secret-guard)
 sys_test_mode() { [ "$EUID" -ne 0 ] && [ -n "${GSG_SYSTEM_TEST_ROOT:-}" ]; }
 
+# ^ invariant sys_above_seam PATH; rc 0 = PATH lies above the seam's sandbox (the folder of GSG_SYSTEM_TEST_ROOT) => a host folder, not judged
+# ^ security only under sys_test_mode; root refused the seam => a real run trusts nothing new and judges every component from /
+sys_above_seam() { sys_test_mode && [[ ${GSG_SYSTEM_TEST_ROOT%/*} == "${1%/}"/* ]]; }
+
 sys_say() { printf '%s: %s\n' "$GSG_NAME" "$1" >&2; }
 
 # ^ invariant sys_split_colon TEXT fills SYS_SPLIT with the non-empty fields of a colon list; rc 1 above SYS_MAX_TRUSTED_DIRS fields
@@ -128,7 +132,7 @@ sys_path_protected() {
         *) REPLY="[$path] is not an absolute path"; return 1 ;;
     esac
     if [[ $path == *[[:cntrl:]]* ]]; then REPLY="a path holds a control character"; return 1; fi
-    sys_entry_ok / d || return 1
+    if ! sys_above_seam /; then sys_entry_ok / d || return 1; fi
     rest="${path#/}"
     while [ -n "$rest" ]; do
         steps=$((steps + 1))
@@ -149,6 +153,7 @@ sys_path_protected() {
             if [ -n "$rest" ]; then rest="$target/$rest"; else rest="$target"; fi
             continue
         fi
+        if sys_above_seam "$next"; then cur="$next"; continue; fi
         if [ -n "$rest" ]; then sys_entry_ok "$next" d || return 1; else sys_entry_ok "$next" "$want" || return 1; fi
         cur="$next"
     done

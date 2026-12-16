@@ -19,6 +19,7 @@ takes the place of the default shown.
 | CLI | `~/.local/bin/git-secret-guard` | a link to `<share>/bin/git-secret-guard` (a wrapper and a `.cmd` on Windows); install puts the folder on `PATH` on macOS and Windows |
 | State dir | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/` | among them `state` (what install did, read by `status` and `uninstall`), `findings` (doctor's record), `update` (the last auto-update decision), `reenabled` (what the last install turned back on or could not, read by `status` and `doctor`), `allowed_signers` (the recorded release keys) and `release` (whether the installed release was verified, read by `status` and `doctor`), `llm-scan` and `llm-scan.last` (the LLM check's settings and last outcome), `scan/` (the checkpoints and notice record of `scan`'s LLM pass), the locks, `update.log` (macOS, Windows), `update-task.cmd` (Windows) and `smartgit/` (SmartGit backups) |
 | Scheduled jobs | systemd user units, LaunchAgents, a Task Scheduler task | the weekly doctor (`--with-timer`) and the hourly update (`--auto-update`); only files with our marker line are rewritten or removed |
+| Machine-wide install (Linux, `--system`) | `/opt/git-secret-guard/releases/<x.y.z>.<serial>/`, `/var/lib/git-secret-guard/`, the system git config | in place of all the above for every account: each generation is a complete share (`share/`, with its `settings`) plus `libexec/` (the scanners), never changed once published; root's private state (`state`, `pending`, the lock, `allowed_signers`, one release record per generation); the two events and the command in the system config ([system-install.md](system-install.md)) |
 
 ```mermaid
 flowchart LR
@@ -107,6 +108,13 @@ loads the CLI libraries listed in the script and dispatches. The commands:
 the verdict is git's own ([install.md#maintainer-notes](install.md#maintainer-notes)). `restore-system-git`, `restore-smartgit` and
 `unlink-desktop-git` undo one integration each.
 
+With `--system` (Linux), the script first runs the clean start: as root it re-executes itself under `env -i` with a fixed `PATH`, and
+checks the source tree it loads, before the link walk. `lib/cli/system_cli.sh` then dispatches `install --system` and
+`uninstall --system` to `lib/install/install_system*.sh` (one machine lock, a pending record before every lasting change, one config
+key per write) and `status --system` to `lib/inspect/system_status.sh`. Plain `status`, `doctor` and `doctor --recheck` recognise a
+generation only through system-scope records of git's scoped listing (`lib/inspect/system_view.sh`). Without `--system` nothing of this
+runs ([system-install.md#maintainer-notes](system-install.md#maintainer-notes)).
+
 ## The bounded contexts of `lib/`
 
 One folder per context, no file directly in `lib/`. Each README says what belongs there and what it may depend on.
@@ -116,13 +124,13 @@ One folder per context, no file directly in `lib/`. Each README says what belong
 | [core](../lib/core/README.md) | constants, settings loader, hook file lists, process groups, state record, message check | hook and CLI; sources nothing outside `lib/core/` |
 | [scan](../lib/scan/README.md) | extraction, exemptions, report, scanner runner and adapters, our rule file | hook; the CLI loads `exempt.sh` for doctor, and `extract.sh`, the adapters and the LLM step's libraries for `scan` |
 | [audit](../lib/audit/README.md) | `scan`: the walk over every commit and the work tree, the exemption variants, value recovery, the LLM pass, the report (text, JSON, SARIF) and the value mask | CLI |
-| [install](../lib/install/README.md) | install, uninstall, tools, `core.hooksPath`, CLI on `PATH` | CLI |
-| [inspect](../lib/inspect/README.md) | `status`, `doctor` and its findings record | CLI |
+| [install](../lib/install/README.md) | install, uninstall, tools, `core.hooksPath`, CLI on `PATH`, the machine-wide install (`install_system*.sh`) | CLI |
+| [inspect](../lib/inspect/README.md) | `status`, `doctor` and its findings record, `status --system` and the system view of plain `status` and `doctor` | CLI |
 | [autoupdate](../lib/autoupdate/README.md) | the update cycle, the doctor and update timers | CLI |
 | [gitup](../lib/gitup/README.md) | the git upgrade: shared plan plus one module per OS | CLI |
 | [integrations](../lib/integrations/README.md) | `smartgit/`, `desktop/` | CLI |
 | [platform](../lib/platform/README.md) | Homebrew, launchd, Task Scheduler, `PATH` on macOS and Windows, WSL | CLI |
-| [cli](../lib/cli/README.md) | `usage.md`, the help text, and `llm_scan.sh`, the `llm-scan` command | CLI (`usage.md` is read, not sourced) |
+| [cli](../lib/cli/README.md) | `usage.md`, the help text, `llm_scan.sh`, the `llm-scan` command, and `system_cli.sh`, the `--system` flags and dispatch | CLI (`usage.md` is read, not sourced) |
 
 The hook loads only `lib/core/` and `lib/scan/`, through `GSG_HOOK_LIBS` and `GSG_HOOK_FILES` in `lib/core/common.sh`; a new hook
 library goes there and nowhere else. `tests/project/test_quality.sh` enforces these rules; where a new file goes:
@@ -144,6 +152,10 @@ library goes there and nowhere else. `tests/project/test_quality.sh` enforces th
   live ([scan.md#limits](scan.md#limits)).
 - **Pinned files.** A downloaded scanner is checked by SHA-256 against `tools.lock`, our rule file against `BETTERLEAKS_RULE_SHA256`
   ([install.md#what-install-does](install.md#what-install-does)).
+- **A machine-wide install runs only what root alone controls**: the source tree, every tool, the system config, its includes and the
+  machine folders must be root-owned, not writable by group or other, without an ACL or a link on the way; its test seams are refused
+  as root. The generation and the records are root's, so no account can edit them, but an account's own global config still wins over
+  the system command for that account, and its `status` and `doctor` report it ([system-install.md](system-install.md#what-an-account-sees)).
 - **No value is printed**: findings name the scanner, rule, file and line ([scan.md#how-it-works](scan.md#how-it-works));
   `scan` shows each value masked ([audit.md#the-value-mask](audit.md#the-value-mask)).
 - **Auto-update trusts the checkout's owner and whoever can push a release tag** ([auto-update.md#trust](auto-update.md#trust)).

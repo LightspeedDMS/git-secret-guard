@@ -2,7 +2,8 @@
 
 This page covers the commands that change or report the machine setup: `install` and its flags, `uninstall`,
 `restore-system-git`, `restore-smartgit`, `unlink-desktop-git`, `update`, `status`, `version` and `help`. `doctor` has its own page,
-[doctor.md](doctor.md). `git-secret-guard help` prints the same commands in short (`lib/cli/usage.md`). A missing or unknown command, an
+[doctor.md](doctor.md). The machine-wide install (`--system`, Linux, as root) has its own page too, [system-install.md](system-install.md);
+a per-user `install` on a machine that has one says so in one line. `git-secret-guard help` prints the same commands in short (`lib/cli/usage.md`). A missing or unknown command, an
 unknown option, or an argument a command does not take, prints that text on stderr and exits 2, changing nothing.
 
 Every command below works the same in Git Bash on Windows. From PowerShell or cmd, a checkout uses
@@ -366,6 +367,25 @@ paths move and the current user counts as the trusted owner), `GSG_WSL_OSRELEASE
 `GSG_TEST_UPDATE_INTERVAL_SECONDS` (the interval of [the auto-update timer](auto-update.md#auto-update---auto-update-and-update)), and
 the SmartGit ones listed [above](#smartgit---dont-configure-smartgit-and-restore-smartgit).
 
+## Machine-wide install: `install --system`
+
+On Linux, root can install git-secret-guard once for every account, through the system git config instead of each account's
+global config: `install --system`, `uninstall --system` and `status --system`. It has its own guide,
+[system-install.md](system-install.md) (the clean start, the layout under `/opt/git-secret-guard` and `/var/lib/git-secret-guard`,
+hardened machines, sudo, migration both ways, recovery). The flags with `--system`:
+
+| Flag | With `--system` |
+|---|---|
+| `--tools-from DIR`, `--signing-key-fingerprint SHA256:...` | work (`--tools-from` needs `--system`) |
+| `--auto-update` | refused: not available with `--system` yet (#188); `update --system` likewise |
+| `--with-timer`, `--upgrade-git`, `--take-over-system-git`, `--replace-hooks-path`, `--configure-smartgit`, `--allow-smartgit-sandbox-removal`, `--link-desktop-git` | refused, exit 2, each with its reason |
+| `--dont-configure-smartgit`, `--dont-link-desktop-git`, `--dont-change-path` | no effect (said in one line each) |
+| `uninstall --system --remove-tools` | `--remove-tools` is implied |
+
+`doctor --system [--with-repos]` and `doctor --account-report` answer `not available yet` (exit 2; a plain `doctor --with-repos`
+says it requires `--system`). macOS (#189) and Windows
+(#190) refuse `--system`. Without `--system` every command behaves as described on this page.
+
 ## Uninstall
 
 ```bash
@@ -492,7 +512,10 @@ one that cannot be read adds the `last check:` WARNING `the update record <path>
 `schtasks`, so it says what the files show, not what the manager has loaded, and a job that stopped is seen only once that limit has passed
 (#94). Information only: a stale updater or an install behind its checkout never changes the exit status, `doctor`
 reports those as PROBLEMs), and a `git build` WARNING with the next step when a source build of git was interrupted while it was copied (no effect on the exit status). Without a state
-file it prints `not installed (no state file at <path>)` (plus a takeover line if there is one) and exits 1. A tool counts as `ok` only when it reports the pinned version the way install judges it (the version
+file it prints `not installed (no state file at <path>)` (plus a takeover line if there is one) and exits 1, unless a
+[machine-wide install](system-install.md#what-an-account-sees) covers the account: then it prints `installed: system generation <id>`
+and judges that generation (a system stanza it cannot recognise is the PROBLEM `not recognised (<reason>)`); with a per-user install as
+well, one line says which hook command wins. A tool counts as `ok` only when it reports the pinned version the way install judges it (the version
 as a whole word, or with a `v` prefix), so a betterleaks reporting `1.9.0-rc1` is a `MISMATCH` here exactly as install would replace it. It exits 0 when everything matches and 1 when it is not installed or a line says `MISMATCH` or
 `MISSING`. A `SmartGit settings` line for a directory it cannot judge (a symbolic link, not yours, or an unknown shape of `preferences.yml`) says `cannot tell whether SmartGit's commits are scanned` and gives the check by hand (Preferences, Commands, *Git Executable* must be a git 2.54 or newer); it does not change the exit status, since an exit 1 you could not clear would be wrong. A `SmartGit settings` line that says `commits are NOT scanned MISMATCH` exits 1 only while a SmartGit installation is found (a settings directory without one is left over). `git-secret-guard version` (also `--version`) prints `git-secret-guard <x.y.z>` from the `VERSION` file and exits 1 when that file is not `x.y.z`. `git-secret-guard help` (also `--help`, `-h`) prints `lib/cli/usage.md`. `status` looks at the machine (the
 installation, the git in use and the hook as git resolves it); the repositories are the job of [`doctor`](doctor.md).

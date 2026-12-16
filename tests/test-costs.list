@@ -152,6 +152,12 @@ test_smartgit_windows 480 2
 test_state - 1
 test_status 454 19
 test_status_bash - 3
+test_system_commit - 19
+test_system_flags - 5
+test_system_inspect - 7
+test_system_install - 29
+test_system_start - 5
+test_system_target - 5
 test_timer - 27
 test_timer_refusals - 0
 test_tools - 1

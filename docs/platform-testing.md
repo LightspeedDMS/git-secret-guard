@@ -410,6 +410,33 @@ sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,mode=1777 tmpfs /mnt/gsg-noexec
 GSG_TEST_NOEXEC_DIR=/mnt/gsg-noexec tests/run.sh FILE
 ```
 
+## System install (Rocky VM)
+
+[`install --system`](system-install.md) needs root, so `tests/run.sh` covers it through the non-root test seam
+(`tests/install/test_system_*.sh`, `tests/inspect/test_system_inspect.sh`) and the real thing is run by hand on the Linux test VM:
+Rocky 9, SELinux enforcing, git 2.56 in `/usr/local/bin` and the packaged 2.52 in `/usr/bin`, fapolicyd only for its own run. Each run uses a root-owned
+copy of the tree outside every home, throwaway accounts made with `useradd -m` (one mapped to SELinux `user_u`), fake values from the
+repository's `fake_*` helpers (never printed; every output was checked for them), and ends with a before/after snapshot of `/opt`,
+`/var/lib`, the system configs and the accounts that must match.
+
+| Area | What was checked | Result |
+|---|---|---|
+| Per-user commands unchanged | every command without `--system`, main and branch from the same path, stdout, stderr and status compared byte for byte | identical, apart from the help text's new `--system` lines |
+| Clean start | a tree owned by an account or in its home refused; relative start refused; a test seam as root refused (exit 2); hostile `BASH_ENV`, `ENV`, `LD_PRELOAD`, `PATH`, `GIT_*` and an exported function, from a world-writable folder, reach no process after the clean start (the caller's own bash still reads `BASH_ENV`: hence the documented `env -i`); an account gets `must be run as root` | as documented |
+| Install | root umask 077: generation 755/644, private state 700/600; rerun `already installed`; one changed byte publishes the next generation and keeps the previous; prune keeps two | as documented |
+| Commits | both accounts, no per-user install: clean commit passes (TruffleHog at commit-msg), a staged fake key blocked at pre-commit, a fake token in the message blocked at commit-msg, no value shown; the same under a noexec `/tmp` and as `user_u` | blocked / passed as expected |
+| Accounts cannot write | `/opt/git-secret-guard`, a generation, `/var/lib/git-secret-guard`, the lock, the pending record, `/etc/gitconfig` | refused |
+| Hardened | `/opt` bind-mounted noexec: refused with the noexec cause, nothing changed; `--tools-from` without network installs, a missing or changed archive refused before any change | as documented |
+| Machine folders | a link, mode 777, a group-writable `releases`, an account-owned `/var/lib/git-secret-guard`, before and after an install | refused, naming the folder |
+| Lock | simultaneous installs, a live holder (refused after about 30 s, 31 tries), a dead holder and a reused pid (lock broken) | as documented |
+| Uninstall | an existing config byte for byte back; a created config deleted, or kept when it gained a key; a key changed by hand refused; nothing installed `nothing to do` | as documented |
+| Interrupted runs | 24 SIGKILLs during fresh installs, upgrades and uninstalls (each phase), TERM, INT and HUP | every one recovered with the next command; no commit passed unscanned, no event key named a missing generation |
+| fapolicyd | fapolicyd 2.0.1 enforcing: install refused with the fapolicyd cause, nothing changed; the first install with fapolicyd stopped, its generation's files trusted afterwards, then the commits of two accounts; with one rule on the releases folder (`fagenrules --load`), an upgrade and one account's commits; trusting one generation's files as printed before cannot be followed (the rollback removed it; each upgrade has a new id); a source-built git untrusted for accounts (root passes the `uid=0` rule) | the rule works; [the step install prints](system-install.md#hardened-machines) |
+| Narrow sudo | the documented entry for an admin group: `install --system` (twice), `status --system` and `uninstall --system` run, the `--tools-from` line not run; an extra flag, another folder, other commands, shells, `sudo -E` and setting or keeping `BASH_ENV`, `ENV` or `SHELLOPTS` refused by sudo; `sudo /bin/bash ...` matches where `/bin` links to `/usr/bin`; a kept `TMPDIR` is never used by root | as documented |
+| Lifecycle, final code | install and rerun; an upgrade (scanners kept from the previous generation); `status --system` as root and as an account; plain `status` and `doctor` of a system-only account through the generation CLI; its commits; per-user to system and back; `uninstall --system` | as documented; the account's home listing identical before and after the root uninstall |
+
+Native runs still to record here (design N1-N10): Ubuntu with AppArmor (N9) and the git 2.54 floor (N10).
+
 ## CI on real platforms
 
 `.github/workflows/platforms.yml` runs what no unit test can: real containers, a real VM and real Windows installs, on disposable GitHub-hosted runners. It is not a pull request check

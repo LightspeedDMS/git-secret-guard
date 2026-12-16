@@ -8,6 +8,10 @@ git-secret-guard doctor                          # machine + every repository un
 git-secret-guard doctor --roots ~/Dev ~/work     # only these roots (several allowed), faster on a large home
 ```
 
+With a [machine-wide install](system-install.md), plain `doctor` and `doctor --recheck` (the one the hook's reminder starts) of an
+account it covers judge the generation that account runs ([Machine checks](#machine-checks), Installed). `doctor --system
+[--with-repos]` and `doctor --account-report` answer `not available yet` (exit 2) in this version.
+
 The default root is your home directory on every platform, so a repository is covered wherever it was cloned. The search
 goes through everything below it except hidden directories (a name that starts with `.`, such as `~/.cache`) and
 `node_modules`, and takes as long as your home is large; the repository checks then cost a few git calls each. `--roots`
@@ -63,7 +67,7 @@ outer bound.
 
 | Check | Problem when |
 |---|---|
-| Installed | no state file (`not installed`) or an unreadable one |
+| Installed | no state file (`not installed`) or an unreadable one. An account with no state file that a [machine-wide install](system-install.md#what-an-account-sees) covers gets `installed: system generation <id> (no per-user install)` instead, and the settings, tools and rule file checks below judge that generation; the system-scope keys of that generation are not counted by the hook config check. A system stanza doctor cannot recognise (overridden, malformed, unprotected) is the PROBLEM `system install: not recognised (<reason>)` |
 | State records | `tools_installed_by_us`, `tools_placed` or `tools_replaced` hold an invalid word or a tool install does not manage (PROBLEM); two hashes for one tool (an install did not finish placing it) or an aside file recorded in `tools_replaced` that is gone (WARNING) |
 | Last install | never a PROBLEM: each line of `<state dir>/reenabled`, what the last install turned back on (`info`) or could not (WARNING), is listed once as `last install: ...`, the same lines `status` shows ([install.md](install.md#what-install-does), Re-enable); a record that is not valid is one WARNING |
 | Release key | the recorded release key cannot be used (a link, not a regular file, not yours, writable by group or others, not a key file): PROBLEM; none recorded while auto-update is on: WARNING. With the `installed release v<x.y.z>:` line (verified at install or update, not verified, or unknown) these are the lines `status` shows, same words and levels ([auto-update.md](auto-update.md#signed-releases)) |

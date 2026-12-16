@@ -126,8 +126,13 @@ doctor_check_state() {
         doctor_machine_line PROBLEM "state: $REPLY"
         return 0
     fi
+    if [ "$ST_EXISTS" -ne 1 ] && [ "$SV_OK" -eq 1 ]; then
+        doctor_machine_line ok "installed: system generation $SV_ID (no per-user install)"
+        return 0
+    fi
     if [ "$ST_EXISTS" -ne 1 ]; then
         doctor_machine_line PROBLEM "installed: not installed (no state file at $GSG_STATE_FILE); run git-secret-guard install"
+        if [ "$SV_FOUND" -eq 1 ]; then doctor_machine_line PROBLEM "system install: not recognised ($SV_REASON)"; fi
         return 0
     fi
     doctor_machine_line ok "installed: version $ST_VERSION (state $GSG_STATE_FILE)"
@@ -278,6 +283,8 @@ doctor_check_hook_config() {
     for ((i = 0; i + 2 < ${#GSG_HP_OUT[@]}; i += 3)); do
         scope="${GSG_HP_OUT[i]}"
         origin="${GSG_HP_OUT[i + 1]}"
+        # ^ invariant a recognised system stanza beside a per-user install is judged by sv_coexist_lines, never counted here (design §7.2)
+        if [ "$scope" = system ] && [ "$SV_OK" -eq 1 ] && [ "$GSG_SHARE" != "$SV_SHARE" ]; then continue; fi
         doctor_split_record "${GSG_HP_OUT[i + 2]}"
         value="$REC_VALUE"
         case "$REC_KEY" in
@@ -310,7 +317,10 @@ doctor_check_hook_config() {
         bad=1
     elif [ "$cmd_n" -ne 1 ] || [ "$cmd_ok" -ne 1 ]; then
         doctor_values_text "$cmd_n" "$cmd_ok" "$cmd_src" "the installed hook"
-        doctor_machine_line PROBLEM "hook: hook.git-secret-guard.command $REPLY, want exactly one, the installed hook [$want]; run git-secret-guard install"
+        msg="run git-secret-guard install"
+        # ^ why the generation CLI, not install; a system-only account (share adopted by sv_adopt_share) needs no per-user install (review D-N3)
+        if [ "$SV_OK" -eq 1 ] && [ "$GSG_SHARE" = "$SV_SHARE" ]; then msg="remove the other value, then check with $SV_SHARE/bin/$GSG_NAME doctor"; fi
+        doctor_machine_line PROBLEM "hook: hook.git-secret-guard.command $REPLY, want exactly one, the installed hook [$want]; $msg"
         bad=1
     elif msg="$(tool_unusable "hook command" "$hookfile")"; then
         doctor_machine_line PROBLEM "hook: $msg; run git-secret-guard install"
@@ -523,7 +533,7 @@ doctor_machine_checks() {
     smartgit_doctor_lines
     desktop_git_doctor_lines || return 1
     autoupdate_doctor_lines || return 1
-    if [ "$ST_EXISTS" -eq 1 ]; then release_record_lines release_record_doctor_line; fi
+    if [ "$ST_EXISTS" -eq 1 ]; then release_record_lines release_record_doctor_line; sv_coexist_lines release_record_doctor_line; fi
     llm_doctor_lines
     doctor_check_unfinished_copy
     if [ "$DR_RECHECK" -ne 1 ]; then doctor_check_git; fi
@@ -536,6 +546,7 @@ doctor_run() {
     doctor_require_git || return 2
     doctor_resolve_roots "$@" || return 2
     doctor_start || return 2
+    sv_adopt_share || return 2
     DR_HOOK_CMD="$(hook_command_text "$GSG_SHARE" "$(share_recorded_bash "$GSG_SHARE")")" || return 2
     printf 'machine:\n'
     doctor_machine_checks || return 2

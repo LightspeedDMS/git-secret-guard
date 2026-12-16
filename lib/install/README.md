@@ -17,5 +17,18 @@ as false from the global config and the repositories doctor knows (reusing docto
 `<state dir>/reenabled`, and holds its reader for `status` and `doctor` and `uninstall_reenable_record`
 ([install.md](../../docs/install.md#what-install-does), Re-enable).
 
+The machine-wide install of #87 (`install --system`, Linux, as root): `install_system_paths.sh` (the machine paths and the
+non-root test seam, the protected-path check by `ls -ln` with links resolved, the whole source tree check, the trusted folders and
+the tool lookup in them), `install_system_start.sh` (`system_start_verify`, run by the clean start of `bin/git-secret-guard`: platform,
+environment, bash, source tree, account homes), `install_system_git.sh` (the trusted git >= 2.54, the system config `git var
+GIT_CONFIG_SYSTEM` names, its include chain and its managed keys and switches), `install_system.sh` (`system_install_run`: the
+checks before any change, the lock, rollback of an unfinished run, publish, execution check, config writes, probe, records, prune),
+`install_system_uninstall.sh` (`system_uninstall_run`: the same checks, rollback or finish of an unfinished run, one key removal per
+recorded phase, the system config it created only while empty, the generations and private records, the folders while empty),
+`install_system_lock.sh` (the machine lock and the state and pending records), `install_system_config.sh` (one `git config` write per
+managed key with its checks, the preview on a copy, the probe, rollback from the live values), `install_system_gen.sh` (the tools plan,
+the generation build, the healthy rerun, the execution check, prune) and `install_system_check.sh` (run inside a generation as an
+ordinary account; prints `ok` or the tool that did not run).
+
 - **May depend on:** `lib/core/` and the other CLI contexts as `bin/git-secret-guard` loads them.
 - **Never loaded by the hook.**

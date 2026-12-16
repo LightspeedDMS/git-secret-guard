@@ -485,8 +485,8 @@ the checkout's owner:
 - the settings file (sourced as shell code), the state dir (the record lives there), the share dir (it carries the
   record's copy) or a directory earlier on `PATH` than the real `ssh-keygen` when install records its path.
 
-Such a writer controls your account already. These limits matter for a system-wide install, where they are to be closed
-by the allowlist of #87 (design D9). The tag signature covers the commit id the tag names, and so that commit and its
+Such a writer controls your account already. A [machine-wide install](system-install.md) is not affected: it has no
+auto-update (#188), and its generation, settings and records are root's. The tag signature covers the commit id the tag names, and so that commit and its
 tree (git object ids chain them); signatures on individual commits are not checked, and whoever holds the key decides
 what a release contains.
 

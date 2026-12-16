@@ -592,6 +592,7 @@ doctor_recheck() {
     doctor_rec_read || return 2
     DR_REC_TIME_SEEN="$DR_REC_TIME"
     if [ "${#DR_REC_OLD[@]}" -eq 0 ]; then return 0; fi
+    sv_adopt_share || return 2
     if ! (load_settings "$GSG_SHARE/settings" >/dev/null 2>&1 || :; doctor_rec_config_matches); then return 0; fi
     lifecycle_note_global_config
     doctor_require_git || return 2

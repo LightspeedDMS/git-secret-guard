@@ -187,6 +187,7 @@ sys_view_audit() {
     # ^ security F2 of review E; uid or gid 4294967295 = (uid_t)-1 => setpriv keeps root; a bad line, 10-digit uids below it stay
     # ^ security G1 of review E2; a worker in root's session => TIOCSTI on root's terminal; sid = field 6 of /proc/PID/stat
     mkdir -p -- "$SANDBOX/frames" || return 1
+    # ^ hazard a pipeline or $(...) in the descriptor probe of worker.sh => its own pipe ends 3 and 4 listed as leaked; #194
     # shellcheck disable=SC2016 # expanded by the child bash
     sys_inspect_bash 'w="$1" t=$'"'"'\t'"'"'
         r="row${t}git${t}-${t}-${t}/usr/bin/git${t}-"
@@ -203,10 +204,10 @@ sys_view_audit() {
         sys_audit_worker_ok 124 "$w/good"; printf "timeout=%s %s\n" "$?" "$REPLY"
         sys_audit_worker_ok 0 "$w/good"; printf "done=%s\n" "$?"
         : >"$w/empty"; sys_audit_worker_ok 2 "$w/empty"; printf "empty=%s %s\n" "$?" "$REPLY"
-        printf "%s\n" "ls /proc/\$\$/fd | sort -n | paste -sd \" \"" "cut -d \" \" -f 6 /proc/\$\$/stat" >"$w/worker.sh"
+        printf "%s\n" "for f in /proc/\$\$/fd/*; do if [ -L \"\$f\" ]; then printf \"%s \" \"\${f##*/}\"; fi; done; echo" "cut -d \" \" -f 6 /proc/\$\$/stat" >"$w/worker.sh"
         SYS_AUDIT_TIMEOUT=/usr/bin/timeout SYS_EXEC_ENV=/usr/bin/env SYS_EXEC_SETSID=/usr/bin/setsid SYS_BASH="$BASH" SYS_AUDIT_CLI="$w/worker.sh"
         SYS_AUDIT_WORK="$w" SYS_AUDIT_REPOS=0 SYS_ACCT_HOME=("$w")
-        exec 9>"$w/leak" && sys_audit_launch 0 && wait "${SYS_AUDIT_PIDS[0]}"; { read -r l1; read -r l2; } <"$w/acct.0"; printf "fds=%s\n" "$l1"
+        exec 3>"$w/leak" 4>&3 9>&3 63>&3 200>&3 && sys_audit_launch 0 && wait "${SYS_AUDIT_PIDS[0]}"; { read -r l1; read -r l2; } <"$w/acct.0"; printf "fds=%s\n" "$l1"
         s="$(cut -d " " -f 6 /proc/$$/stat)"; if [ -n "$l2" ] && [ "$l2" != "$s" ]; then echo sid=new; else echo sid=same; fi
         printf "%s\n" "big:x:4294967295:1::/h:/bin/sh" "bigg:x:1:4294967295::/h:/bin/sh" "huge:x:9999999999:1::/h:/bin/sh" \
             "sssd:x:1234567890:1234567890::/h:/bin/sh" "max:x:4294967294:1::/h:/bin/sh" >"$w/passwd"

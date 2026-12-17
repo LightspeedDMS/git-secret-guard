@@ -630,3 +630,42 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **If hit.** Run it from a folder the account can read, for example its home. Plain `status` and `doctor` name the real cause
   (`cannot read the global git config ... error reading '<folder>/.git'`).
 - **Possible fix.** Read the system config with `git -C /`, as the plain views do.
+
+## System install: a per-user copy reported unrecognised
+
+- **What.** The account audit reads an account's per-user `settings` as data and accepts only an unquoted `BASH_BIN=/path`. Install
+  writes the path with `%q`, so a bash whose path holds a space or another special character is quoted, and the audit then reports
+  the account's working per-user copy as `command: an unrecognised command wins` (a known gap).
+- **Why rare.** Linux bash lives at `/usr/bin/bash` or `/bin/bash`; a per-user install records the bash it ran under.
+- **If hit.** Check the account's commits with its own `git-secret-guard status`; the audit's gap is a false alarm for that account.
+- **Possible fix.** Decode the `%q` form without sourcing the file.
+
+## System install: an LDAP account missing from `status --system`
+
+- **What.** `status --system` compares the last audit with the local `/etc/passwd` only. A directory (LDAP, SSSD) account added after
+  the audit is not listed as `unknown`. `doctor --system` itself reads `getent passwd` and lists it.
+- **Why rare.** It needs a directory account created between two audits, and the snapshot turns stale after 24 hours anyway.
+- **If hit.** Run `doctor --system` again.
+- **Possible fix.** Let status read `getent passwd` under `timeout`, as the audit does.
+
+## System install: an account whose home it does not own reads complete
+
+- **What.** `doctor --system --with-repos` skips the repositories and the own-folder git of an account whose home it does not own,
+  for example after an NFS or SSSD id-mapping failure that shows the home as `nobody`'s, or an admin-made shared home. The account
+  then reads `complete, no gap` with the info row `not searched: the account's own folders and repositories: the home is not owned
+  by the account`.
+- **Why rare.** It needs a broken id mapping or a home owned by someone else; the row says what was left out.
+- **If hit.** Fix the ownership or the id mapping, or run plain `doctor` as that account for its repositories.
+- **Possible fix.** Report such a home as a known gap instead of an info row.
+
+## System install: audit leftovers after a KILL
+
+- **What.** A `doctor --system` ended by SIGKILL, the OOM killer, a power loss or a second Ctrl-C during its own cleanup can leave
+  its work folder `/var/lib/git-secret-guard/audit.XXXXXX` (the passwd copy and the workers' reports, root, mode 700) or a snapshot
+  temp file `accounts.tmp.XXXXXX`. Later audits do not remove them, and `uninstall --system` then keeps `/var/lib/git-secret-guard`
+  as a folder holding files it did not make. Workers still running end within their 120-second bound.
+- **Why rare.** It needs an untrappable stop in the seconds an audit runs; Ctrl-C and TERM are trapped and clean up. Nothing leaks
+  (root only) and no verdict changes; the kept folder fails safe.
+- **If hit.** As root, remove the `audit.*` and `accounts.tmp.*` entries of `/var/lib/git-secret-guard`, then the folder if it is
+  empty.
+- **Possible fix.** Let the next audit and uninstall remove `audit.*` and `accounts.tmp.*` entries older than the audit bound.

@@ -22,6 +22,15 @@ sys_above_seam() { sys_test_mode && [[ ${GSG_SYSTEM_TEST_ROOT%/*} == "${1%/}"/* 
 
 sys_say() { printf '%s: %s\n' "$GSG_NAME" "$1" >&2; }
 
+# ^ see lib/core/proc.sh:worker_signal_traps; loaded on use, not at CLI start, as install_release_key_run does; H1 of manual test E3
+sys_signal_traps() {
+    if ! declare -F worker_signal_traps >/dev/null; then
+        # shellcheck source=/dev/null
+        source "$GSG_ROOT/lib/core/proc.sh" || return 1
+    fi
+    worker_signal_traps
+}
+
 # ^ invariant sys_split_colon TEXT fills SYS_SPLIT with the non-empty fields of a colon list; rc 1 above SYS_MAX_TRUSTED_DIRS fields
 sys_split_colon() {
     local rest="$1" field n=0

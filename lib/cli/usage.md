@@ -100,7 +100,7 @@ commands:
         Refused with --system: --auto-update, --with-timer, --upgrade-git, --take-over-system-git, --replace-hooks-path,
         --configure-smartgit, --allow-smartgit-sandbox-removal, --link-desktop-git. No effect: --dont-configure-smartgit,
         --dont-link-desktop-git, --dont-change-path.
-        doctor --system [--with-repos] and doctor --account-report answer "not available yet" (exit 2).
+        Its summary names the generation CLI and the account audit: doctor --system [--with-repos].
   uninstall [--remove-tools] [--keep-system-git]
         Remove what install added and restore the recorded core.hooksPath (SmartGit and the Desktop link are
         undone first), with the records in the state directory, the checkpoints of scan included. Says
@@ -144,6 +144,7 @@ commands:
         of the system scope, the class of the winning hook command (ours, another generation, foreign, missing), the
         generation and its tools. As root also the machine state, an unfinished run (pending recovery) and the
         release key; any other account gets one line "unavailable (needs root)" instead.
+        As root it ends with the accounts of the last doctor --system (WARNING at most, never the exit status).
         Exit 0 = no PROBLEM, 1 = a PROBLEM, 2 = this account cannot read the system config.
   doctor [--roots DIR...]
         Coverage report: the machine (install, hook config, tools, core.hooksPath, old git)
@@ -155,7 +156,16 @@ commands:
         ${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/findings
         (PROBLEMs only: the machine and every repository this run checked are replaced, other records are
         kept until their repository is proven gone).
-        --with-repos needs --system and --account-report is not available yet (see install --system).
+        --with-repos needs --system.
+  doctor --system [--with-repos]
+        Root, machine-wide install (Linux): the machine baseline, then every account of getent passwd audited as
+        itself (setpriv, env -i, 120 seconds each): each git on the trusted PATH, where each hook key comes from and
+        which command wins; --with-repos also the repositories under its home (not for a home of / or one the
+        account does not own). Exit 0 = every account complete,
+        1 = a known gap, 2 = an account or the audit incomplete. Saves a private snapshot status --system reads.
+  doctor --account-report
+        The calling account's own part of that audit, the same rows. Exit 0 = complete, 1 = a known gap,
+        2 = incomplete. Not with --roots, --recheck or --with-repos.
   doctor --recheck
         Re-check only what the findings record holds (the machine and each recorded repository), no search.
         Prints what is still a PROBLEM, drops what was fixed or no longer exists (said on stderr), rewrites the record.

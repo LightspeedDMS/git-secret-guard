@@ -8,19 +8,28 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/system.sh"
 # shellcheck source=tests/support/claude_standin.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/claude_standin.sh"
 
+# ^ invariant sys_real_fixture TOOL writes the archive of the real pinned TOOL and its lock line to $LC_FIX/lock.TOOL
+sys_real_fixture() {
+    local tool="$1" ver=3.99.2 plat dir tar sha bsha
+    if [ "$tool" = betterleaks ]; then ver=1.9.0; fi
+    plat="$(lc_platform "$tool")" && dir="$LC_FIX/real/$tool" && mkdir -p -- "$dir" || return 1
+    ln -s -- "$(if [ "$tool" = trufflehog ]; then printf '%s' "$REAL_TRUFFLEHOG"; else printf '%s' "$REAL_BETTERLEAKS"; fi)" "$dir/$tool" || return 1
+    tar="$LC_FIX/$(lc_asset_name "$tool" "$ver" "$plat")"
+    tar -h -I 'gzip -1' -cf "$tar" -C "$dir" "$tool" && sha="$(sha256sum <"$tar")" && bsha="$(sha256sum <"$dir/$tool")" || return 1
+    printf '%s %s %s %s %s\n' "$tool" "$ver" "$plat" "${sha%% *}" "${bsha%% *}" >"$LC_FIX/lock.$tool"
+}
+
 # ^ invariant replaces the fixture archives and lock with archives of the real pinned binaries => install verifies them as a download
+# ^ perf both archives at once => gzip -1 of 60 MB costs one archive of wall time; the lock lines are joined in a fixed order
 sys_real_fixtures() {
-    local tool ver plat dir tar sha bsha
-    : >"$LC_FIX/fixture.lock" || return 1
+    local tool pid rc=0
+    local -a pids=()
     for tool in trufflehog betterleaks; do
-        ver=3.99.2
-        if [ "$tool" = betterleaks ]; then ver=1.9.0; fi
-        plat="$(lc_platform "$tool")" && dir="$LC_FIX/real/$tool" && mkdir -p -- "$dir" || return 1
-        ln -s -- "$(if [ "$tool" = trufflehog ]; then printf '%s' "$REAL_TRUFFLEHOG"; else printf '%s' "$REAL_BETTERLEAKS"; fi)" "$dir/$tool" || return 1
-        tar="$LC_FIX/$(lc_asset_name "$tool" "$ver" "$plat")"
-        tar -h -I 'gzip -1' -cf "$tar" -C "$dir" "$tool" && sha="$(sha256sum <"$tar")" && bsha="$(sha256sum <"$dir/$tool")" || return 1
-        printf '%s %s %s %s %s\n' "$tool" "$ver" "$plat" "${sha%% *}" "${bsha%% *}" >>"$LC_FIX/fixture.lock" || return 1
+        sys_real_fixture "$tool" &
+        pids+=("$!")
     done
+    for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+    [ "$rc" -eq 0 ] && cat -- "$LC_FIX/lock.trufflehog" "$LC_FIX/lock.betterleaks" >"$LC_FIX/fixture.lock" && rm -f -- "$LC_FIX"/lock.*
 }
 
 sys_standin_starts() { (shopt -s nullglob && set -- "$CLAUDE_STANDIN_LOG"/*.stdin && printf '%s' "$#"); }

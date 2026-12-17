@@ -111,7 +111,8 @@ the verdict is git's own ([install.md#maintainer-notes](install.md#maintainer-no
 With `--system` (Linux), the script first runs the clean start: as root it re-executes itself under `env -i` with a fixed `PATH`, and
 checks the source tree it loads, before the link walk. `lib/cli/system_cli.sh` then dispatches `install --system` and
 `uninstall --system` to `lib/install/install_system*.sh` (one machine lock, a pending record before every lasting change, one config
-key per write) and `status --system` to `lib/inspect/system_status.sh`. Plain `status`, `doctor` and `doctor --recheck` recognise a
+key per write), `status --system` to `lib/inspect/system_status.sh` and `doctor --system` to `lib/inspect/system_audit.sh` (every
+account audited as itself by `doctor --account-report` of `lib/inspect/system_account.sh`). Plain `status`, `doctor` and `doctor --recheck` recognise a
 generation only through system-scope records of git's scoped listing (`lib/inspect/system_view.sh`). Without `--system` nothing of this
 runs ([system-install.md#maintainer-notes](system-install.md#maintainer-notes)).
 

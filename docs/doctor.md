@@ -9,8 +9,9 @@ git-secret-guard doctor --roots ~/Dev ~/work     # only these roots (several all
 ```
 
 With a [machine-wide install](system-install.md), plain `doctor` and `doctor --recheck` (the one the hook's reminder starts) of an
-account it covers judge the generation that account runs ([Machine checks](#machine-checks), Installed). `doctor --system
-[--with-repos]` and `doctor --account-report` answer `not available yet` (exit 2) in this version.
+account it covers judge the generation that account runs ([Machine checks](#machine-checks), Installed). Root audits
+every account with `doctor --system [--with-repos]`; an account sees its own part with `doctor --account-report`
+([the account audit](system-install.md#the-account-audit-doctor---system)).
 
 The default root is your home directory on every platform, so a repository is covered wherever it was cloned. The search
 goes through everything below it except hidden directories (a name that starts with `.`, such as `~/.cache`) and

@@ -532,13 +532,13 @@ test_the_hook_never_looks_tools_up_on_PATH() {
 }
 
 # ^ invariant the pattern of the hook guard; the guard and the test of its coverage share this one definition
-GSG_LIFECYCLE_RE='(install[a-z_]*|uninstall|autoupdate[a-z_]*|winupdate|schtasks|status|state|tools|hookspath|brew|wsl|gitup[a-z_]*|smartgit[a-z_]*|desktop_git[a-z_]*)\.sh|usage\.md'
+GSG_LIFECYCLE_RE='(install[a-z_]*|uninstall|autoupdate[a-z_]*|winupdate|schtasks|status|state|tools|hookspath|brew|wsl|gitup[a-z_]*|smartgit[a-z_]*|desktop_git[a-z_]*|system_[a-z_]*)\.sh|usage\.md'
 
 test_the_hook_guard_pattern_names_every_install_time_library() {
     cd -- "$GSG_PROJECT" || return 1
     local f
     for f in lib/install/install*.sh lib/install/uninstall.sh lib/autoupdate/autoupdate*.sh lib/autoupdate/install_timer.sh lib/platform/winupdate.sh lib/platform/schtasks.sh \
-        lib/gitup/gitup*.sh lib/integrations/smartgit/smartgit*.sh lib/integrations/desktop/desktop_git*.sh; do
+        lib/gitup/gitup*.sh lib/integrations/smartgit/smartgit*.sh lib/integrations/desktop/desktop_git*.sh lib/*/system_*.sh; do
         grep -qE "$GSG_LIFECYCLE_RE" <<<"source \"\$GSG_ROOT/$f\"" || fail "the hook guard does not name $f"
     done
 }

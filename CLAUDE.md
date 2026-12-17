@@ -296,6 +296,17 @@ This file is an index: each topic states what must not break and links the doc h
   only files of ours are rewritten or removed; the chain skips the scan on git 2.54+; no `environment.d`. A plain install links (`--dont-link-desktop-git`
   off for one run); an automatic refusal is a notice, never a failed install:
   [install.md](docs/install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git), [platforms.md](docs/platforms.md#github-desktop-on-linux).
+- **System install** (`--system`, #87, Linux; `lib/install/install_system*.sh`, `lib/cli/system_cli.sh`, `lib/inspect/system_*.sh`;
+  guide [system-install.md](docs/system-install.md)), each rule in [system-install.md#maintainer-notes](docs/system-install.md#maintainer-notes):
+  - **clean start:** only an exact `--system` argument as root enters it; one `env -i` re-exec, then the source tree is judged before any
+    library loads; without `--system` every command stays byte for byte as before.
+  - **seams non-root only:** `GSG_SYSTEM_TEST_*` (and the seam's `GIT_CONFIG_SYSTEM`) refused as root, exit 2, announced `TEST OVERRIDE`.
+  - **machine state is not the user state format:** `state` and `pending` use `sys_record_read`/`sys_record_write`, never `lib/core/state.sh`.
+  - **rollback-only recovery:** a pending install is rolled back from the live values under the lock (finished forward only when the
+    state names it); one config key per write, checked before and after.
+  - **per-generation release record:** `generations/<id>/release`; the release-key code is reused with machine paths, not changed.
+  - **the hook unchanged:** a generation is a complete share; `hooks/` and `lib/core/` do not change for it; plain status and doctor see
+    it only through system-scope records.
 - **CI on real platforms** (`platforms.yml`): `workflow_dispatch` only, never merge a `push:` trigger; read the artifacts, not the logs;
   `ubuntu.sh` never mentions `--skip-isolation`: [platform-testing.md#ci-on-real-platforms](docs/platform-testing.md#ci-on-real-platforms).
 

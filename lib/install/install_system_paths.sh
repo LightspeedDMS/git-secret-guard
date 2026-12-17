@@ -1,0 +1,254 @@
+# shellcheck shell=bash
+
+# ^ coupled lib/install/install.sh GSG_SHARE_ITEMS; not loaded at the clean start; test:test_the_share_item_list_of_the_clean_start_equals_the_install_list
+SYS_SHARE_ITEMS=(hooks lib bin tools.lock VERSION)
+# ^ security fixed absolute paths, never PATH; these two judge the directories PATH is built from
+SYS_LS=/usr/bin/ls
+SYS_READLINK=/usr/bin/readlink
+# ^ external GNU ls with --time-style=+T prints one literal T for the date => group 6 is the name
+SYS_LS_RE='^([-dlcbps])([-rwxsStT]{9})([.+]?) +([0-9]+) +([0-9]+) +[0-9]+ +[0-9]+ T (.*)$'
+SYS_MAX_TREE_ENTRIES=2000
+SYS_MAX_TREE_LINES=10000
+SYS_MAX_LINKS=40
+SYS_MAX_PATH_STEPS=4096
+SYS_MAX_TRUSTED_DIRS=32
+
+# ^ security the seam needs both a non-root uid and the variable; root refused it at the start (bin/git-secret-guard)
+sys_test_mode() { [ "$EUID" -ne 0 ] && [ -n "${GSG_SYSTEM_TEST_ROOT:-}" ]; }
+
+# ^ invariant sys_above_seam PATH; rc 0 = PATH lies above the seam's sandbox (the folder of GSG_SYSTEM_TEST_ROOT) => a host folder, not judged
+# ^ security only under sys_test_mode; root refused the seam => a real run trusts nothing new and judges every component from /
+sys_above_seam() { sys_test_mode && [[ ${GSG_SYSTEM_TEST_ROOT%/*} == "${1%/}"/* ]]; }
+
+sys_say() { printf '%s: %s\n' "$GSG_NAME" "$1" >&2; }
+
+# ^ invariant sys_split_colon TEXT fills SYS_SPLIT with the non-empty fields of a colon list; rc 1 above SYS_MAX_TRUSTED_DIRS fields
+sys_split_colon() {
+    local rest="$1" field n=0
+    SYS_SPLIT=()
+    while [ -n "$rest" ]; do
+        n=$((n + 1))
+        [ "$n" -le "$SYS_MAX_TRUSTED_DIRS" ] || return 1
+        field="${rest%%:*}"
+        if [ "$field" = "$rest" ]; then rest=""; else rest="${rest#*:}"; fi
+        if [ -n "$field" ]; then SYS_SPLIT+=("$field"); fi
+    done
+}
+
+# ^ coupled bin/git-secret-guard --system start; its PATH, bash candidates and HOME must equal these, system_start_verify refuses a mismatch
+sys_paths_init() {
+    local root="" d
+    SYS_TRUSTED_UIDS=(0)
+    SYS_TRUSTED_DIRS=(/usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin)
+    SYS_BASH_CANDS=(/usr/bin/bash /bin/bash)
+    if sys_test_mode; then
+        root="$GSG_SYSTEM_TEST_ROOT"
+        case "$root" in
+            /*) ;;
+            *) sys_say "GSG_SYSTEM_TEST_ROOT must be an absolute path"; return 1 ;;
+        esac
+        SYS_TRUSTED_UIDS+=("$EUID")
+        if [ -n "${GSG_SYSTEM_TEST_PATH:-}" ]; then
+            sys_split_colon "$GSG_SYSTEM_TEST_PATH" || { sys_say "GSG_SYSTEM_TEST_PATH has more than $SYS_MAX_TRUSTED_DIRS folders"; return 1; }
+            SYS_TRUSTED_DIRS=("${SYS_SPLIT[@]}") SYS_BASH_CANDS=()
+            for d in "${SYS_TRUSTED_DIRS[@]}"; do SYS_BASH_CANDS+=("$d/bash"); done
+        fi
+    fi
+    # shellcheck disable=SC2034 # read by lib/install/install_system_start.sh:sys_env_verdict
+    SYS_START_PATH="$(IFS=: && printf '%s' "${SYS_TRUSTED_DIRS[*]}")"
+    SYS_VAR="$root/var/lib/git-secret-guard"
+    SYS_OPT="$root/opt/git-secret-guard"
+    SYS_DIRS_OK=$'\n'
+    # shellcheck disable=SC2034 # read by lib/install/install_system*.sh (design §2.1)
+    SYS_RELEASES="$SYS_OPT/releases" SYS_STATE="$SYS_VAR/state" SYS_PENDING="$SYS_VAR/pending" SYS_LOCK="$SYS_VAR/lock" \
+        SYS_GENRECS="$SYS_VAR/generations"
+    # shellcheck disable=SC2034 # read by lib/install/install_system_start.sh:sys_env_verdict
+    SYS_HOME="$SYS_VAR/home"
+    # shellcheck disable=SC2034 # read by lib/install/install_system_gen.sh:sys_exec_cause
+    SYS_FAPOLICYD_FIFO="$root/run/fapolicyd/fapolicyd.fifo"
+    # shellcheck disable=SC2034 # read by lib/install/install_release_key.sh
+    GSG_RELEASE_KEY_RECORD="$SYS_VAR/allowed_signers"
+}
+
+# ^ invariant sys_ls_line_ok LINE PATH WANT; WANT d = directory, f = regular file with one link, x = regular file with an x bit, t = directory or file
+# ^ why any link count for x, not one; make install of git hard-links bin/git to libexec, fs.protected_hardlinks stops a foreign alias (review R1)
+# ^ invariant rc 1 sets REPLY = the reason naming PATH; the owner must be a trusted uid, no group or other write, no ACL
+sys_ls_line_ok() {
+    local line="$1" p="$2" want="$3" type perms acl nlink uid u ok=0
+    if ! gsg_re "$line" "$SYS_LS_RE" SYS_LS_RE; then
+        REPLY="$p cannot be judged (ls lists it in no known shape)"
+        return 1
+    fi
+    type="${BASH_REMATCH[1]}" perms="${BASH_REMATCH[2]}" acl="${BASH_REMATCH[3]}" nlink="${BASH_REMATCH[4]}" uid="${BASH_REMATCH[5]}"
+    if [ "$type" = l ]; then REPLY="$p is a link"; return 1; fi
+    for u in "${SYS_TRUSTED_UIDS[@]}"; do if [ "$u" = "$uid" ]; then ok=1; fi; done
+    if [ "$ok" -ne 1 ]; then REPLY="$p is owned by uid $uid"; return 1; fi
+    if [ "${perms:4:1}" = w ] || [ "${perms:7:1}" = w ]; then REPLY="$p is writable by group or other"; return 1; fi
+    if [ "$acl" = + ]; then REPLY="$p has an ACL"; return 1; fi
+    case "$want$type" in
+        dd | td | t-) return 0 ;;
+        f- | x-) ;;
+        d*) REPLY="$p is not a directory"; return 1 ;;
+        *) REPLY="$p is not a regular file"; return 1 ;;
+    esac
+    if [ "$want" = f ] && [ "$nlink" != 1 ]; then REPLY="$p has $nlink hard links"; return 1; fi
+    if [ "$want" = x ]; then
+        case "${perms:2:1}${perms:5:1}${perms:8:1}" in
+            *[xst]*) ;;
+            *) REPLY="$p is not executable"; return 1 ;;
+        esac
+    fi
+}
+
+# ^ perf a protected folder is listed once per run; test:test_a_folder_judged_protected_is_listed_once_per_run_and_a_machine_folder_each_time
+# ^ security each parent was judged too => only a trusted uid can change it; SYS_OPT and SYS_VAR change during the run => judged each time
+sys_entry_ok() {
+    local out
+    if [ "$2" = d ] && [ -n "${SYS_DIRS_OK:-}" ] && [[ $SYS_DIRS_OK == *$'\n'"$1"$'\n'* ]]; then return 0; fi
+    out="$(LC_ALL=C "$SYS_LS" -ldn --time-style=+T -- "$1" 2>/dev/null)" || {
+        REPLY="$1 does not exist or cannot be read"
+        return 1
+    }
+    sys_ls_line_ok "$out" "$1" "$2" || return 1
+    if [ "$2" != d ] || [ -z "${SYS_DIRS_OK:-}" ]; then return 0; fi
+    case "$1" in
+        "$SYS_OPT" | "$SYS_OPT"/* | "$SYS_VAR" | "$SYS_VAR"/*) ;;
+        *) SYS_DIRS_OK+="$1"$'\n' ;;
+    esac
+}
+
+# ^ invariant sys_path_protected PATH dir|file|exec; rc 0 sets REPLY = the resolved path, rc 1 sets REPLY = the reason naming the component
+# ^ security every component from / is judged, a link is resolved and its target judged again; at most SYS_MAX_LINKS links
+sys_path_protected() {
+    local path="$1" kind="$2" cur="" rest comp next target want links=0 steps=0
+    case "$kind" in
+        dir) want=d ;;
+        file) want=f ;;
+        exec) want=x ;;
+        *) REPLY="unknown kind $kind"; return 1 ;;
+    esac
+    case "$path" in
+        /*) ;;
+        *) REPLY="[$path] is not an absolute path"; return 1 ;;
+    esac
+    if [[ $path == *[[:cntrl:]]* ]]; then REPLY="a path holds a control character"; return 1; fi
+    if ! sys_above_seam /; then sys_entry_ok / d || return 1; fi
+    rest="${path#/}"
+    while [ -n "$rest" ]; do
+        steps=$((steps + 1))
+        if [ "$steps" -gt "$SYS_MAX_PATH_STEPS" ]; then REPLY="$path has too many components"; return 1; fi
+        comp="${rest%%/*}"
+        if [ "$comp" = "$rest" ]; then rest=""; else rest="${rest#*/}"; fi
+        case "$comp" in
+            "" | .) continue ;;
+            ..) cur="${cur%/*}"; continue ;;
+        esac
+        next="$cur/$comp"
+        if [ -L "$next" ]; then
+            links=$((links + 1))
+            if [ "$links" -gt "$SYS_MAX_LINKS" ]; then REPLY="$path: a link chain that does not end"; return 1; fi
+            target="$("$SYS_READLINK" -- "$next")" || { REPLY="cannot read the link $next"; return 1; }
+            case "$target" in /*) cur="" ;; esac
+            target="${target#/}"
+            if [ -n "$rest" ]; then rest="$target/$rest"; else rest="$target"; fi
+            continue
+        fi
+        if sys_above_seam "$next"; then cur="$next"; continue; fi
+        if [ -n "$rest" ]; then sys_entry_ok "$next" d || return 1; else sys_entry_ok "$next" "$want" || return 1; fi
+        cur="$next"
+    done
+    REPLY="${cur:-/}"
+}
+
+# ^ invariant sys_tree_protected ROOT judges ROOT, each item of SYS_SHARE_ITEMS and every entry below them; no link, bounded entries and lines
+# ^ external ls -R names a directory argument only in its header line => each item is judged with its own ls -ld first
+sys_tree_protected() {
+    local root="$1" out line item dir="" n=0
+    local -a lines=()
+    sys_path_protected "$root" dir || return 1
+    for item in "${SYS_SHARE_ITEMS[@]}"; do sys_entry_ok "$root/$item" t || return 1; done
+    out="$(cd -- "$root" && LC_ALL=C "$SYS_LS" -lnRA --time-style=+T -- "${SYS_SHARE_ITEMS[@]}" 2>&1)" || {
+        REPLY="cannot list the tree below $root"
+        return 1
+    }
+    mapfile -t -n $((SYS_MAX_TREE_LINES + 1)) lines < <(printf '%s\n' "$out")
+    if [ "${#lines[@]}" -gt "$SYS_MAX_TREE_LINES" ]; then REPLY="the listing of $root has more than $SYS_MAX_TREE_LINES lines"; return 1; fi
+    for line in "${lines[@]}"; do
+        if gsg_re "$line" "$SYS_LS_RE" SYS_LS_RE; then
+            n=$((n + 1))
+            if [ "$n" -gt "$SYS_MAX_TREE_ENTRIES" ]; then REPLY="$root holds more than $SYS_MAX_TREE_ENTRIES entries"; return 1; fi
+            # ^ invariant a top-level file has no header line => its name is relative to ROOT, like an entry below a header
+            sys_ls_line_ok "$line" "$root/$dir${BASH_REMATCH[6]%% -> *}" t || return 1
+            continue
+        fi
+        case "$line" in
+            "" | "total "*) ;;
+            *:) dir="${line%:}/" ;;
+            *) REPLY="the listing of $root holds a line of no known shape"; return 1 ;;
+        esac
+    done
+}
+
+# ^ invariant sys_gen_protected GEN judges GEN/share as sys_tree_protected does, GEN/libexec and each scanner in it (manual test D MD2)
+# ^ invariant rc 1 sets REPLY = the reason; at most SYS_MAX_TREE_ENTRIES libexec entries
+sys_gen_protected() {
+    local f n=0
+    sys_tree_protected "$1/share" || return 1
+    sys_entry_ok "$1/libexec" d || return 1
+    for f in "$1/libexec"/* "$1/libexec"/.[!.]*; do
+        if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+        n=$((n + 1))
+        if [ "$n" -gt "$SYS_MAX_TREE_ENTRIES" ]; then REPLY="$1/libexec holds more than $SYS_MAX_TREE_ENTRIES entries"; return 1; fi
+        sys_entry_ok "$f" f || return 1
+    done
+}
+
+# ^ invariant drops each unprotected trusted directory with one note naming it; PATH = the joined survivors
+sys_trusted_dirs_filter() {
+    local d
+    local -a kept=()
+    for d in "${SYS_TRUSTED_DIRS[@]}"; do
+        if [ ! -e "$d" ]; then continue; fi
+        if sys_path_protected "$d" dir; then
+            kept+=("$d")
+        else
+            printf '%s: note: %s is not searched: %s\n' "$GSG_NAME" "$d" "$REPLY" >&2
+        fi
+    done
+    SYS_TRUSTED_DIRS=("${kept[@]}")
+    PATH="$(IFS=: && printf '%s' "${SYS_TRUSTED_DIRS[*]}")"
+}
+
+# ^ invariant sys_find_tool NAME sets REPLY = the first executable NAME in the trusted directories when protected; rc 1 = not protected, 2 = none
+# ^ security the first one, not the first protected one; a lookup by name through PATH runs the first => it must be the file judged
+sys_find_tool() {
+    local d
+    for d in "${SYS_TRUSTED_DIRS[@]}"; do
+        if [ ! -f "$d/$1" ] || [ ! -x "$d/$1" ]; then continue; fi
+        if ! sys_path_protected "$d/$1" exec; then return 1; fi
+        REPLY="$d/$1"
+        return 0
+    done
+    REPLY="$1 was not found in ${SYS_TRUSTED_DIRS[*]}"
+    return 2
+}
+
+SYS_GEN_ID_RE='^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}\.[1-9][0-9]{0,8}$'
+
+sys_gen_id_valid() { gsg_re "$1" "$SYS_GEN_ID_RE" SYS_GEN_ID_RE; }
+
+# ^ invariant sys_cmd_generation TEXT; rc 0 sets REPLY = the id when TEXT equals byte for byte the command of the named generation and its recorded bash
+# ^ security the settings are sourced only after the file is judged protected; a missing or foreign generation is no match
+sys_cmd_generation() {
+    local text="$1" rest id settings bash_bin want
+    rest="${text#*"$SYS_RELEASES/"}"
+    if [ "$rest" = "$text" ]; then return 1; fi
+    id="${rest%%/*}"
+    sys_gen_id_valid "$id" || return 1
+    settings="$SYS_RELEASES/$id/share/settings"
+    sys_path_protected "$settings" file || return 1
+    bash_bin="$(load_settings "$settings" >/dev/null 2>&1 && printf '%s' "${BASH_BIN:-}")" || return 1
+    want="$(hook_command_text "$SYS_RELEASES/$id/share" "$bash_bin" 2>/dev/null)" || return 1
+    if [ -z "$bash_bin" ] || [ "$want" != "$text" ]; then return 1; fi
+    REPLY="$id"
+}

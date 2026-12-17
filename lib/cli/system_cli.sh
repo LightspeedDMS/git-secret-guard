@@ -1,0 +1,132 @@
+# shellcheck shell=bash
+
+# ^ invariant rc 0 = the command is install, uninstall, status, doctor or update and an argument is exactly --system
+# ^ coupled bin/git-secret-guard --system start; it enters the clean start for the same commands
+system_wants() {
+    local a
+    case "${1:-}" in
+        install | uninstall | status | doctor | update) ;;
+        *) return 1 ;;
+    esac
+    for a in "$@"; do if [ "$a" = --system ]; then return 0; fi; done
+    return 1
+}
+
+# ^ invariant usage errors (exit 2) come before the privilege check and before any check of the machine
+system_main() {
+    local cmd="$1"
+    shift
+    case "$cmd" in
+        install) sys_cli_install "$@" ;;
+        uninstall) sys_cli_uninstall "$@" ;;
+        status) sys_cli_status "$@" ;;
+        doctor) sys_cli_doctor "$@" ;;
+        *) usage_error "$cmd is not available with --system yet (#188)" ;;
+    esac
+}
+
+# ^ coupled pin texts with bin/git-secret-guard:cmd_install; test:test_every_flag_matrix_row_gives_its_message_and_exit_status
+sys_cli_install() {
+    local arg next="" pin="" tools="" flag
+    local -a noeffect=()
+    for arg in "$@"; do
+        case "$next" in
+            pin)
+                next="" pin="$arg"
+                if ! gsg_re "$pin" "$GSG_RELEASE_FPR_RE" GSG_RELEASE_FPR_RE; then
+                    usage_error "install: [$pin] is not a SHA256: fingerprint (ssh-keygen -l -E sha256 prints one)"
+                    return
+                fi
+                continue
+                ;;
+            tools)
+                next="" tools="$arg"
+                case "$tools" in
+                    /*) ;;
+                    *) usage_error "install: --tools-from needs an absolute directory, got [${tools//[[:cntrl:]]/?}]"; return ;;
+                esac
+                continue
+                ;;
+        esac
+        case "$arg" in
+            --system) ;;
+            --signing-key-fingerprint) next=pin ;;
+            --tools-from) next=tools ;;
+            --dont-configure-smartgit | --dont-link-desktop-git | --dont-change-path) noeffect+=("$arg") ;;
+            --auto-update) usage_error "--auto-update is not available with --system yet (#188)"; return ;;
+            --with-timer) usage_error "$arg cannot be used with --system"; return ;;
+            --upgrade-git | --take-over-system-git) usage_error "$arg cannot be used with --system; prepare Git separately"; return ;;
+            --replace-hooks-path) usage_error "$arg cannot be used with --system; the per-user install keeps this choice"; return ;;
+            --configure-smartgit | --allow-smartgit-sandbox-removal | --link-desktop-git)
+                usage_error "$arg cannot be used with --system; use the per-user integration"
+                return
+                ;;
+            *) usage_error "install: unknown option [$arg]"; return ;;
+        esac
+    done
+    case "$next" in
+        pin) usage_error "install: --signing-key-fingerprint needs a value, SHA256:..."; return ;;
+        tools) usage_error "install: --tools-from needs a directory"; return ;;
+    esac
+    # ^ security the caller's TMPDIR is judged, never used; the clean start passes it as GSG_SYSTEM_CALLER_TMPDIR
+    if [ "${GSG_SYSTEM_MODE:-0}" = 1 ]; then
+        TMPDIR="${GSG_SYSTEM_CALLER_TMPDIR:-}" gsg_tmpdir_refused && return 1
+    elif gsg_tmpdir_refused; then
+        return 1
+    fi
+    sys_cli_privileged install || return 1
+    for flag in "${noeffect[@]}"; do printf '%s: %s has no effect with --system\n' "$GSG_NAME" "$flag"; done
+    # shellcheck disable=SC2034 # read by lib/install/install_release_key.sh and lib/install/install_system.sh
+    SIGNING_KEY_PIN="$pin" SYS_TOOLS_FROM="$tools"
+    system_install_run
+}
+
+# ^ security GSG_SYSTEM_MODE is set only by system_start_verify in this process; the start unsets an inherited one
+sys_cli_privileged() {
+    if [ "${GSG_SYSTEM_MODE:-0}" = 1 ]; then
+        sys_seam_announce
+        return 0
+    fi
+    printf '%s: %s --system must be run as root; nothing changed\n' "$GSG_NAME" "$1" >&2
+    return 1
+}
+
+sys_cli_uninstall() {
+    local arg remove=0 keep=0
+    for arg in "$@"; do
+        case "$arg" in
+            --system) ;;
+            --keep-system-git) keep=1 ;;
+            --remove-tools) remove=1 ;;
+            *) usage_error "uninstall: unknown option [$arg]"; return ;;
+        esac
+    done
+    sys_cli_privileged uninstall || return 1
+    if [ "$remove" -eq 1 ]; then printf '%s: --remove-tools is implied with --system\n' "$GSG_NAME"; fi
+    system_uninstall_run "$keep"
+}
+
+sys_cli_status() {
+    local arg
+    for arg in "$@"; do
+        if [ "$arg" != --system ]; then usage_error "status --system takes no other arguments"; return; fi
+    done
+    if [ "${GSG_SYSTEM_MODE:-0}" = 1 ]; then sys_seam_announce; fi
+    system_status_run
+}
+
+# ^ invariant the incompatible flags stay usage errors after doctor --system arrives (#87 PR 2); only the last line changes then
+sys_cli_doctor() {
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            --system | --with-repos) ;;
+            --roots) usage_error "$arg cannot be used with --system; use --with-repos"; return ;;
+            --recheck) usage_error "$arg cannot be used with --system; run plain doctor --recheck as the committing account"; return ;;
+            --account-report) usage_error "$arg cannot be used with --system"; return ;;
+            -*) usage_error "doctor: unknown option [$arg]"; return ;;
+            *) usage_error "doctor: unexpected argument [$arg]"; return ;;
+        esac
+    done
+    usage_error "doctor --system is not available yet"
+}

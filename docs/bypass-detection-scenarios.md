@@ -154,6 +154,20 @@ A key with no shape of its own (no prefix) written bare is a Hook gap: a rule fo
 | D24 | JetBrains IDE with "Run Git hooks" unchecked | Detect | Hook gap (the IDE commits with `--no-verify`, like D01: [JetBrains help, Commit changes locally](https://www.jetbrains.com/help/idea/commit-and-push-changes.html) says clearing the checkbox disables Git hooks for that commit, and `GitRepositoryCommitter.kt` in `JetBrains/intellij-community` adds `--no-verify` when `isSkipHooks` is set) |
 | D25 | libgit2- or JGit-based client (e.g. Eclipse EGit) that may not run hooks | Record → Server | Record |
 
+### With a machine-wide install (`install --system`)
+
+For an account covered only by the [system install](system-install.md) (no per-user install), these rows answer differently; every
+other row is the same as above.
+
+| ID | System install |
+|---|---|
+| C03 | Prevented: the rule file, `settings` and the scanners live in a root-owned generation the account cannot edit |
+| D06 | Hook gap: `GIT_CONFIG_NOSYSTEM=1` turns the system config off for that command, so the commit is not scanned; the account's own `status` then says `not installed` |
+| D07 | An alternate `GIT_CONFIG_GLOBAL` leaves the system keys in force (still scanned); disabling the hook through `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS` is the same gap as for a per-user install |
+| Persistent overrides | A `hook.git-secret-guard.command` or a `hook.<event>.enabled=false` in the account's global config wins over the system one (Git reads the global config later): Detect, by the account's `status` and `doctor` (`MISMATCH`, or the event as a PROBLEM) |
+| D11 | Prevented: the hook files are root's, and the hook command runs the script through the recorded bash |
+| D12 | Covered: `settings` names the scanners by absolute path in the generation's `libexec/` |
+
 ## E. Elevated bypass — MANUAL, test VM only, run by IT
 
 Testers without admin rights must not run these. IT runs them in a dedicated test VM, through the organisation's elevation process.

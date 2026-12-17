@@ -517,3 +517,116 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **Why rare.** It needs identical material in two units of one scan; a real history seldom repeats a diff with its message.
 - **If hit.** Nothing to do: the finding's text names what to fix, and fixing it fixes both units.
 - **Possible fix.** Queue one job per key and keep a list of units per key in `AUDIT_LLM_KEYLOC`, so each unit reports the finding.
+
+## System install: a commit still running on a generation that a prune removes
+
+- **What.** `install --system` keeps the active and the previous generation and removes older ones
+  ([system-install.md](system-install.md#what-install-does)). A commit that started on a generation two upgrades old, and is still
+  running when the second upgrade prunes it, loses its files mid-run.
+- **Why rare.** It needs two upgrades in a row while one commit is still being scanned.
+- **If hit.** That commit fails with an error and is not made; committing again runs the live generation.
+- **Possible fix.** Keep a generation until no process runs from it (a check of `/proc/*/cwd` and open files before the removal).
+
+## System install: a Git package change moves the system config
+
+- **What.** The machine state records the system config the selected git reported. If a git package or build installed later makes
+  another candidate the selected git, and its `git var GIT_CONFIG_SYSTEM` names another file, `install --system` and `uninstall
+  --system` refuse: `the machine state names the system config <a>, the selected git reads <b>; nothing changed`.
+- **Why rare.** Distribution gits read `/etc/gitconfig`; it needs a source build with another prefix appearing, or one disappearing.
+- **If hit.** Put the recorded git back as the first protected candidate, run `uninstall --system`, then install again with the new git.
+- **Possible fix.** Let uninstall use the recorded `git=` and target of the state when it is still protected.
+
+## System install: unusual formatting of the system config
+
+- **What.** Before its first write, install proves on a scratch copy that Git can add the keys and remove them again without changing
+  another byte. Some hand formatting (an unterminated comment line, a section header Git rewrites) fails that proof:
+  `Git cannot write the managed keys into <file> without changing other bytes; tidy the file`.
+- **Why rare.** Packaged and hand-written configs are almost always in the form Git writes.
+- **If hit.** Nothing changes. Tidy the file (for example end the last line with a newline), then install again.
+- **Possible fix.** None planned: writing the file other than through Git would be a second config writer.
+
+## System install: no `/usr/bin/ls`
+
+- **What.** Before it can load any library, the clean start judges the source tree with `/usr/bin/ls` at that fixed path. A system
+  without it refuses with `the source tree is not protected at /`.
+- **Why rare.** Every supported distribution, merged-`/usr` or not, ships coreutils' `ls` in `/usr/bin`.
+- **If hit.** The refusal names `/`, which misleads. Nothing changes.
+- **Possible fix.** Try `/bin/ls` as a second fixed path, or name the missing tool.
+
+## System install: an ACL on a machine path
+
+- **What.** Any ACL (an `ls -l` mode ending in `+`) on the source tree, a trusted folder, a tool, the system config, an include or a
+  machine folder refuses that path, even an ACL that grants no write.
+- **Why rare.** These are root-owned system paths; ACLs on them are unusual.
+- **If hit.** The refusal names the path. Remove the ACL (`setfacl -b <path>`) and run the command again.
+- **Possible fix.** Read the ACL with `getfacl` and refuse only write entries; it adds a dependency.
+
+## System install: a passwd source slower than 30 seconds
+
+- **What.** `install --system` lists the passwd database with `getent passwd` under a 30-second bound, to check the source tree is
+  outside every account home. A directory service (LDAP, SSSD with enumeration) that does not answer in time refuses: `getent passwd
+  failed or took longer than 30 s`. More than 500 accounts refuse too.
+- **Why rare.** Local accounts answer at once; SSSD does not enumerate by default.
+- **If hit.** Nothing changes. Run it again once the directory server answers.
+- **Possible fix.** A bound the admin can raise for one run.
+
+## System install: a lock that vanishes on every try
+
+- **What.** A lifecycle command that finds the machine lock taken reads it to see who holds it. If the lock disappears between those
+  two steps on all 31 tries, the refusal reads `another lifecycle command (pid ) holds <lock>; nothing changed`, with no pid.
+- **Why rare.** It needs another root lifecycle command to release the lock in that instant 31 times in a row.
+- **If hit.** Run the command again.
+- **Possible fix.** Retry without counting a try when the lock vanished.
+
+## System install: an install started while an uninstall removes the folders
+
+- **What.** `uninstall --system` releases the machine lock (which lives in `/var/lib/git-secret-guard`) before it removes the empty
+  machine folders. An `install --system` that takes the lock in that gap can find its folders gone and fails.
+- **Why rare.** It needs two root lifecycle commands started within a fraction of a second.
+- **If hit.** The install exits 1 with its pending record kept; the next `install --system` rolls it back and installs. Never silent.
+- **Possible fix.** Keep the lock outside the folders the uninstall removes.
+
+## System install: empty folders left by an install that lost a race
+
+- **What.** An `install --system` that loses a race to a simultaneous `uninstall --system` refuses correctly, but can leave an empty
+  `/var/lib/git-secret-guard/generations` and `/opt/git-secret-guard/releases`.
+- **Why rare.** Two root lifecycle commands at once.
+- **If hit.** Nothing to do: the next lifecycle command removes them.
+- **Possible fix.** Remove the folders the run made before it exits, under the lock.
+
+## System install: a system git takeover record accounts cannot read
+
+- **What.** A per-user `install --take-over-system-git` writes its record to `/var/lib/git-secret-guard/system-git/`, readable by
+  every account. `install --system` makes `/var/lib/git-secret-guard` mode 0700, so on a machine with both, an account's `status` and
+  `doctor` can no longer name the takeover.
+- **Why rare.** It needs a takeover (RPM systems, old packaged git) and a system install on one machine.
+- **If hit.** Only the takeover line of an account's report is missing; root sees the record. Nothing is unscanned by it.
+- **Possible fix.** Move the takeover record to its own folder outside root's private state.
+
+## System install: a generation serial given again after a rollback
+
+- **What.** A generation id is `<x.y.z>.<serial>`, the serial one above the highest on disk and in the state. A rollback removes the
+  generation it published, so the next install can give that serial again.
+- **Why rare.** It needs an interrupted install; the reused id never names two generations at once.
+- **If hit.** Nothing to do: the folder was removed before the id is given again.
+- **Possible fix.** Count the pending record's `proposed` generation among the serials seen.
+
+## System install: repository coverage counted while an account's own command wins
+
+- **What.** An account that a system install covers sets its own `hook.git-secret-guard.command` in its global config to something
+  that does not scan. `doctor` still counts its repositories as covered (`1 repos, 1 covered`): the per-repository
+  check reads the listed hook name, as it does for a per-user install.
+- **Why rare.** The account has to replace the command itself.
+- **If hit.** The machine section already reports the PROBLEM (`MISMATCH (another hook.git-secret-guard.command wins over the
+  system generation <id>; ...)`) and doctor exits 1; remove the account's own value.
+- **Possible fix.** Let the per-repository check compare the winning command, not only the hook name.
+
+## System install: `status --system` from a working folder the account cannot read
+
+- **What.** An account runs `status --system` from a folder it cannot read (for example after `runuser` from another user's home). It
+  gets `the system config cannot be read or judged by this account; run status --system as root`, exit 2, though the system config
+  is readable: git's repository discovery in the working folder fails, not the config.
+- **Why rare.** It needs a working folder the account cannot read.
+- **If hit.** Run it from a folder the account can read, for example its home. Plain `status` and `doctor` name the real cause
+  (`cannot read the global git config ... error reading '<folder>/.git'`).
+- **Possible fix.** Read the system config with `git -C /`, as the plain views do.

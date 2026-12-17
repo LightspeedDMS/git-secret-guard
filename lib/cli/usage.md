@@ -87,6 +87,20 @@ commands:
         newer) and refuses an unsigned tag or one signed by another key before any change; anything else installs and
         says it is not a verified release. --signing-key-fingerprint refuses a tree whose key has another fingerprint
         (the README has the project's). update installs only tags signed by the recorded key; a failed check is a skip.
+  install --system [--tools-from DIR] [--signing-key-fingerprint SHA256:...]
+        Machine-wide install (Linux, as root; macOS and Windows are refused). Start it by the absolute, physical path
+        of bin/git-secret-guard in a root-owned copy outside every account home; it starts over in a clean environment
+        (env -i, a fixed PATH of root-owned folders) and refuses a source tree, folder or tool that is not root-owned,
+        is writable by group or other, carries an ACL or is reached through a link. It checks the machine (a root-owned
+        git >= 2.54, the system config git var GIT_CONFIG_SYSTEM names and its includes, the tools, the release key),
+        publishes a generation under /opt/git-secret-guard/releases, checks it runs as an ordinary account, then writes
+        the hook keys to the system config one at a time; it keeps the active and the previous generation, rolls back
+        a run that did not finish, and says "already installed" when nothing would change.
+        --tools-from DIR takes the scanner archives from a root-owned folder (it needs --system).
+        Refused with --system: --auto-update, --with-timer, --upgrade-git, --take-over-system-git, --replace-hooks-path,
+        --configure-smartgit, --allow-smartgit-sandbox-removal, --link-desktop-git. No effect: --dont-configure-smartgit,
+        --dont-link-desktop-git, --dont-change-path.
+        doctor --system [--with-repos] and doctor --account-report answer "not available yet" (exit 2).
   uninstall [--remove-tools] [--keep-system-git]
         Remove what install added and restore the recorded core.hooksPath (SmartGit and the Desktop link are
         undone first), with the records in the state directory, the checkpoints of scan included. Says
@@ -94,6 +108,11 @@ commands:
         --remove-tools also removes the scanners that install itself downloaded.
         Stops, changing nothing, while a system git takeover is active or half done; --keep-system-git lets it
         finish and prints the undo by hand.
+  uninstall --system [--keep-system-git]
+        --system (Linux, as root) removes the machine-wide install: its keys in the system config, every
+        generation and its private records, each only while unchanged. It first rolls back an unfinished install
+        or finishes an unfinished uninstall. A managed key changed by hand refuses with nothing removed; a config
+        it created goes only while empty. --remove-tools is implied. Accounts' own installs are not touched.
   restore-system-git
         Undo a system git takeover: puts the saved RPM files back (hash checked), removes the dnf excludepkgs entry
         and the backup directory. Needs no network. Says "nothing to restore" and exits 0 when there is no takeover.
@@ -118,6 +137,14 @@ commands:
         dim dot); doctor, the commit hook and the command outcome lines use the same icons. NO_COLOR (any value) turns
         them off, CLICOLOR_FORCE (any value) turns them on for a pipe, and TERM=dumb or a non-UTF-8 locale keeps plain text.
         Pipes, logs and the text of this help stay plain.
+        An account the machine-wide install alone covers sees "installed: system generation <id>" and the checks of
+        that generation; with a per-user install as well, one line says which hook command wins.
+  status --system
+        The machine-wide install (Linux): the git and system config it uses, git hook list pre-commit and commit-msg
+        of the system scope, the class of the winning hook command (ours, another generation, foreign, missing), the
+        generation and its tools. As root also the machine state, an unfinished run (pending recovery) and the
+        release key; any other account gets one line "unavailable (needs root)" instead.
+        Exit 0 = no PROBLEM, 1 = a PROBLEM, 2 = this account cannot read the system config.
   doctor [--roots DIR...]
         Coverage report: the machine (install, hook config, tools, core.hooksPath, old git)
         and every repository under the roots (default: your home directory, on macOS without ~/Library;
@@ -128,6 +155,7 @@ commands:
         ${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/findings
         (PROBLEMs only: the machine and every repository this run checked are replaced, other records are
         kept until their repository is proven gone).
+        --with-repos needs --system and --account-report is not available yet (see install --system).
   doctor --recheck
         Re-check only what the findings record holds (the machine and each recorded repository), no search.
         Prints what is still a PROBLEM, drops what was fixed or no longer exists (said on stderr), rewrites the record.

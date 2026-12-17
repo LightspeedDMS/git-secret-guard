@@ -146,6 +146,9 @@ desktop_git_launcher_sets_path() {
     [ "$execs" -gt 0 ]
 }
 
+# ^ invariant 1 = a system-only account (set by lib/inspect/system_view.sh:sv_adopt_share) => no per-user install advice (manual test D MD1)
+DG_SYSTEM_ONLY=0
+
 # ^ invariant sets DG_STATE to none, unlinked (old Desktop git, nothing of ours), scans (Desktop git 2.54 or newer, nothing of ours), active or mismatch
 # ^ invariant DG_TEXT is the status text after the Desktop label (MISMATCH and the command for mismatch), DG_VER the git version; needs desktop_git_paths
 desktop_git_state() {
@@ -158,6 +161,7 @@ desktop_git_state() {
             DG_STATE=scans DG_TEXT="git $DG_VER runs the scan hook itself; no link is needed"
         else
             DG_STATE=unlinked DG_TEXT="git $DG_VER is not linked, so commits made in Desktop are not scanned; $fix"
+            if [ "$DG_SYSTEM_ONLY" -eq 1 ]; then DG_TEXT="${DG_TEXT%"; $fix"}"; fi
         fi
         return 0
     fi

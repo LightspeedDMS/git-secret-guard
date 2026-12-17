@@ -451,8 +451,11 @@ status_run() {
     state_read || return 1
     if [ -z "${GITUP_SYSTEM_PATH:-}" ]; then gitup_paths || return 1; fi
     if [ "$ST_EXISTS" -ne 1 ]; then
+        sv_detect
+        if [ "$SV_OK" -eq 1 ]; then sv_status_user; return; fi
         status_section install
         status_line PROBLEM installed "not installed (no state file at $GSG_STATE_FILE); run $GSG_NAME install"
+        if [ "$SV_FOUND" -eq 1 ]; then status_line PROBLEM "system install" "not recognised ($SV_REASON)"; fi
         status_section git
         status_git || true
         if gitup_system_git_state && [ "$GITUP_TK_STATE" != none ]; then status_system_git; fi
@@ -464,6 +467,7 @@ status_run() {
     status_section git
     status_git || git_ok=1
     status_git_lines "$git_ok" || status_line PROBLEM git "the git config could not be read; the lines above are incomplete"
+    sv_detect; sv_coexist_lines status_line
     status_tools || status_line PROBLEM tools "a tool setting could not be read; the lines above are incomplete"
     status_section clients
     smartgit_status_lines

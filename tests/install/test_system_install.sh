@@ -49,6 +49,7 @@ hook.git-secret-guard.event=commit-msg" "the command, then pre-commit, then comm
     assert_eq "$(sys_state_value command)" "$(sys_expected_command "$id")" "the state records the command"
     assert_eq "$(sys_state_value target_created)" yes "the state records the created target"
     assert_contains "$OUT" "git-secret-guard: CLI: $gen/share/bin/git-secret-guard" "the CLI path is printed"
+    assert_contains "$OUT" "git-secret-guard: to audit the accounts: $gen/share/bin/git-secret-guard doctor --system [--with-repos]" "the summary points to the audit"
     assert_contains "$OUT" "git-secret-guard: trufflehog 3.99.2: downloaded" "the tool source is named"
     assert_no_file "$SYS_VAR/pending" "no pending record after a finished install"
     assert_file "$SYS_VAR/generations/$id/release" "the release record of the generation"
@@ -209,7 +210,7 @@ sys_chain_uninstall() {
     gsgsys uninstall --system
     sys_stop_row uninstall config-deleted "" "uninstall"
     assert_contains "$ERR" "rolling back the unfinished install of generation $1.2" "uninstall rolls back the pending upgrade first"
-    assert_not_contains "$OUT" "doctor --system" "no pointer to a command not available yet"
+    assert_contains "$OUT" "/share/bin/git-secret-guard doctor --system lists the accounts it covered" "uninstall points to the account audit"
     assert_eq "$(sys_state_value command pending)" "$2" "the switch is undone before the uninstall starts"
     assert_eq "$(sys_state_value phases pending)" "planned commit-msg-gone pre-commit-gone command-gone config-deleted" "a real uninstall records its phases in order"
     assert_eq "$(sys_releases)" "$1.1" "the generation the pending uninstall names stays until the files go"

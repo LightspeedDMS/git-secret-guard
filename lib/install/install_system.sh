@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 
 # ^ invariant every program install --system runs by name; each is the first in the trusted folders and protected (sys_find_tool)
-SYS_REQUIRED_TOOLS=(sha256sum tar gzip ls stat setpriv cp mv install find chmod mkdir rm ln cmp mktemp sort env readlink sleep)
+SYS_REQUIRED_TOOLS=(sha256sum tar gzip ls stat setpriv cp mv install find chmod mkdir rm ln cmp mktemp sort env readlink sleep setsid)
 
 # ^ invariant every tool install --system runs comes from the protected trusted folders; rc 1 = each missing one named
 sys_install_tools_check() {
@@ -26,6 +26,7 @@ sys_install_tools_check() {
             readlink) SYS_LOCK_READLINK="$REPLY" ;;
             sleep) SYS_LOCK_SLEEP="$REPLY" ;;
             env) SYS_EXEC_ENV="$REPLY" ;;
+            setsid) SYS_EXEC_SETSID="$REPLY" ;;
         esac
     done
     if [ -n "$SYS_TOOLS_FROM" ] && ! sys_path_protected "$SYS_TOOLS_FROM" dir; then
@@ -138,6 +139,7 @@ sys_summary() {
     local id="$1" i src
     printf '%s: installed generation %s (version %s) for every account through %s\n' "$GSG_NAME" "$id" "$SYS_VERSION" "$SYS_TARGET"
     printf '%s: CLI: %s\n' "$GSG_NAME" "$SYS_RELEASES/$id/share/bin/git-secret-guard"
+    printf '%s: to audit the accounts: %s doctor --system [--with-repos]\n' "$GSG_NAME" "$SYS_RELEASES/$id/share/bin/git-secret-guard"
     for i in "${!GSG_TOOL_NAMES[@]}"; do
         src="${SYS_TOOL_SRC[$i]}"
         case "$src" in
@@ -180,9 +182,7 @@ system_install_run() {
     plan_active="$SYS_ST_GENERATION"
     sys_tools_plan || return 1
     if [ "$SYS_NEED_CURL" -eq 1 ] && ! sys_find_tool curl; then sys_say "curl was not found as a protected program; use --tools-from"; return 1; fi
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    sys_signal_traps || return 1
     trap sys_install_exit EXIT
     sys_machine_dirs || return 1
     sys_lock_take || return 1

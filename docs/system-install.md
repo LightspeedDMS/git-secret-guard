@@ -185,7 +185,8 @@ summary: 0 problems, 0 warnings
 - Exit 0 = no PROBLEM, 1 = a PROBLEM, 2 = this account cannot read the system config (`run status --system as root`) or the
   generation the command names (info rows `command: generation <id> (this account cannot read it)` and `generation: <id> (<share>
   cannot be read by this account)`; its commits then fail closed, the hook cannot start). It takes no
-  lock and writes nothing. It shows no account rows in this version.
+  lock and writes nothing. As root it ends with the accounts of the last [account audit](#the-account-audit-doctor---system); they never
+  change the exit status.
 
 ## What an account sees
 
@@ -219,16 +220,94 @@ shows `system generation <id> also installed; the per-user command wins`.
   `install --system` and `uninstall --system` never touch an account's files, state or config.
 - **System to per-user:** the account runs a per-user `install` (its command wins at once); the admin can then run `uninstall --system`.
 
+## The account audit: `doctor --system`
+
+```bash
+cd / && env -i /usr/bin/bash /opt/git-secret-guard/releases/<id>/share/bin/git-secret-guard doctor --system [--with-repos]
+```
+
+Root only (another account gets `doctor --system must be run as root; nothing changed`, exit 1), and only with a system install
+(`no system install (no machine state at ...); nothing audited`, exit 2). It answers, account by account, whether commits are scanned:
+
+```
+machine baseline:
+  ok       git /usr/local/bin/git: pre-commit effective, commit-msg effective, command ours (generation <x.y.z>.1)
+  ok       generation <x.y.z>.1: runs as an ordinary account
+account root (uid 0): privileged, machine baseline only
+account alice (uid 1001): known gap
+  info     git: /usr/local/bin/git
+  ok       pre-commit: effective (/usr/local/bin/git)
+  PROBLEM  commit-msg: absent (/usr/local/bin/git)
+  info     hook.git-secret-guard.event in global config (/home/alice/.gitconfig): empty, clears the earlier values
+  ok       command: the system generation wins (system config, /etc/gitconfig)
+account bob (uid 1002): complete, no gap
+  ...
+summary: 3 accounts: 1 complete without a gap, 1 with a known gap, 0 incomplete, 1 privileged; snapshot saved
+```
+
+- **Machine baseline:** each git in the trusted folders (one per physical folder) with both events of the system scope and the
+  command's class, then the generation's execution check again.
+- **Accounts:** every account `getent passwd` lists (at most 500; more, or a line of no passwd shape, is incomplete). uid 0 is
+  `privileged, machine baseline only`; a home that is not an absolute path is `incomplete`. Every other account gets a worker:
+  `setpriv` drops to its uid, gid and groups (no capability, `no_new_privs`), `env -i` with its `HOME`, the trusted `PATH` and
+  `LC_ALL=C`, from `/`, in a session of its own with no controlling terminal (`setsid`) and no descriptor of root's beyond its
+  standard ones, at most 120 seconds, 4 at a time.
+- **What a worker reports** (the generation's `doctor --account-report --frame`, run as that account): for each git on the trusted
+  `PATH`, `git hook list` of both events in a neutral bare repository with the account's global and system config; where each
+  `hook.git-secret-guard.*`, `hook.pre-commit.*`, `hook.commit-msg.*` and `core.hooksPath` key comes from (scope and file; an empty
+  value is shown as clearing the earlier ones); which command wins (the system generation, the account's own per-user copy, an
+  unrecognised one, none). A `git` in `~/.local/bin` or `~/bin` is named, never run. With `--with-repos` also the repositories under
+  the home as plain `doctor` finds them, with each linked worktree, their verdicts and local and worktree keys. The repositories are
+  judged with the first git of 2.54 or newer on the trusted `PATH`, the one the baseline selects; without one the search is skipped
+  (`not searched: repositories: no git of 2.54 or newer on PATH`), as every git is already a known gap.
+- **Search scope:** a home of `/` or one the account does not own (service accounts such as `nobody`, `dbus` or `polkitd`) is not
+  searched: no `~/bin/git` candidate and no repository search. One row says why
+  (`not searched: the account's own folders and repositories: the home is /`, or `... the home is not owned by the account`); it is
+  neither a gap nor incomplete.
+- **Results:** `complete, no gap`; `known gap` (a `PROBLEM` row: an event absent or disabled, an unrecognised command wins, a git
+  older than 2.54, a folder that cannot be read); `incomplete` (the worker timed out or failed, gave no report, for example when git
+  cannot read the account's config, its report broke the frame rules, a bound was hit). Exit 0 = every account complete, 1 = a known
+  gap, 2 = an incomplete account or audit; never an all-clear for what was not inspected.
+- **An older git on the trusted `PATH`** (a distribution git below 2.54 beside a newer one) is a baseline PROBLEM and a known gap of
+  every account, as commits made with it are not scanned: upgrade or remove it, and the accounts' own gaps stand out again.
+- **Limit per account:** a worker's report holds at most 64 KiB. Under `--with-repos` that is roughly 150 to 200 repositories
+  (worktrees included) under one home; past it the account is `incomplete`. For such an account, run its own
+  `<CLI> doctor --account-report`, and plain `doctor` for its repositories, as that account.
+- **Nothing an account owns runs as root**, and the worker reads no LLM state, starts no Claude, runs no scanner and sources no
+  account file (the per-user settings are read as data). Values are never printed: rows give a class, key, scope, file and event.
+- **Snapshot:** `/var/lib/git-secret-guard/accounts` (mode 600), replaced under `accounts.lock` only when the generation and the system
+  config are still the ones the audit started with; otherwise `snapshot not saved: the machine changed during the audit; ...`, exit 2.
+- **An account's own view:** `<CLI> doctor --account-report` prints the same rows for the calling account (plain output, exit 0/1/2 as
+  above, no repository search). A session started before a change is not seen by either.
+- **Flags:** `--roots`, `--recheck` and `--account-report` cannot be used with `--system`; `--account-report` cannot be used with
+  `--roots`, `--recheck` or `--with-repos` (usage errors, exit 2).
+
+`status --system` as root then ends with the snapshot, never changing its exit status:
+
+```
+accounts:
+  info     accounts: last audit 2026-12-16 09:30 UTC (generation <x.y.z>.1, accounts:3/500 repos:yes)
+  ok       account bob (uid 1002): complete, no gap (audit 2026-12-16 09:30 UTC)
+  WARNING  account alice (uid 1001): known gap (audit 2026-12-16 09:30 UTC)
+  WARNING  account carol (uid 1003): unknown (not in the audit of 2026-12-16 09:30 UTC)
+```
+
+A snapshot of another generation or system config is `stale (another generation or system config; ...)`, one older than 24 hours
+`stale (older than 24 hours; ...)`. The system config is compared by device and inode: git's own writes replace the file, so an edit
+made in place that keeps the inode is not seen as a change; an account of `/etc/passwd` the audit did not list is `unknown`. Without an audit: `no audit yet; run <CLI> doctor --system`.
+
 ## Uninstall
 
 ```bash
 cd / && env -i /usr/bin/bash /opt/src/git-secret-guard/bin/git-secret-guard uninstall --system
 ```
 
+- First it prints `note: <CLI> doctor --system lists the accounts it covered; after this uninstall none of them is scanned by it`
+  (run that [audit](#the-account-audit-doctor---system) before, to know who relies on the system install).
 - Removes, each only while unchanged: `hook.git-secret-guard.event` `commit-msg`, then `pre-commit`, then the command together with
   its empty `[hook "git-secret-guard"]` section (each its own write, checked before and after); then the system config when this
-  install created it and it is empty again (otherwise `kept <file>: it holds other settings now`); then every generation, the records,
-  the state, and the machine folders when empty.
+  install created it and it is empty again (otherwise `kept <file>: it holds other settings now`); then every generation, the records
+  (the account snapshot too), the state, and the machine folders when empty.
 - A managed key changed by hand refuses, with nothing removed: `the managed keys in <file> differ from the machine state (a command or
   an event changed by hand); nothing changed`. Keys that no system install recorded are never taken as ours.
 - Nothing installed: `nothing to do: no system install found`, exit 0.
@@ -258,8 +337,6 @@ phases), and every later lifecycle run reads it under the lock:
 
 ## Not available yet
 
-- `doctor --system [--with-repos]` (`doctor --system is not available yet`) and `doctor --account-report` (`doctor: --account-report
-  is not available yet`): usage errors, exit 2. The account audit arrives in a later release.
 - `update --system` and `install --system --auto-update` (`... is not available with --system yet (#188)`, exit 2): upgrade by running
   `install --system` from a newer release.
 - macOS (#189) and Windows (#190).
@@ -323,3 +400,33 @@ The design is in `lib/install/install_system*.sh` (lifecycle), `lib/cli/system_c
 - **Values never printed**: inspection rows give a class, key, file and event, never a raw command, config value or git stderr.
 - **Generation ids**: `<x.y.z>.<serial>`, serial = 1 + the highest on disk or in the state; a serial whose generation a rollback removed
   can be given again ([rarities](rarities.md#system-install-a-generation-serial-given-again-after-a-rollback)).
+- **Account audit** (`lib/inspect/system_audit.sh` parent, `lib/inspect/system_account.sh` worker and plain report): the parent runs as
+  root and never runs what an account owns; each worker is the active generation's CLI started with `setpriv` (the groups from a
+  bounded `id -G`), `env -i`, `timeout -k 5 120`, at most 4 in the background, the oldest collected first. The worker prints a frame:
+  `gsg-account-report 1`, one `row TAB class TAB key TAB scope TAB file TAB event` per fact (`ACCT_CLASSES`; file printable, at most
+  4096 bytes), `end TAB <rows>`. `sys_frame_validate` refuses an empty report (`the worker gave no report ...`), more than 64 KiB,
+  a byte count that differs from what one bounded `read -N` (at most 64 KiB + 1 bytes; read drops a NUL) returns (a NUL, a missing
+  last newline, a file grown after the size check), a missing header or trailer, a wrong count and any row off the schema; each
+  makes the account incomplete. `sys_audit_launch` closes every descriptor above 2 (`sys_audit_close_fds`, one bounded glob of
+  `/proc/self/fd`, `exec {n}>&-`) before the `exec`; the report file is the exec's own stdout, opened after. The chain starts with
+  `setsid` (`SYS_EXEC_SETSID`, a protected tool), so a worker has no controlling terminal an account could inject into with
+  `TIOCSTI`; the subshell is no group leader, so `setsid` does not fork and `SYS_AUDIT_PIDS` still names the worker's `timeout`,
+  which `sys_audit_exit` TERMs. `sys_gen_exec_check` (the `nobody` execution check) starts the same way. Every `--system`
+  command sets its HUP, INT and TERM traps through `sys_signal_traps` (`lib/install/install_system_paths.sh`, which loads
+  `lib/core/proc.sh` and calls `worker_signal_traps`): each handler ignores the three signals first, so the second SIGHUP of a
+  terminal hang-up cannot cut the EXIT trap short (workers left running, an `audit.*` dir left in `/var/lib/git-secret-guard`).
+  Test: `sys_view_hangup` in `tests/inspect/test_system_inspect.sh`. A passwd uid or gid of
+  4294967295 (`(uid_t)-1`, `setresuid` would keep root) is a bad line. The worker probes repositories with `ACCT_REPO_GIT`, the first
+  git >= 2.54 it listed, and `acct_home_scope` leaves out the own-folder candidates and the repository search for a home of `/` or
+  not owned by it (`-O`), as the info class `scope-skipped`. The worker's status and its rows both count; the worse wins. The worker uses doctor's helpers (`doctor_start` pins
+  fsmonitor off; repositories through `doctor_discover` and `doctor_bound_git`) and reads the per-user `settings` as data
+  (`ACCT_PLAIN_PATH_RE`: only an unquoted `BASH_BIN=/path` gives a per-user command, see [rarities](rarities.md#system-install-a-per-user-copy-reported-unrecognised)).
+  Under the seam the passwd lines come from `$GSG_SYSTEM_TEST_ROOT/etc/passwd`, the worker runs as the caller without `setpriv` and
+  gets the seam variables and `TMPDIR`. The snapshot (`git-secret-guard accounts 1`, `generation=`, `target_identity=`,
+  `target_sha256=`, `time=`, `bounds=`, `result=`, then `acct` and `row` lines) is written to a temp file in the state folder and
+  moved under `accounts.lock` (`sys_lock_take 2` with `SYS_LOCK` local) after the state and the target are read again; uninstall
+  removes it with the records. `status --system` (`sys_snapshot_rows`) only reads it and compares accounts with the local passwd file
+  (status runs no account lookup). Tests E1-E4: `sys_view_audit` and `sys_view_snapshot` of `tests/inspect/test_system_inspect.sh`
+  (four accounts on the shared install: a gap from a repository and a worktree, a gap from an include that clears the event list, a
+  per-user copy, a relative home); the frame faults, an inherited descriptor and the uid bound are checked in one shell; direct
+  worker runs check an old git after the new one and the homes `/` and `/usr`. E5 (`setpriv` as root) runs only on the Linux test VM.

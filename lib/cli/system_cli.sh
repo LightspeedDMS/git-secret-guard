@@ -115,12 +115,13 @@ sys_cli_status() {
     system_status_run
 }
 
-# ^ invariant the incompatible flags stay usage errors after doctor --system arrives (#87 PR 2); only the last line changes then
+# ^ invariant doctor --system [--with-repos] as root (or the seam); --roots, --recheck and --account-report stay usage errors (exit 2)
 sys_cli_doctor() {
-    local arg
+    local arg repos=0
     for arg in "$@"; do
         case "$arg" in
-            --system | --with-repos) ;;
+            --system) ;;
+            --with-repos) repos=1 ;;
             --roots) usage_error "$arg cannot be used with --system; use --with-repos"; return ;;
             --recheck) usage_error "$arg cannot be used with --system; run plain doctor --recheck as the committing account"; return ;;
             --account-report) usage_error "$arg cannot be used with --system"; return ;;
@@ -128,5 +129,7 @@ sys_cli_doctor() {
             *) usage_error "doctor: unexpected argument [$arg]"; return ;;
         esac
     done
-    usage_error "doctor --system is not available yet"
+    sys_cli_privileged doctor || return 1
+    sys_seam_announce
+    system_audit_run "$repos"
 }

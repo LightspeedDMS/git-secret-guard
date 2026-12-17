@@ -105,7 +105,7 @@ sys_uninstall_files() {
         done
     done
     IRK_RECORD_TMP="" GSG_STATE_DIR="$SYS_VAR" install_release_key_tidy || { sys_say "cannot remove a staged key record in $SYS_VAR; kept the pending record"; return 1; }
-    rm -f -- "$SYS_VAR/allowed_signers" "$SYS_STATE" || { sys_say "cannot remove the records in $SYS_VAR; kept the pending record"; return 1; }
+    rm -f -- "$SYS_VAR/allowed_signers" "$SYS_VAR/accounts" "$SYS_STATE" || { sys_say "cannot remove the records in $SYS_VAR; kept the pending record"; return 1; }
 }
 
 # ^ invariant removes each empty machine folder, deepest first; a folder holding foreign files is kept and named, the uninstall still complete
@@ -155,9 +155,7 @@ system_uninstall_run() {
     sys_uninstall_tools_check || return 1
     sys_uninstall_precheck || rc=$?
     if [ "$rc" -ne 2 ]; then return "$rc"; fi
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    sys_signal_traps || return 1
     trap sys_uninstall_exit EXIT
     sys_lock_take || return 1
     sys_stage_prune || return 1
@@ -175,6 +173,8 @@ system_uninstall_run() {
         printf '%s: finishing the pending uninstall\n' "$GSG_NAME"
         sys_uninstall_resume
     elif [ "$SYS_ST_EXISTS" -eq 1 ]; then
+        printf '%s: note: %s doctor --system lists the accounts it covered; after this uninstall none of them is scanned by it\n' \
+            "$GSG_NAME" "$SYS_RELEASES/$SYS_ST_GENERATION/share/bin/$GSG_NAME"
         sys_uninstall_plan || return 1
     else
         sys_uninstall_orphans

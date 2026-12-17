@@ -307,6 +307,11 @@ This file is an index: each topic states what must not break and links the doc h
   - **per-generation release record:** `generations/<id>/release`; the release-key code is reused with machine paths, not changed.
   - **the hook unchanged:** a generation is a complete share; `hooks/` and `lib/core/` do not change for it; plain status and doctor see
     it only through system-scope records.
+  - **account audit** (`doctor --system`, `lib/inspect/system_audit.sh`, `system_account.sh`): nothing an account owns runs as root
+    (one worker per account under `setpriv`, `env -i`, bounded, no inherited descriptor above 2, no controlling terminal: setsid); repositories are probed with the
+    first git >= 2.54, never the last; a home of `/` or not the account's own is not searched; a frame off any rule makes the account incomplete, never an
+    all-clear; the snapshot is saved only while generation and system config are unchanged; its `status --system` rows never
+    change the exit status.
 - **CI on real platforms** (`platforms.yml`): `workflow_dispatch` only, never merge a `push:` trigger; read the artifacts, not the logs;
   `ubuntu.sh` never mentions `--skip-isolation`: [platform-testing.md#ci-on-real-platforms](docs/platform-testing.md#ci-on-real-platforms).
 

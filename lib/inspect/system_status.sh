@@ -12,10 +12,7 @@ sys_status_probe() {
             exit 0
         }
         trap 'rm -rf -- "$work"' EXIT
-        # ^ invariant 128 + the signal number, the status bash gives a signalled process
-        trap 'exit 129' HUP
-        trap 'exit 130' INT
-        trap 'exit 143' TERM
+        sys_signal_traps || { printf 'fail\tproc\t1\tcannot load lib/core/proc.sh\nfail\t\n'; exit 0; }
         export GIT_CONFIG_GLOBAL=/dev/null
         hooklist_probe_line "$work"
         got="$("$SYS_GIT" --git-dir="$work/repo" config --get "$SYS_CMD_KEY" 2>/dev/null)" || got=""
@@ -94,7 +91,7 @@ sys_status_generation_rows() {
 sys_status_records_rows() {
     local root="$1" id="$2" phases
     if [ "$root" != 1 ]; then
-        status_line info "machine records" "unavailable (needs root): state, pending, release key"
+        status_line info "machine records" "unavailable (needs root): state, pending, release key, account audit"
         return 0
     fi
     if [ "$SYS_ST_EXISTS" -eq 1 ]; then
@@ -151,6 +148,7 @@ system_status_run() {
     if [ -n "$id" ] && [ "$gen_rc" -eq 0 ]; then
         GSG_SHARE="$SYS_RELEASES/$id/share" status_tools || status_line PROBLEM tools "a tool setting could not be read; the lines above are incomplete"
     fi
+    if [ "$root" = 1 ] && [ "${SYS_ST_EXISTS:-0}" -eq 1 ]; then sys_snapshot_rows; fi
     status_summary
     if [ "$gen_rc" -eq 2 ] && [ "$root" != 1 ]; then return 2; fi
     [ "$STATUS_PROBLEMS" -eq 0 ]

@@ -382,8 +382,8 @@ hardened machines, sudo, migration both ways, recovery). The flags with `--syste
 | `--dont-configure-smartgit`, `--dont-link-desktop-git`, `--dont-change-path` | no effect (said in one line each) |
 | `uninstall --system --remove-tools` | `--remove-tools` is implied |
 
-`doctor --system [--with-repos]` and `doctor --account-report` answer `not available yet` (exit 2; a plain `doctor --with-repos`
-says it requires `--system`). macOS (#189) and Windows
+Root audits every account with `doctor --system [--with-repos]` ([the account audit](system-install.md#the-account-audit-doctor---system);
+a plain `doctor --with-repos` says it requires `--system`). macOS (#189) and Windows
 (#190) refuse `--system`. Without `--system` every command behaves as described on this page.
 
 ## Uninstall

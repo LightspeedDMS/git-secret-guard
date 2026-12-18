@@ -19,7 +19,8 @@ as false from the global config and the repositories doctor knows (reusing docto
 
 The machine-wide install of #87 (`install --system`, Linux, as root): `install_system_paths.sh` (the machine paths and the
 non-root test seam, the protected-path check by `ls -ln` with links resolved, the whole source tree check, the trusted folders and
-the tool lookup in them), `install_system_start.sh` (`system_start_verify`, run by the clean start of `bin/git-secret-guard`: platform,
+the tool lookup in them, `sys_close_fds` closing every descriptor above 2 before the audit workers and the `nobody` check),
+`install_system_start.sh` (`system_start_verify`, run by the clean start of `bin/git-secret-guard`: platform,
 environment, bash, source tree, account homes), `install_system_git.sh` (the trusted git >= 2.54, the system config `git var
 GIT_CONFIG_SYSTEM` names, its include chain and its managed keys and switches), `install_system.sh` (`system_install_run`: the
 checks before any change, the lock, rollback of an unfinished run, publish, execution check, config writes, probe, records, prune),

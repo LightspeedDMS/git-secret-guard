@@ -7,7 +7,6 @@ SYS_AUDIT_PARALLEL=4
 SYS_AUDIT_SECONDS=120
 SYS_AUDIT_ID_SECONDS=10
 SYS_FRAME_MAX_BYTES=65536
-SYS_FD_MAX=1024
 # ^ security uid or gid 4294967295 = (uid_t)-1 => setresuid keeps root; such a passwd line is bad (F2 of review E)
 SYS_ID_INVALID=4294967295
 SYS_SNAP_MAGIC="git-secret-guard accounts 1"
@@ -81,18 +80,6 @@ sys_passwd_read() {
     done
 }
 
-# ^ security sys_audit_close_fds closes every descriptor > 2 of the calling shell (spec, no inherited privileged descriptor); rc 1 = over SYS_FD_MAX
-# ^ external bash >= 4.1 exec {n}>&- closes the descriptor numbered n; exec $n>&- != it (runs exec 9 with stdout closed)
-# ^ why close errors ignored, not checked; the glob's own directory descriptor is listed and already closed
-sys_audit_close_fds() {
-    local f n c=0
-    for f in /proc/self/fd/*; do
-        c=$((c + 1)) n="${f##*/}"
-        if [ "$c" -gt "$SYS_FD_MAX" ] || [[ ! $n =~ ^[0-9]{1,9}$ ]]; then return 1; fi
-        if [ "$n" -gt 2 ]; then exec {n}>&- 2>/dev/null || :; fi
-    done
-}
-
 # ^ security the worker runs as the account; setpriv drops to its uid, gid and groups, no capability, no_new_privs; env -i, no PAM, no login shell
 # ^ invariant sys_audit_launch I starts the worker of account I in the background (SYS_AUDIT_PIDS[I]); rc 1 sets REPLY = why it did not start
 # ^ invariant under the seam the worker runs as the caller without setpriv (design §7.5); its seam variables pass, nothing else does
@@ -111,7 +98,7 @@ sys_audit_launch() {
         pre=("$SYS_AUDIT_SETPRIV" "--reuid=${SYS_ACCT_UID[i]}" "--regid=${SYS_ACCT_GID[i]}" "--groups=$gids" --inh-caps=-all --bounding-set=-all --no-new-privs --)
     fi
     # ^ security F1 of review E, G1 of E2; fds > 2 closed before setsid => no root descriptor, no controlling terminal; no fork => PIDS = the worker
-    (cd / && sys_audit_close_fds && exec "$SYS_EXEC_SETSID" "$SYS_AUDIT_TIMEOUT" -k 5 "$SYS_AUDIT_SECONDS" "${pre[@]}" "$SYS_EXEC_ENV" -i "HOME=${SYS_ACCT_HOME[i]}" "PATH=$PATH" LC_ALL=C "${seam[@]}" \
+    (cd / && sys_close_fds && exec "$SYS_EXEC_SETSID" "$SYS_AUDIT_TIMEOUT" -k 5 "$SYS_AUDIT_SECONDS" "${pre[@]}" "$SYS_EXEC_ENV" -i "HOME=${SYS_ACCT_HOME[i]}" "PATH=$PATH" LC_ALL=C "${seam[@]}" \
         "$SYS_BASH" --norc --noprofile "$SYS_AUDIT_CLI" doctor --account-report --frame "${repos[@]}" </dev/null >"$SYS_AUDIT_WORK/acct.$i" 2>/dev/null) &
     SYS_AUDIT_PIDS[i]=$!
 }

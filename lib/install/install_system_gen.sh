@@ -215,9 +215,9 @@ sys_gen_exec_check() {
         sys_find_tool setpriv || { sys_say "setpriv: $REPLY"; return 1; }
         pre=("$REPLY" --reuid="$SYS_CHECK_UID" --regid="$SYS_CHECK_GID" --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs --)
     fi
-    # ^ security G2 of review E2; setsid first => the nobody check has no controlling terminal of root
-    (cd / && exec "$SYS_EXEC_SETSID" "$INSTALL_TIMEOUT_BIN" -k 5 "$SYS_CHECK_SECONDS" "${pre[@]}" "$SYS_EXEC_ENV" -i PATH=/usr/bin:/bin HOME=/ LC_ALL=C \
-        "$SYS_BASH" --norc --noprofile "$share/lib/install/install_system_check.sh" "$share" </dev/null >"$out" 2>/dev/null) || rc=$?
+    # ^ security G2 of review E2, #196; sys_close_fds before setsid => no root descriptor, no controlling terminal of root; a failed close fails the check
+    (cd / && sys_close_fds && exec "$SYS_EXEC_SETSID" "$INSTALL_TIMEOUT_BIN" -k 5 "$SYS_CHECK_SECONDS" "${pre[@]}" "$SYS_EXEC_ENV" -i PATH=/usr/bin:/bin HOME=/ LC_ALL=C \
+        "$SYS_BASH" --norc --noprofile "$share/lib/install/install_system_check.sh" "$share") </dev/null >"$out" 2>/dev/null || rc=$?
     mapfile -t -n "$((SYS_CHECK_MAX_LINES + 1))" lines <"$out" || lines=()
     if [ "$rc" -eq 0 ] && [ "${#lines[@]}" -eq 1 ] && [ "${lines[0]}" = ok ]; then return 0; fi
     for line in "${lines[@]:0:SYS_CHECK_MAX_LINES}"; do

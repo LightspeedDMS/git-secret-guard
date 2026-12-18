@@ -53,7 +53,7 @@ A non-root account that passes `--system` gets `install --system must be run as 
 | Lock | one machine lock, `/var/lib/git-secret-guard/lock`, for every lifecycle run. A second run waits about 30 s (31 tries one second apart) for a live holder, then refuses (`another lifecycle command (pid N) holds <lock>; nothing changed`); a dead holder's lock is broken. Under the lock, the staging folders a killed run left (`/var/lib/git-secret-guard/gsg-stage.*`) are removed (`removed the leftover stage folder <path>`). |
 | Recovery | an unfinished install found under the lock is rolled back first ([Interrupted runs](#interrupted-runs)). |
 | Generation | `/opt/git-secret-guard/releases/<x.y.z>.<serial>/` with `share/` (the hook, `lib/`, `bin/`, `tools.lock`, `VERSION`, `settings`) and `libexec/` (the two scanners), every folder 0755, every file 0644 or 0755, owned by root, whatever root's umask; labelled with `restorecon` when SELinux is on. It is built under a hidden name and renamed into place whole, and never changed afterwards: an upgrade publishes a new generation. |
-| Execution check | the new generation runs its own check as the account `nobody` (uid 65534 when the passwd database has none), through `setpriv` with no groups, no capabilities and `no_new_privs`: every tool of `settings` is started and the rule file hash is checked. A failure removes the generation and refuses, naming the program and the cause ([Hardened machines](#hardened-machines)). |
+| Execution check | the new generation runs its own check as the account `nobody` (uid 65534 when the passwd database has none), through `setpriv` with no groups, no capabilities and `no_new_privs`, in a session of its own (`setsid`) with no descriptor of root's beyond its standard ones: every tool of `settings` is started and the rule file hash is checked. A failure removes the generation and refuses, naming the program and the cause ([Hardened machines](#hardened-machines)). |
 | System config | three keys, each its own `git config --file` write, checked before and after (the file's mode, owner and group must stay, and its SELinux label too while SELinux is active; with SELinux off, as on Ubuntu or Debian, only mode, owner and group are compared): `hook.git-secret-guard.command`, then `hook.git-secret-guard.event` `pre-commit`, then `commit-msg`. Before the first write a dry run on a scratch copy proves Git can add and later remove them without changing another byte; otherwise `Git cannot write the managed keys into <file> without changing other bytes; tidy the file`. |
 | Live probe | `git hook list pre-commit` and `commit-msg` in the system scope, with no global or local config: both must list the hook as effective and the winning command must be ours, or the run rolls back. |
 | Records | the release keys (`allowed_signers`), the release record of this generation (`generations/<id>/release`), then the machine state (`state`), all in `/var/lib/git-secret-guard`, mode 0600. |
@@ -407,11 +407,13 @@ The design is in `lib/install/install_system*.sh` (lifecycle), `lib/cli/system_c
   4096 bytes), `end TAB <rows>`. `sys_frame_validate` refuses an empty report (`the worker gave no report ...`), more than 64 KiB,
   a byte count that differs from what one bounded `read -N` (at most 64 KiB + 1 bytes; read drops a NUL) returns (a NUL, a missing
   last newline, a file grown after the size check), a missing header or trailer, a wrong count and any row off the schema; each
-  makes the account incomplete. `sys_audit_launch` closes every descriptor above 2 (`sys_audit_close_fds`, one bounded glob of
-  `/proc/self/fd`, `exec {n}>&-`) before the `exec`; the report file is the exec's own stdout, opened after. The chain starts with
-  `setsid` (`SYS_EXEC_SETSID`, a protected tool), so a worker has no controlling terminal an account could inject into with
-  `TIOCSTI`; the subshell is no group leader, so `setsid` does not fork and `SYS_AUDIT_PIDS` still names the worker's `timeout`,
-  which `sys_audit_exit` TERMs. `sys_gen_exec_check` (the `nobody` execution check) starts the same way. Every `--system`
+  makes the account incomplete. `sys_audit_launch` closes every descriptor above 2 (`sys_close_fds` of
+  `lib/install/install_system_paths.sh`, one bounded glob of `/proc/self/fd`, `exec {n}>&-`) before the `exec`; the report file is the
+  exec's own stdout, opened after. The chain starts with `setsid` (`SYS_EXEC_SETSID`, a protected tool), so a worker has no
+  controlling terminal an account could inject into with `TIOCSTI`; the subshell is no group leader, so `setsid` does not fork and
+  `SYS_AUDIT_PIDS` still names the worker's `timeout`, which `sys_audit_exit` TERMs. `sys_gen_exec_check` (the `nobody` execution
+  check) shares both steps (#196): its subshell runs the same `sys_close_fds`, then the chain starts with `setsid`; a failed close
+  (more than `SYS_FD_MAX` entries) fails the check. Its output file is the subshell's stdout, so it exists even then. Every `--system`
   command sets its HUP, INT and TERM traps through `sys_signal_traps` (`lib/install/install_system_paths.sh`, which loads
   `lib/core/proc.sh` and calls `worker_signal_traps`): each handler ignores the three signals first, so the second SIGHUP of a
   terminal hang-up cannot cut the EXIT trap short (workers left running, an `audit.*` dir left in `/var/lib/git-secret-guard`).
@@ -428,5 +430,6 @@ The design is in `lib/install/install_system*.sh` (lifecycle), `lib/cli/system_c
   removes it with the records. `status --system` (`sys_snapshot_rows`) only reads it and compares accounts with the local passwd file
   (status runs no account lookup). Tests E1-E4: `sys_view_audit` and `sys_view_snapshot` of `tests/inspect/test_system_inspect.sh`
   (four accounts on the shared install: a gap from a repository and a worktree, a gap from an include that clears the event list, a
-  per-user copy, a relative home); the frame faults, an inherited descriptor and the uid bound are checked in one shell; direct
+  per-user copy, a relative home); the frame faults, an inherited descriptor (of a worker and of the `nobody` check, whose check
+  script is a probe there) and the uid bound are checked in one shell; direct
   worker runs check an old git after the new one and the homes `/` and `/usr`. E5 (`setpriv` as root) runs only on the Linux test VM.

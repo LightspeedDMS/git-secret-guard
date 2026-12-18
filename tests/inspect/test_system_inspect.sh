@@ -188,6 +188,7 @@ sys_view_audit() {
     # ^ security G1 of review E2; a worker in root's session => TIOCSTI on root's terminal; sid = field 6 of /proc/PID/stat
     mkdir -p -- "$SANDBOX/frames" || return 1
     # ^ hazard a pipeline or $(...) in the descriptor probe of worker.sh => its own pipe ends 3 and 4 listed as leaked; #194
+    # ^ security #196; the nobody check of sys_gen_exec_check gets the same descriptors as a worker; probe = a generation's check script
     # shellcheck disable=SC2016 # expanded by the child bash
     sys_inspect_bash 'w="$1" t=$'"'"'\t'"'"'
         r="row${t}git${t}-${t}-${t}/usr/bin/git${t}-"
@@ -209,6 +210,9 @@ sys_view_audit() {
         SYS_AUDIT_WORK="$w" SYS_AUDIT_REPOS=0 SYS_ACCT_HOME=("$w")
         exec 3>"$w/leak" 4>&3 9>&3 63>&3 200>&3 && sys_audit_launch 0 && wait "${SYS_AUDIT_PIDS[0]}"; { read -r l1; read -r l2; } <"$w/acct.0"; printf "fds=%s\n" "$l1"
         s="$(cut -d " " -f 6 /proc/$$/stat)"; if [ -n "$l2" ] && [ "$l2" != "$s" ]; then echo sid=new; else echo sid=same; fi
+        c="$w/rel/g/share" && mkdir -p -- "$c/lib/install" || exit 8
+        printf "%s\n" "s=; for f in /proc/\$\$/fd/*; do if [ -L \"\$f\" ]; then s+=\"\${f##*/} \"; fi; done; echo \"\${s% }\" >\"\$1/fds\"; echo ok" >"$c/lib/install/install_system_check.sh"
+        SYS_RELEASES="$w/rel" GSG_STAGE="$w" INSTALL_TIMEOUT_BIN=/usr/bin/timeout; sys_gen_exec_check g; printf "check=%s fds=%s\n" "$?" "$(<"$c/fds")"
         printf "%s\n" "big:x:4294967295:1::/h:/bin/sh" "bigg:x:1:4294967295::/h:/bin/sh" "huge:x:9999999999:1::/h:/bin/sh" \
             "sssd:x:1234567890:1234567890::/h:/bin/sh" "max:x:4294967294:1::/h:/bin/sh" >"$w/passwd"
         sys_passwd_read "$w/passwd"; printf "passwd=%s bad=%s\n" "${SYS_ACCT_NAME[*]}" "$SYS_ACCT_BAD"' "$SANDBOX/frames"
@@ -226,7 +230,8 @@ done=0
 empty=1 the worker gave no report (for example git cannot read this account's config)
 fds=0 1 2 255
 sid=new
-passwd=sssd max bad=3" "E2: every frame fault is refused; a timeout is incomplete; F1: only 0-2 reach a worker; G1: a new session; F2: uid or gid -1 is a bad line"
+check=0 fds=0 1 2 255
+passwd=sssd max bad=3" "E2: every frame fault is refused; a timeout is incomplete; F1: only 0-2 reach a worker or the nobody check; G1: a new session; F2: uid or gid -1 is a bad line"
 }
 
 # ^ invariant E3 and E4; sys_view_snapshot; status --system account rows stale by age and by generation; the account's own report

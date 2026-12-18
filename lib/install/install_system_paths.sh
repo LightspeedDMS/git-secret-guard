@@ -22,6 +22,19 @@ sys_above_seam() { sys_test_mode && [[ ${GSG_SYSTEM_TEST_ROOT%/*} == "${1%/}"/* 
 
 sys_say() { printf '%s: %s\n' "$GSG_NAME" "$1" >&2; }
 
+SYS_FD_MAX=1024
+# ^ security sys_close_fds closes every descriptor > 2 of the calling shell before sys_audit_launch and sys_gen_exec_check exec; rc 1 = over SYS_FD_MAX
+# ^ external bash >= 4.1 exec {n}>&- closes the descriptor numbered n; exec $n>&- != it (runs exec 9 with stdout closed)
+# ^ why close errors ignored, not checked; the glob's own directory descriptor is listed and already closed
+sys_close_fds() {
+    local f n c=0
+    for f in /proc/self/fd/*; do
+        c=$((c + 1)) n="${f##*/}"
+        if [ "$c" -gt "$SYS_FD_MAX" ] || [[ ! $n =~ ^[0-9]{1,9}$ ]]; then return 1; fi
+        if [ "$n" -gt 2 ]; then exec {n}>&- 2>/dev/null || :; fi
+    done
+}
+
 # ^ see lib/core/proc.sh:worker_signal_traps; loaded on use, not at CLI start, as install_release_key_run does; H1 of manual test E3
 sys_signal_traps() {
     if ! declare -F worker_signal_traps >/dev/null; then

@@ -106,21 +106,60 @@ test_a_machine_without_selinux_labels_installs_and_a_changed_mode_still_refuses(
     assert_contains "$ERR" "Git did not preserve the mode, owner or label of $SANDBOX/meta.cfg in the step command"
 }
 
+# ^ invariant rows BEFORE|AFTER|RC of sys_cfg_meta_verdict; 0 = kept, 2 = relabel (only the type differs), 1 = refuse
+test_the_label_rule_ignores_the_selinux_user_and_asks_a_relabel_only_for_a_type_change() {
+    local adm=644:0:0:unconfined_u:object_r:etc_t:s0 row want="" got
+    local -a rows=(
+        "$adm|$adm|0"
+        "$adm|644:0:0:system_u:object_r:etc_t:s0|0"
+        "$adm|644:0:0:system_u:object_r:etc_runtime_t:s0|2"
+        "644:0:0:system_u:object_r:etc_runtime_t:s0|$adm|2"
+        "$adm|644:0:0:unconfined_u:system_r:etc_t:s0|1"
+        "$adm|644:0:0:unconfined_u:object_r:etc_t:s0:c1|1"
+        "$adm|644:0:0:unconfined_u:object_r:etc_runtime_t:s0:c1|1"
+        "$adm|600:0:0:unconfined_u:object_r:etc_t:s0|1"
+        "$adm|644:1:0:unconfined_u:object_r:etc_t:s0|1"
+        "$adm|644:0:1:system_u:object_r:etc_runtime_t:s0|1"
+        "644:0:0:?|644:0:0:?|0"
+        "644:0:0:?|$adm|1"
+        "$adm|644:0:0:?|1"
+        "644:0:0:u:r:a_t|644:0:0:v:r:b_t|2"
+        "644:0:0:u:object_r:a_t:s0-s0:c0.c1023|644:0:0:v:object_r:b_t:s0-s0:c0.c1023|2"
+        "644:0:0:u:object_r:a_t:s0-s0:c0.c1023|644:0:0:u:object_r:b_t:s0|1"
+    )
+    sys_begin || return 1
+    for row in "${rows[@]}"; do want+="${row##*|}"$'\n'; done
+    # shellcheck disable=SC2016 # expanded by the child bash
+    sys_lib_bash 'for r in "$@"; do rc=0 && sys_cfg_meta_verdict "${r%%|*}" "$(b="${r#*|}" && printf %s "${b%|*}")" || rc=$?; printf "%s\n" "$rc"; done' "${rows[@]}"
+    assert_rc 0 "the rule runs"
+    got="$OUT"$'\n'
+    assert_eq "$got" "$want" "each row gives its verdict"
+}
+
 # ^ why its own test, not a half of the one above; a skip_test there => the runner reports SKIPPED and hides its failures on Ubuntu
 # ^ coupled lib/install/install_system_config.sh:sys_cfg_git; it runs "$SYS_GIT" config --file FILE ... => $3 of the wrapper = FILE
-test_a_git_changing_the_selinux_label_still_refuses() {
-    local want=user_tmp_t
+# ^ invariant labelgit = git; FILE given the type named in SANDBOX/labeltype after it; an update service's write gives etc_runtime_t on /etc
+test_a_changed_selinux_type_is_relabelled_and_one_restorecon_cannot_keep_refuses() {
+    local f="$SANDBOX/label.cfg" pol other=user_tmp_t
     [ -e /sys/fs/selinux/enforce ] || skip_test "SELinux is not active on this kernel; sys_cfg_meta compares no label there"
+    [ -x /usr/sbin/restorecon ] || skip_test "no /usr/sbin/restorecon on this SELinux host"
     sys_begin || return 1
-    : >"$SANDBOX/label.cfg" && chmod 644 -- "$SANDBOX/label.cfg" || return 1
-    if [[ $(stat -c %C -- "$SANDBOX/label.cfg") == *:user_tmp_t:* ]]; then want=user_home_t; fi
+    ln -s /usr/sbin/restorecon "$SYS_BIN/restorecon" || return 1
+    : >"$f" && chmod 644 -- "$f" && /usr/sbin/restorecon -- "$f" && pol="$(stat -c %C -- "$f")" || return 1
+    pol="${pol#*:*:}" && pol="${pol%%:*}"
+    if [ "$pol" = user_tmp_t ]; then other=user_home_t; fi
     # shellcheck disable=SC2016 # the wrapper expands its own arguments
-    printf '#!/usr/bin/bash\n%q "$@" || exit\ncase "$*" in *--get*) ;; *) chcon -t %q -- "$3" ;; esac\n' "$SYS_GITBIN/git" "$want" >"$SANDBOX/labelgit" || return 1
-    chmod 755 -- "$SANDBOX/labelgit" || return 1
+    printf '#!/usr/bin/bash\n%q "$@" || exit\ncase "$*" in *--get*) ;; *) chcon -t "$(cat %q)" -- "$3" ;; esac\n' "$SYS_GITBIN/git" "$SANDBOX/labeltype" >"$SANDBOX/labelgit" || return 1
+    chmod 755 -- "$SANDBOX/labelgit" && printf '%s\n' "$other" >"$SANDBOX/labeltype" || return 1
     # shellcheck disable=SC2016 # expanded by the child bash
-    sys_lib_bash 'SYS_GIT="$1" && sys_cfg_step "$2" command ours ""' "$SANDBOX/labelgit" "$SANDBOX/label.cfg"
-    assert_rc 1 "a git changing the SELinux type to $want still refuses"
-    assert_contains "$ERR" "Git did not preserve the mode, owner or label of $SANDBOX/label.cfg in the step command"
+    sys_lib_bash 'SYS_GIT="$1" && sys_cfg_step "$2" command ours ""' "$SANDBOX/labelgit" "$f"
+    assert_rc 0 "a write leaving $other on a file of the policy's $pol is relabelled and accepted"
+    assert_contains "$(stat -c %C -- "$f")" ":$pol:" "restorecon put the policy's type back"
+    chcon -t "$other" -- "$f" && printf '%s\n' "$pol" >"$SANDBOX/labeltype" || return 1
+    # shellcheck disable=SC2016 # expanded by the child bash
+    sys_lib_bash 'SYS_GIT="$1" && sys_cfg_step "$2" pre-commit ours ""' "$SANDBOX/labelgit" "$f"
+    assert_rc 1 "a hand-set $other that restorecon cannot keep still refuses"
+    assert_contains "$ERR" "Git did not preserve the mode, owner or label of $f in the step pre-commit"
 }
 
 

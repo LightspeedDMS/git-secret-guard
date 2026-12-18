@@ -637,13 +637,13 @@ install_release_key_tags_signed() {
 
 # ^ invariant sets IRK_ACTION = enrol (no record), same, replace (a tag at HEAD signed by a recorded key, or update's child) or keep
 # ^ security update's child installs an export of a tag its parent checked with the record (lib/autoupdate/autoupdate.sh:autoupdate_tag_signed)
-# ^ coupled lib/install/install_path.sh:install_path_is_update_child, true only after the update lock let this install in as update's child
+# ^ coupled lib/install/install_path.sh:install_path_is_update_child, lib/install/install_system_update.sh:sys_update_letin; both true only for update's child
 install_release_key_action() {
     if [ "${#IRK_REC_LINES[@]}" -eq 0 ]; then
         IRK_ACTION=enrol
     elif install_release_key_same; then
         IRK_ACTION=same
-    elif [ "$IRK_REC_OK" -eq 1 ] || install_path_is_update_child; then
+    elif [ "$IRK_REC_OK" -eq 1 ] || install_path_is_update_child || [ "$SYS_UPDATE_CHILD" = 1 ]; then
         IRK_ACTION=replace
     else
         IRK_ACTION=keep
@@ -721,7 +721,8 @@ install_release_key_tidy() {
 
 # ^ invariant prints what was recorded on stdout (a kept record or no usable ssh-keygen = a warning on stderr), after it whether this tree is a verified release
 install_release_key_report() {
-    local rec=""
+    local rec="" version
+    version="$(<"$GSG_ROOT/VERSION")" || version=""
     if [ "${#IRK_REC_FPRS[@]}" -gt 0 ]; then rec=" $(install_release_key_join "${IRK_REC_FPRS[@]}")"; fi
     if [ "$IRK_ACTION" = keep ]; then
         printf '%s: warning: kept the recorded release signing key%s in %s; the key file of %s differs and no release tag at HEAD is signed by a recorded key; %s\n' \
@@ -734,6 +735,9 @@ install_release_key_report() {
     fi
     if [ -n "$IRK_TAG" ]; then
         printf '%s: tag %s at HEAD is signed by this key, a verified release\n' "$GSG_NAME" "$IRK_TAG"
+    # ^ invariant review D1; the system update child only => a per-user update child prints its line of before #188, byte for byte
+    elif [ "$SYS_UPDATE_CHILD" = 1 ] && install_release_update_checked "$version"; then
+        printf '%s: tag v%s was checked by update against the recorded key, a verified release\n' "$GSG_NAME" "$version"
     else
         printf '%s: not a verified release (%s); auto-update checks every release against the recorded key\n' "$GSG_NAME" "$IRK_WHY"
     fi

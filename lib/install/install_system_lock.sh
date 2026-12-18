@@ -10,24 +10,44 @@ SYS_PENDING_MAGIC="git-secret-guard system pending 1"
 SYS_STATE_KEYS=(version generation previous git target target_created target_identity command)
 # shellcheck disable=SC2034 # read by lib/install/install_system_config.sh:sys_rollback_pending
 SYS_PENDING_KEYS=(op target target_existed target_identity previous proposed command previous_command phases)
-SYS_PHASES=" planned published checked command pre-commit commit-msg switched probed commit-msg-gone pre-commit-gone command-gone config-deleted "
+SYS_PHASES=" planned published checked command pre-commit commit-msg switched probed job-stopped job-gone action-gone checkout-gone commit-msg-gone pre-commit-gone command-gone config-deleted "
 SYS_VERSION_RE='^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$'
 SYS_IDENTITY_RE='^[0-9]+:[0-9]+$'
 SYS_LOCK_ID=""
+# ^ coupled lib/autoupdate/sysupdate*.sh and lib/install/install_system_update.sh write and read these records (#188, design §2)
+# shellcheck disable=SC2034 # read by lib/autoupdate/sysupdate_enrol.sh:sys_autoupdate_load and lib/autoupdate/sysupdate.sh:sys_update_finish
+SYS_AUTOUPDATE_MAGIC="git-secret-guard system autoupdate 1" SYS_UPDATE_MAGIC="git-secret-guard system update 1"
+# shellcheck disable=SC2034 # read by lib/install/install_system_update.sh:sys_update_letin, written by lib/autoupdate/sysupdate.sh:sys_update_child
+SYS_UPDATE_AUTH_MAGIC="git-secret-guard system update-auth 1"
+# ^ coupled design §6; the per-user codes the system cycle reuses, its own after them; "" = current or updated
+SYS_UPDATE_REASONS=" locked shallow no-origin not-on-main dirty fetch-failed ahead-of-tag bad-version not-at-tag bad-signature bad-signing-key \
+no-signing-key no-ssh-keygen install-failed untrusted-checkout config-drift pending generation-changed tools "
+# ^ coupled design §3.7 origin check; file:// only under the seam (root refuses every seam)
+SYS_ORIGIN_RE='^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9._/~-]+$'
+SYS_SEAM_ORIGIN_RE='^file:///[A-Za-z0-9._/~-]+$'
+# ^ external /proc/PID/stat has 52 fields (proc(5)); a field index above this is refused
+SYS_PROC_STAT_MAX_FIELD=60
 
-# ^ invariant sys_proc_identity PID sets REPLY = PID:STARTTIME (field 22 of /proc/PID/stat); rc 1 = no such process
+# ^ invariant sys_proc_stat PID N sets REPLY = the Nth field after the comm of /proc/PID/stat (1 = ppid, 19 = start time); rc 1 = none or not a number
 # ^ external the comm field may hold spaces and parentheses => the fields are read after the last ")"
-sys_proc_identity() {
+sys_proc_stat() {
     local stat="" rest i
+    if [[ ! $2 =~ ^[0-9]{1,2}$ ]] || [ "$2" -lt 1 ] || [ "$2" -gt "$SYS_PROC_STAT_MAX_FIELD" ]; then return 1; fi
     { IFS= read -r stat <"/proc/$1/stat"; } 2>/dev/null || return 1
     rest="${stat##*) }"
-    for ((i = 0; i < 19; i++)); do
+    for ((i = 0; i < $2; i++)); do
         if [ "${rest#* }" = "$rest" ]; then return 1; fi
         rest="${rest#* }"
     done
     rest="${rest%% *}"
     if [[ ! $rest =~ ^[0-9]+$ ]]; then return 1; fi
-    REPLY="$1:$rest"
+    REPLY="$rest"
+}
+
+# ^ invariant sys_proc_identity PID sets REPLY = PID:STARTTIME (field 22 of /proc/PID/stat); rc 1 = no such process
+sys_proc_identity() {
+    sys_proc_stat "$1" 19 || return 1
+    REPLY="$1:$REPLY"
 }
 
 # ^ invariant sys_lock_take [WAIT] takes SYS_LOCK (a link naming PID:STARTTIME) or refuses; a live holder is waited for at most WAIT tries of 1 s
@@ -86,17 +106,29 @@ sys_lock_release() {
     SYS_LOCK_ID=""
 }
 
-# ^ invariant sys_record_value_ok KEY VALUE; rc 0 = VALUE fits KEY of the state or pending record
+# ^ invariant sys_record_value_ok KEY VALUE; rc 0 = VALUE fits KEY of the state, pending, autoupdate, update or update-auth record
+# ^ security no key of the three #188 records holds free text => git stderr or install output never reaches a record status reads
 sys_record_value_ok() {
     local k="$1" v="$2" w
     if [ "${#v}" -gt "$SYS_RECORD_MAX_CHARS" ] || [[ $v == *[[:cntrl:]]* ]]; then return 1; fi
     case "$k" in
         version) gsg_re "$v" "$SYS_VERSION_RE" SYS_VERSION_RE ;;
+        from | to) [ -z "$v" ] || gsg_re "$v" "$SYS_VERSION_RE" SYS_VERSION_RE ;;
+        tag) [ "${v#v}" != "$v" ] && gsg_re "${v#v}" "$SYS_VERSION_RE" SYS_VERSION_RE ;;
         generation) sys_gen_id_valid "$v" ;;
         previous | proposed) [ -z "$v" ] || sys_gen_id_valid "$v" ;;
-        git | target) [ "${v#/}" != "$v" ] ;;
+        git | target | checkout | target_dir | export) [ "${v#/}" != "$v" ] ;;
         target_created | target_existed) [ "$v" = yes ] || [ "$v" = no ] ;;
         target_identity) [ -z "$v" ] || gsg_re "$v" "$SYS_IDENTITY_RE" SYS_IDENTITY_RE ;;
+        checkout_identity | lock) gsg_re "$v" "$SYS_IDENTITY_RE" SYS_IDENTITY_RE ;;
+        action_sha256 | service_sha256 | timer_sha256 | digest) gsg_re "$v" '^[0-9a-f]{64}$' SYS_SHA256_RE ;;
+        commit) gsg_re "$v" '^[0-9a-f]{40}([0-9a-f]{24})?$' SYS_COMMIT_RE ;;
+        origin) gsg_re "$v" "$SYS_ORIGIN_RE" SYS_ORIGIN_RE || { sys_test_mode && gsg_re "$v" "$SYS_SEAM_ORIGIN_RE" SYS_SEAM_ORIGIN_RE; } ;;
+        job) [ "$v" = pending ] || [ "$v" = enabled ] ;;
+        checked_at) gsg_re "$v" '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' SYS_STAMP_RE ;;
+        result) [[ " current updated skipped failed " == *" $v "* ]] && [ -n "$v" ] ;;
+        reason) [ -z "$v" ] || [[ $SYS_UPDATE_REASONS == *" $v "* ]] ;;
+        pending_seen) gsg_re "$v" '^[0-9]{1,9}$' SYS_COUNT_RE ;;
         op) [ "$v" = install ] || [ "$v" = uninstall ] ;;
         phases)
             for w in $v; do [[ $SYS_PHASES == *" $w "* ]] || return 1; done
@@ -162,17 +194,42 @@ sys_test_stop() {
     fi
 }
 
+# ^ invariant sys_prune_left WHAT RE KEEP PATH...; removes each PATH named by RE, a directory of this uid reached without a link, never KEEP
+# ^ security a link, a non-directory, a foreign owner or a name not made by its mktemp is left alone; rm -rf never follows a link inside
+sys_prune_left() {
+    local what="$1" re="$2" keep="$3" d
+    shift 3
+    for d in "$@"; do
+        if [ "$d" = "$keep" ] || [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ]; then continue; fi
+        gsg_re "${d##*/}" "$re" SYS_PRUNE_RE || continue
+        if rm -rf -- "$d"; then
+            printf '%s: removed the leftover %s %s\n' "$GSG_NAME" "$what" "$d"
+        else
+            printf '%s: warning: cannot remove the leftover %s %s\n' "$GSG_NAME" "$what" "$d" >&2
+        fi
+    done
+}
+
 # ^ invariant caller holds SYS_LOCK => no other lifecycle run owns a stage folder; a killed run's one (58-101 MB) goes here, GSG_STAGE stays (review MC1)
-# ^ security a link, a non-directory, a foreign owner or a name not made by gsg_exec_name is left alone; rm -rf never follows a link inside
+# ^ invariant a killed enrolment's checkout build and a killed update's work dir and update-auth go too (design §3.7, §3.8)
+# ^ hazard the update child pruning update-work.* or update-auth => its own export and its live parent's authorization are deleted
 sys_stage_prune() {
     local d
-    for d in "$SYS_VAR"/gsg-stage.*; do
-        if [ "$d" = "${GSG_STAGE:-}" ] || [ -L "$d" ] || [ ! -d "$d" ] || [ ! -O "$d" ]; then continue; fi
-        gsg_re "${d##*/}" '^gsg-stage\.[0-9a-f]{12}$' SYS_STAGE_RE || continue
-        if rm -rf -- "$d"; then
-            printf '%s: removed the leftover stage folder %s\n' "$GSG_NAME" "$d"
+    sys_prune_left "stage folder" '^gsg-stage\.[0-9a-f]{12}$' "${GSG_STAGE:-}" "$SYS_VAR"/gsg-stage.*
+    sys_prune_left "checkout build" '^\.checkout\.build\.[A-Za-z0-9]{6}$' "${SYS_ENROL_BUILD:-}" "$SYS_OPT"/.checkout.build.*
+    if [ "${SYS_UPDATE_CHILD:-0}" != 1 ]; then
+        sys_prune_left "update work folder" '^update-work\.[A-Za-z0-9]{6}$' "${AU_WORK:-}" "$SYS_VAR"/update-work.*
+        if [ -f "$SYS_VAR/update-auth" ] && ! rm -f -- "$SYS_VAR/update-auth"; then
+            printf '%s: warning: cannot remove the leftover %s\n' "$GSG_NAME" "$SYS_VAR/update-auth" >&2
+        fi
+    fi
+    # ^ invariant a handover aside of a dead child (lib/install/install_system_update.sh:sys_update_letin) goes; a live child's stays
+    for d in "$SYS_LOCK".handover.*; do
+        if [ ! -L "$d" ] || ! gsg_re "${d##*.handover.}" '^[0-9]{1,9}$' SYS_HANDOVER_RE || [ -e "/proc/${d##*.handover.}" ]; then continue; fi
+        if rm -f -- "$d"; then
+            printf '%s: removed the leftover lock handover %s\n' "$GSG_NAME" "$d"
         else
-            printf '%s: warning: cannot remove the leftover stage folder %s\n' "$GSG_NAME" "$d" >&2
+            printf '%s: warning: cannot remove the leftover lock handover %s\n' "$GSG_NAME" "$d" >&2
         fi
     done
     return 0

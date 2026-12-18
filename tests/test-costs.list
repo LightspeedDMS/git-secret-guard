@@ -157,6 +157,8 @@ test_system_flags - 5
 test_system_inspect - 7
 test_system_install - 29
 test_system_start - 5
+test_system_update - 33
+test_system_update_checks - 10
 test_system_target - 5
 test_timer - 27
 test_timer_refusals - 0

@@ -52,6 +52,37 @@ sys_cfg_meta() {
     REPLY="$m:$c"
 }
 
+# ^ invariant sys_cfg_meta_verdict BEFORE AFTER over sys_cfg_meta texts; rc 0 = kept, 2 = only the SELinux type differs, 1 = anything else differs
+# ^ invariant text = mode:uid:gid:user:role:type[:level] or mode:uid:gid:?; *_ctx = user:role:type[:level]; *_rtl = role:type[:level]
+# ^ why role, type and level, not the SELinux user; git's new file takes its writer's (unconfined_u admin, system_u update service); access goes by type
+sys_cfg_meta_verdict() {
+    local b_ctx="${1#*:*:*:}" a_ctx="${2#*:*:*:}" b_rtl a_rtl b_tl a_tl b_role a_role b_type a_type b_level a_level
+    if [ "${1%"$b_ctx"}" != "${2%"$a_ctx"}" ]; then return 1; fi
+    b_rtl="${b_ctx#*:}" a_rtl="${a_ctx#*:}"
+    if [ "$b_rtl" = "$a_rtl" ]; then return 0; fi
+    b_role="${b_rtl%%:*}" b_tl="${b_rtl#*:}"
+    a_role="${a_rtl%%:*}" a_tl="${a_rtl#*:}"
+    b_type="${b_tl%%:*}" a_type="${a_tl%%:*}"
+    b_level="${b_tl#"$b_type"}" a_level="${a_tl#"$a_type"}"
+    if [ "$b_role" != "$a_role" ] || [ "$b_level" != "$a_level" ]; then return 1; fi
+    return 2
+}
+
+# ^ invariant sys_cfg_meta_kept FILE BEFORE; rc 0 = FILE matches BEFORE, after restorecon when only the type differed; rc 1 = differs or said
+# ^ why restorecon, not chcon to BEFORE; the policy decides => a hand-set type restorecon cannot keep still refuses (#188 A4)
+# ^ invariant one domain writing => git keeps the type => verdict != 2 => no restorecon; an install never enrolled runs no new tool
+sys_cfg_meta_kept() {
+    local rc=0 rc_bin
+    sys_cfg_meta "$1" || return 1
+    sys_cfg_meta_verdict "$2" "$REPLY" || rc=$?
+    if [ "$rc" -ne 2 ]; then return "$rc"; fi
+    sys_find_tool restorecon || { sys_say "restorecon: $REPLY"; return 1; }
+    # ^ invariant REPLY = the protected restorecon path sys_find_tool just set
+    rc_bin="$REPLY"
+    "$rc_bin" -- "$1" || { sys_say "restorecon cannot label $1"; return 1; }
+    sys_cfg_meta "$1" && sys_cfg_meta_verdict "$2" "$REPLY"
+}
+
 # ^ invariant sys_cfg_step FILE STEP OURS PREVIOUS; one git config call, the managed values checked before and after, metadata kept; rc 1 = said
 sys_cfg_step() {
     local f="$1" step="$2" ours="$3" prev="$4" before="" existed=0
@@ -80,7 +111,7 @@ sys_cfg_step() {
     fi
     sys_cfg_values "$f" || return 1
     if ! sys_cfg_is "${post[@]}"; then sys_say "foreign drift or Git did not write the step $step to $f as expected"; return 1; fi
-    if [ "$existed" -eq 1 ] && { ! sys_cfg_meta "$f" || [ "$REPLY" != "$before" ]; }; then
+    if [ "$existed" -eq 1 ] && ! sys_cfg_meta_kept "$f" "$before"; then
         sys_say "Git did not preserve the mode, owner or label of $f in the step $step"
         return 1
     fi

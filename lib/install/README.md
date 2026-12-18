@@ -26,7 +26,9 @@ GIT_CONFIG_SYSTEM` names, its include chain and its managed keys and switches), 
 checks before any change, the lock, rollback of an unfinished run, publish, execution check, config writes, probe, records, prune),
 `install_system_uninstall.sh` (`system_uninstall_run`: the same checks, rollback or finish of an unfinished run, one key removal per
 recorded phase, the system config it created only while empty, the generations and private records, the folders while empty),
-`install_system_lock.sh` (the machine lock and the state and pending records), `install_system_config.sh` (one `git config` write per
+`install_system_lock.sh` (the machine lock and the state and pending records, and the keys of the `autoupdate`, `update` and
+`update-auth` records of #188), `install_system_update.sh` (#188: the let-in of `update --system`'s child install and the lock
+handover, `SYS_UPDATE_CHILD`), `install_system_config.sh` (one `git config` write per
 managed key with its checks, the preview on a copy, the probe, rollback from the live values), `install_system_gen.sh` (the tools plan,
 the generation build, the healthy rerun, the execution check, prune) and `install_system_check.sh` (run inside a generation as an
 ordinary account; prints `ok` or the tool that did not run).

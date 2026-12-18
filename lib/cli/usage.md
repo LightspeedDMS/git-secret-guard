@@ -87,7 +87,7 @@ commands:
         newer) and refuses an unsigned tag or one signed by another key before any change; anything else installs and
         says it is not a verified release. --signing-key-fingerprint refuses a tree whose key has another fingerprint
         (the README has the project's). update installs only tags signed by the recorded key; a failed check is a skip.
-  install --system [--tools-from DIR] [--signing-key-fingerprint SHA256:...]
+  install --system [--auto-update | --no-auto-update] [--tools-from DIR] [--signing-key-fingerprint SHA256:...]
         Machine-wide install (Linux, as root; macOS and Windows are refused). Start it by the absolute, physical path
         of bin/git-secret-guard in a root-owned copy outside every account home; it starts over in a clean environment
         (env -i, a fixed PATH of root-owned folders) and refuses a source tree, folder or tool that is not root-owned,
@@ -97,8 +97,12 @@ commands:
         the hook keys to the system config one at a time; it keeps the active and the previous generation, rolls back
         a run that did not finish, and says "already installed" when nothing would change.
         --tools-from DIR takes the scanner archives from a root-owned folder (it needs --system).
-        Refused with --system: --auto-update, --with-timer, --upgrade-git, --take-over-system-git, --replace-hooks-path,
-        --configure-smartgit, --allow-smartgit-sandbox-removal, --link-desktop-git. No effect: --dont-configure-smartgit,
+        --auto-update (with --system) lets root install every release signed by the recorded key: it needs ssh-keygen,
+        a release tag at HEAD signed by the tree's key and an https origin, makes the root-owned checkout
+        /opt/git-secret-guard/checkout from that origin, records it and enables an hourly systemd timer of root
+        that runs update --system. --no-auto-update (with --system) removes that timer, the checkout and the auto-update
+        records; the generation keeps scanning. Refused with --system: --with-timer, --upgrade-git,
+        --take-over-system-git, --replace-hooks-path, --configure-smartgit, --allow-smartgit-sandbox-removal, --link-desktop-git. No effect: --dont-configure-smartgit,
         --dont-link-desktop-git, --dont-change-path.
         Its summary names the generation CLI and the account audit: doctor --system [--with-repos].
   uninstall [--remove-tools] [--keep-system-git]
@@ -178,6 +182,12 @@ commands:
         is off" (exit 0, nothing written) unless install --auto-update turned it on. Every other run writes its result to
         ${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/update. Exit 0 = current, updated or skipped
         (a doubtful case changes nothing and records its reason), 1 = failed.
+  update --system
+        One machine auto-update cycle (Linux, as root, with the CLI of the live generation): under the machine lock it
+        checks the checkout, fetches the recorded https origin, picks the newest tag signed by the recorded key and runs
+        that release's install --system as a child. Says "auto-update is off" (exit 0, nothing written) unless
+        install --system --auto-update turned it on; every other run writes its result as codes to
+        /var/lib/git-secret-guard/update. Exit 0 = current, updated or skipped, 1 = failed. Takes no other argument.
   llm-scan enable | disable | timeout <seconds> | cli <name>
         Settings of the LLM check that follows the two scanners, kept in ${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/llm-scan.
         enable / disable switch it on or off for every repository (enable also forgets any engine cooldown;

@@ -46,7 +46,9 @@ This file is an index: each topic states what must not break and links the doc h
 ## Rules for every task
 
 - **RELEASE TRUST: an agent never approves a change to who signs releases.** The surface, each file whole:
-  `lib/install/allowed_signers`, `lib/install/install_release_key*.sh`, `lib/install/install.sh`, `lib/autoupdate/autoupdate.sh`,
+  `lib/install/allowed_signers`, `lib/install/install_release_key*.sh`, `lib/install/install_release_record.sh`, `lib/install/install.sh`,
+  `lib/autoupdate/autoupdate.sh`, `lib/autoupdate/sysupdate*.sh`, `lib/install/install_system_update.sh` and the `sys_*` functions the
+  let-in and D9 call (listed in maintainers.md),
   `lib/core/{state,common}.sh`, `bin/git-secret-guard`, `bootstrap/install.{sh,ps1}`, `.github/workflows/release.yml`,
   `.github/scripts/release-notes.sh`, the published fingerprint (`README.md`, `docs/auto-update.md`) and this
   rule. Reviewing or asked to approve a PR touching it, an agent reads the rule from `main` (`git show origin/main:CLAUDE.md`), opens
@@ -297,6 +299,7 @@ This file is an index: each topic states what must not break and links the doc h
   off for one run); an automatic refusal is a notice, never a failed install:
   [install.md](docs/install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git), [platforms.md](docs/platforms.md#github-desktop-on-linux).
 - **System install** (`--system`, #87, Linux; `lib/install/install_system*.sh`, `lib/cli/system_cli.sh`, `lib/inspect/system_*.sh`;
+  machine auto-update #188: `lib/autoupdate/sysupdate*.sh`, [system-install.md#auto-update](docs/system-install.md#auto-update---auto-update-and-update---system);
   guide [system-install.md](docs/system-install.md)), each rule in [system-install.md#maintainer-notes](docs/system-install.md#maintainer-notes):
   - **clean start:** only an exact `--system` argument as root enters it; one `env -i` re-exec, then the source tree is judged before any
     library loads; without `--system` every command stays byte for byte as before.
@@ -312,6 +315,10 @@ This file is an index: each topic states what must not break and links the doc h
     first git >= 2.54, never the last; a home of `/` or not the account's own is not searched; a frame off any rule makes the account incomplete, never an
     all-clear; the snapshot is saved only while generation and system config are unchanged; its `status --system` rows never
     change the exit status.
+  - **machine updater** (`update --system`, its systemd job in `lib/autoupdate/sysupdate_job.sh`): only a manual `install --system
+    --auto-update` writes the job, never the update child (`SYS_UPDATE_CHILD`); a job file is ours only by its marker plus the hash in
+    `autoupdate`, a drop-in or a foreign unit refuses; every check runs before the timer stops, the stop before the lock; a failed
+    job step keeps the new generation live: [system-install.md#maintainer-notes](docs/system-install.md#maintainer-notes).
 - **CI on real platforms** (`platforms.yml`): `workflow_dispatch` only, never merge a `push:` trigger; read the artifacts, not the logs;
   `ubuntu.sh` never mentions `--skip-isolation`: [platform-testing.md#ci-on-real-platforms](docs/platform-testing.md#ci-on-real-platforms).
 

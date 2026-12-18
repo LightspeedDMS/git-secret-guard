@@ -52,6 +52,7 @@ sys_install_exit() {
     if [ -n "${IRK_RUN_PID:-}${IRK_DIR:-}" ] || [ "${IRK_RUN_SPAWN:-0}" -eq 1 ]; then install_release_key_abort || :; fi
     gsg_exec_cleanup || bad=1
     if [ -n "${IRK_RECORD_TMP:-}" ]; then rm -f -- "$IRK_RECORD_TMP" || bad=1; fi
+    if [ -n "${SYS_ENROL_BUILD:-}" ]; then rm -rf -- "$SYS_ENROL_BUILD" || bad=1; fi
     sys_lock_release || bad=1
     if [ "$rc" -eq 0 ] && [ "$bad" -eq 1 ]; then exit 1; fi
 }
@@ -149,8 +150,10 @@ sys_summary() {
         esac
         printf '%s: %s %s: %s\n' "$GSG_NAME" "${GSG_TOOL_NAMES[$i]}" "${GSG_TOOL_VER[$i]}" "$src"
     done
-    # ^ coupled lib/install/install_release_key.sh:install_release_key_report; system mode has no auto-update => its phrase is replaced here
-    printf '%s\n' "${SYS_REPORT//auto-update checks every release against the recorded key/a later install --system checks the release against the recorded key}"
+    local checker="a later install --system checks the release"
+    if [ "$ST_AUTO_UPDATE" = yes ] || [ "$SYS_ENROL" -eq 1 ]; then checker="update --system checks every release"; fi
+    # ^ coupled lib/install/install_release_key.sh:install_release_key_report; its per-user phrase names the per-user updater => replaced here
+    printf '%s\n' "${SYS_REPORT//auto-update checks every release against the recorded key/$checker against the recorded key}"
 }
 
 # ^ order refusable checks and the tools plan before the lock; rollback, classify, stage, publish, check, config, probe after it, records last (design §4.4)
@@ -166,8 +169,13 @@ system_install_run() {
     sys_includes_check || return 1
     sys_install_tools_check || return 1
     sys_source_git_check || return 1
+    # ^ security an enrolled machine keeps the keygen requirement on every install (design §3.7, decision B); the record is read before the precheck
+    if ! sys_autoupdate_load; then sys_say "the auto-update record $SYS_VAR/autoupdate cannot be used: $REPLY; nothing changed"; return 1; fi
+    # ^ why --no-auto-update keeps no, not the record's yes; a broken ssh-keygen never stops an admin from turning it off (design §7)
+    ST_AUTO_UPDATE=no
+    if [ "$SYS_AU_ENROLLED" -eq 1 ] && [ "$SYS_UNENROL" -ne 1 ]; then ST_AUTO_UPDATE=yes; fi
     # shellcheck disable=SC2034 # read by lib/install/install_release_key.sh and lib/install/install_release_record.sh
-    ST_EXISTS=1 ST_AUTO_UPDATE=no AUTO_UPDATE_FLAG=0 AU_LET_IN=0 GSG_STATE_DIR="$SYS_VAR"
+    ST_EXISTS=1 AUTO_UPDATE_FLAG="$SYS_ENROL" AU_LET_IN=0 GSG_STATE_DIR="$SYS_VAR"
     install_release_key_precheck || return 1
     install_release_key_tag_check || return 1
     if [ -n "${IRK_KEYGEN:-}" ] && ! sys_path_protected "$IRK_KEYGEN" exec; then sys_say "ssh-keygen is not protected: $REPLY"; return 1; fi
@@ -178,6 +186,8 @@ system_install_run() {
     tools_announce_overrides
     install_record_rule_hash || return 1
     SYS_VERSION="$(<"$GSG_ROOT/VERSION")" || return 1
+    if [ "$SYS_ENROL" -eq 1 ]; then sys_enrol_check && sys_job_probe write || return 1; fi
+    if [ "$SYS_UNENROL" -eq 1 ] && [ "$SYS_AU_ENROLLED" -eq 1 ]; then sys_job_probe remove || return 1; fi
     sys_state_load || return 1
     plan_active="$SYS_ST_GENERATION"
     sys_tools_plan || return 1
@@ -185,7 +195,9 @@ system_install_run() {
     sys_signal_traps || return 1
     trap sys_install_exit EXIT
     sys_machine_dirs || return 1
-    sys_lock_take || return 1
+    # ^ order design §7; the timer is stopped after every refusable check and before the lock => a running update is refused, never waited on
+    if [ "$SYS_UNENROL" -eq 1 ] && [ "$SYS_AU_ENROLLED" -eq 1 ]; then sys_job_pause || return 1; fi
+    sys_update_letin || sys_lock_take || { sys_job_lock_note "install --system --no-auto-update"; return 1; }
     sys_stage_prune || return 1
     if [ -e "$SYS_PENDING" ] || [ -L "$SYS_PENDING" ]; then sys_rollback_pending || return 1; fi
     sys_state_load || return 1
@@ -195,9 +207,11 @@ system_install_run() {
     gsg_exec_dir gsg-stage existing || return 1
     GSG_STAGE="$REPLY"
     sys_tools_stage || return 1
+    if [ "$SYS_ENROL" -eq 1 ]; then sys_enrol_build || return 1; fi
     if [ "$SYS_KIND" = upgrade ] && sys_gen_healthy "$SYS_ST_GENERATION"; then
         printf '%s: already installed: generation %s unchanged\n' "$GSG_NAME" "$SYS_ST_GENERATION"
-        return 0
+        sys_job_finish "$SYS_ST_GENERATION"
+        return
     fi
     install_release_key_judge || return 1
     sys_gen_next_id "$SYS_VERSION" || return 1
@@ -223,4 +237,5 @@ system_install_run() {
     SYS_ST_GENERATION="$id" SYS_ST_PREVIOUS="$SYS_PEND_PREVIOUS"
     sys_gen_prune || :
     sys_summary "$id"
+    sys_job_finish "$id"
 }

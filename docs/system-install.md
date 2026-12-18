@@ -54,7 +54,7 @@ A non-root account that passes `--system` gets `install --system must be run as 
 | Recovery | an unfinished install found under the lock is rolled back first ([Interrupted runs](#interrupted-runs)). |
 | Generation | `/opt/git-secret-guard/releases/<x.y.z>.<serial>/` with `share/` (the hook, `lib/`, `bin/`, `tools.lock`, `VERSION`, `settings`) and `libexec/` (the two scanners), every folder 0755, every file 0644 or 0755, owned by root, whatever root's umask; labelled with `restorecon` when SELinux is on. It is built under a hidden name and renamed into place whole, and never changed afterwards: an upgrade publishes a new generation. |
 | Execution check | the new generation runs its own check as the account `nobody` (uid 65534 when the passwd database has none), through `setpriv` with no groups, no capabilities and `no_new_privs`, in a session of its own (`setsid`) with no descriptor of root's beyond its standard ones: every tool of `settings` is started and the rule file hash is checked. A failure removes the generation and refuses, naming the program and the cause ([Hardened machines](#hardened-machines)). |
-| System config | three keys, each its own `git config --file` write, checked before and after (the file's mode, owner and group must stay, and its SELinux label too while SELinux is active; with SELinux off, as on Ubuntu or Debian, only mode, owner and group are compared): `hook.git-secret-guard.command`, then `hook.git-secret-guard.event` `pre-commit`, then `commit-msg`. Before the first write a dry run on a scratch copy proves Git can add and later remove them without changing another byte; otherwise `Git cannot write the managed keys into <file> without changing other bytes; tidy the file`. |
+| System config | three keys, each its own `git config --file` write, checked before and after (the file's mode, owner and group must stay, and while SELinux is active its SELinux role, type and level too, not the SELinux user; when a write changed only the type, as a write inside the update service does, `restorecon` puts the policy's type back and the check runs again; with SELinux off, as on Ubuntu or Debian, only mode, owner and group are compared): `hook.git-secret-guard.command`, then `hook.git-secret-guard.event` `pre-commit`, then `commit-msg`. Before the first write a dry run on a scratch copy proves Git can add and later remove them without changing another byte; otherwise `Git cannot write the managed keys into <file> without changing other bytes; tidy the file`. |
 | Live probe | `git hook list pre-commit` and `commit-msg` in the system scope, with no global or local config: both must list the hook as effective and the winning command must be ours, or the run rolls back. |
 | Records | the release keys (`allowed_signers`), the release record of this generation (`generations/<id>/release`), then the machine state (`state`), all in `/var/lib/git-secret-guard`, mode 0600. |
 | Prune | the active and the previous generation are kept, every other one is removed (`removed generation <id>`); a failed removal is a warning, retried by the next run. |
@@ -63,7 +63,8 @@ The output names the git, the system config, then `installed generation <id> (ve
 `CLI: /opt/git-secret-guard/releases/<id>/share/bin/git-secret-guard`, one line per scanner with its source (`downloaded`,
 `from --tools-from <dir>`, `kept from <id>`), and the release key lines. Exit 0 = installed, 1 = refused or failed, 2 = usage error.
 
-Flags: `--tools-from DIR` and `--signing-key-fingerprint SHA256:...` work with `--system`. `--auto-update` (#188), `--with-timer`,
+Flags: `--tools-from DIR` and `--signing-key-fingerprint SHA256:...` work with `--system`; `--auto-update` sets up the machine's
+auto-update and `--no-auto-update` turns it off ([below](#auto-update---auto-update-and-update---system)). `--with-timer`,
 `--upgrade-git`, `--take-over-system-git`, `--replace-hooks-path`, `--configure-smartgit`, `--allow-smartgit-sandbox-removal` and
 `--link-desktop-git` are refused (exit 2, each with its reason). `--dont-configure-smartgit`, `--dont-link-desktop-git` and
 `--dont-change-path` print `<flag> has no effect with --system`. None of the per-user steps run: no `~/.local`, no `PATH` change, no
@@ -107,9 +108,21 @@ install's is), and so did one account's commits; the run's first install had fap
 ([platform-testing.md](platform-testing.md#system-install-rocky-vm)). Trusting one generation's files cannot work: the
 rollback removes the refused generation before the step is shown, and every upgrade has a new id.
 
-A git built from source must be trusted too (its `bin` folder, `git --exec-path` and `share/git-core`), or come from a trusted
-package. Root passes fapolicyd's default `uid=0` rule, so install succeeds while no account can run that git (`Operation not
-permitted`). `fapolicyd-cli --update` returns about 2 seconds before the new trust applies.
+The [auto-update job](#the-job) runs as root; fapolicyd's default rule for root (`allow perm=any uid=0 trust=1 : all` in
+fapolicyd 2.0.1) lets it run trusted programs only, as for any account. The install it starts checks the new generation as `nobody`
+like a manual upgrade, so it needs the same `releases/` rule. Under SELinux the service runs in the `initrc_t` domain. A machine
+that cannot reach its origin keeps its generation: each run ends `skipped (fetch-failed)` and the next tries again.
+
+A git built from source must be trusted too, for root as well as for the accounts, or come from a trusted package: an untrusted git
+fails for root with `cannot exec ...: Operation not permitted`. The same holds for the auto-update, which runs that git. Trust its
+`bin` folder, `git --exec-path` and `share/git-core`, for example for a git under `/usr/local`:
+
+```bash
+fapolicyd-cli --file add /usr/local/bin/ && fapolicyd-cli --file add /usr/local/libexec/git-core/ &&
+  fapolicyd-cli --file add /usr/local/share/git-core/ && fapolicyd-cli --update
+```
+
+`fapolicyd-cli --update` returns about 2 seconds before the new trust applies.
 
 ## Offline install: `--tools-from`
 
@@ -149,7 +162,129 @@ The same rules as a manual per-user install ([auto-update.md#signed-releases](au
 change and an unsigned or foreign tag is refused; `--signing-key-fingerprint` refuses a tree whose key has another fingerprint;
 anything else installs and says `not a verified release (<reason>); a later install --system checks the release against the recorded
 key`. Each generation has its own release record, so `status --system` reports the release of the generation that is live, never one
-inherited from another generation of the same version. Who signs releases does not change with this mode.
+inherited from another generation of the same version. Who signs releases does not change with this mode. On a machine with
+[auto-update](#auto-update---auto-update-and-update---system) the line ends `update --system checks every release against the
+recorded key`, and every release `update --system` installs is recorded as `verified` by `update`; its install says `tag v<x.y.z>
+was checked by update against the recorded key, a verified release` (the per-user update's install keeps the line described in
+[auto-update.md](auto-update.md#signed-releases)).
+
+## Auto-update: `--auto-update` and `update --system`
+
+Root can let the machine install every release signed by the recorded release key by itself: a systemd timer runs
+`update --system` as root every hour. `update --system` can also be run by hand at any time.
+
+```bash
+# as root, from a root-owned checkout of a signed release tag whose origin is an https URL
+cd / && env -i /usr/bin/bash /opt/src/git-secret-guard/bin/git-secret-guard install --system --auto-update
+# later, as root, with the CLI of the live generation (status --system names it)
+cd / && env -i /usr/bin/bash /opt/git-secret-guard/releases/<id>/share/bin/git-secret-guard update --system
+```
+
+### Turning it on
+
+`install --system --auto-update` makes the ordinary install plus two things. It refuses before any change (`...; nothing changed`):
+
+- without ssh-keygen (OpenSSH 8.2 or newer);
+- unless HEAD of the source is a release tag signed by the tree's key (`--auto-update needs a verified release: <reason>`);
+- unless the source's `remote.origin.url` is an anonymous `https://` URL: host, optional port, a path of `A-Z a-z 0-9 . _ / ~ -`, no user,
+  no query (`--auto-update needs an https origin; got <kind of URL>`; the URL itself is never printed);
+- when the machine's recorded release key differs from the tree's and signs no release tag at HEAD (`--auto-update would keep the
+  recorded release key ..., which signs no release tag at HEAD of <source> (its key is ...); every update would be refused`);
+- when systemd does not answer `systemctl show` within 30 seconds (`the system manager cannot be reached (...)`);
+- when a file of [the job](#the-job) exists and is not ours (`<file> exists and was not written by git-secret-guard`), was changed
+  after install wrote it (`<file> was changed after git-secret-guard wrote it`), or a unit has a drop-in (`<unit>.d exists: a
+  drop-in changes the unit`, or a drop-in systemd reports elsewhere), or a unit of the same name is loaded from another file.
+
+Then, under the lock, it fetches `main` and the `v*` tags from that origin into a new root-owned checkout
+`/opt/git-secret-guard/checkout` and refuses unless the fetched tag of this version is the very tag object checked at HEAD of the
+source and is merged into `main`. After the generation is live, the checkout is moved into place,
+`/var/lib/git-secret-guard/autoupdate` is written (origin, checkout, its identity, the hashes of the job's files, the system config's
+folder, `job=pending`), the job's three files are written, then `systemctl daemon-reload` and `systemctl enable --now` of the timer,
+and a check that both units load from our files with no drop-in and the timer is enabled. Only then the record says `job=enabled`
+and the summary ends:
+
+```
+git-secret-guard: auto-update: git-secret-guard-system-update.timer enabled; root runs code from releases signed by the recorded key <fingerprint> on this machine every hour; checkout /opt/git-secret-guard/checkout
+```
+
+When a job step fails, the new generation stays live and scans, and install exits 1 with `scanning is active (generation <id>); the
+auto-update job is not set up: <step>; run install --system --auto-update again to finish it`. Running `install --system
+--auto-update` again redoes only what is missing and on a finished machine says `auto-update: already set up (...)`. Every later
+`install --system` keeps the ssh-keygen requirement. A plain `install --system` (no flag) never writes or changes the job, and
+neither does the install an update starts.
+
+### The job
+
+| File | What it is |
+|---|---|
+| `/opt/git-secret-guard/update-action` (mode 755) | bash builtins only: reads `generation=` from `/var/lib/git-secret-guard/state` (at most 20 lines, its first line the state's magic, the id checked), then runs that generation's CLI `update --system` from `/` |
+| `/etc/systemd/system/git-secret-guard-system-update.service` | `Type=oneshot`, runs the action with the recorded bash, `TimeoutStartSec=5400`, `ProtectHome=yes`, `PrivateTmp=yes`, `ProtectSystem=strict` with `ReadWritePaths=` of `/opt/git-secret-guard`, `/var/lib/git-secret-guard` and the system config's folder, `NoNewPrivileges=yes` |
+| `/etc/systemd/system/git-secret-guard-system-update.timer` | `OnActiveSec=5min`, `OnUnitActiveSec=1h`, `RandomizedDelaySec=10min`: the first run about 5 minutes after the timer starts (at boot, or at enrolment), then hourly |
+
+Each file starts with the line `# generated by git-secret-guard install --system --auto-update; uninstall --system removes this file`.
+Its SHA-256 is in the `autoupdate` record; a file that differs from it is never overwritten or removed. Output goes to the journal:
+`journalctl -u git-secret-guard-system-update.service`. The outcome of the last run is in `/var/lib/git-secret-guard/update`.
+
+### Turning it off, pausing
+
+- **Off:** `install --system --no-auto-update` runs the ordinary install, then stops the timer, removes the units (and runs
+  `daemon-reload`), the action, the checkout, the `update` and `update-auth` records, and the `autoupdate` record last:
+  `auto-update: turned off; removed the job, the action and the checkout; generation <id> keeps scanning` (`removed the job and the
+  action` after a `kept <path>` line, when the checkout is not the one the record names). It refuses, with nothing
+  changed, on the same file checks as enrolment; a missing file of ours counts as removed, so an interrupted run is finished by
+  running it again. On a machine without auto-update it says `auto-update is not set up; nothing to turn off`. It does not need
+  ssh-keygen.
+- **Pause:** `systemctl disable --now git-secret-guard-system-update.timer` stops the hourly runs and nothing else; the machine is
+  still enrolled and `systemctl enable --now git-secret-guard-system-update.timer` resumes. To stop for good, turn it off.
+
+### A run of `update --system`
+
+One run, under the machine lock: it checks the checkout, fetches, picks the newest tag signed by the recorded key exactly as the
+per-user update does ([auto-update.md#signed-releases](auto-update.md#signed-releases), rotation included), exports it, and starts
+the export's own `install --system` as a child, which takes the lock over. Then it checks the result and writes
+`/var/lib/git-secret-guard/update` (codes only: `checked_at`, `result`, `reason`, `from`, `to`, `generation`, `pending_seen`). It prints
+one line, `git-secret-guard: update --system: <result>`:
+
+| Result | Exit | Meaning |
+|---|---|---|
+| `updated <from> -> <to> (generation <id>)` | 0 | the child installed the release, its config names the new generation, nothing is pending |
+| `current, <version> is installed (generation <id>)` | 0 | no newer signed release on the recorded origin |
+| `skipped (<reason>): ...` | 0 | nothing was installed; the next run tries again |
+| `failed (<reason>): ...` | 1 | an error; the live generation stays and keeps scanning |
+| `auto-update is off (...)` | 0 | no `autoupdate` record; nothing is written |
+
+Reasons: `locked` (another lifecycle command runs), `pending` (an unfinished uninstall, or an unfinished install with nothing newer, or
+3 failed runs that started with one, a skip in between not breaking the count), `config-drift` (the stanza in the system config differs from the machine state),
+`generation-changed` (the CLI run is not the live generation), `untrusted-checkout` (the checkout check refused), `fetch-failed`,
+`bad-signature`, `bad-signing-key`, `no-signing-key`, `no-ssh-keygen`, `not-at-tag`, `bad-version`, `shallow`, `no-origin`,
+`not-on-main`, `dirty`, `ahead-of-tag` (as in the per-user update), `install-failed` (the child or the check after it) and `tools`.
+
+An unfinished install is handled before anything else: one whose state was written is finished by the run itself; any other is rolled
+back by the child before it installs. A `config-drift` skip never writes the config: [restore it by hand](#restore-the-system-config-by-hand).
+
+### Networks and mirrors
+
+The fetch uses the recorded origin only, with no proxy: the clean start drops `https_proxy` and the checkout's config allows no
+`http.proxy`. **A machine that reaches the internet only through a proxy is not supported**; enrol from a checkout whose origin is an
+internal HTTPS mirror reachable without a proxy. A mirror must carry `main` and the signed `v*` tags unchanged; the tags are checked
+with the recorded key, never trusted for coming from the mirror. `current` means current with the recorded origin: a mirror that
+stops syncing keeps the machine on its last release ([rarities](rarities.md#system-auto-update-a-frozen-mirror)). A release that
+changes a scanner pin downloads the scanner in the child; where only the mirror is reachable that fails `install-failed`: upgrade
+by hand with `install --system --tools-from DIR`.
+
+### Restore the system config by hand
+
+After `skipped (config-drift)` every run skips until the stanza is back. As root, with the git the install recorded (`status --system`
+names it) and the system config it names:
+
+```bash
+cmd="$(sed -n 's/^command=//p' /var/lib/git-secret-guard/state)"
+git config --system --replace-all hook.git-secret-guard.command "$cmd"
+git config --system --replace-all hook.git-secret-guard.event pre-commit
+git config --system --add hook.git-secret-guard.event commit-msg
+```
+
+The three lines fit a missing, a partial and a changed stanza alike; the next `update --system` goes on by itself.
 
 ## `status --system`
 
@@ -310,6 +445,12 @@ cd / && env -i /usr/bin/bash /opt/src/git-secret-guard/bin/git-secret-guard unin
   (the account snapshot too), the state, and the machine folders when empty.
 - A managed key changed by hand refuses, with nothing removed: `the managed keys in <file> differ from the machine state (a command or
   an event changed by hand); nothing changed`. Keys that no system install recorded are never taken as ours.
+- With [auto-update](#the-job): before any change it checks the job's files as [turning it off](#turning-it-off-pausing) does (a
+  changed or foreign unit, a drop-in: refused, nothing stopped, exit 1). Then it stops the timer and takes the lock; while an update
+  holds the lock it refuses (`another lifecycle command (pid N) holds ...` and `the auto-update timer is stopped; run uninstall
+  --system again, or turn the timer back on with systemctl enable --now git-secret-guard-system-update.timer`). Under the lock it
+  stops the service, removes the units (`daemon-reload`), the action and the checkout before the config keys, and the `autoupdate`,
+  `update` and `update-auth` records with the other records.
 - Nothing installed: `nothing to do: no system install found`, exit 0.
 - `--remove-tools` is implied (`--remove-tools is implied with --system`): the scanners live in the generations. `--keep-system-git`
   works as for the per-user uninstall ([install.md#uninstall](install.md#uninstall)).
@@ -337,8 +478,6 @@ phases), and every later lifecycle run reads it under the lock:
 
 ## Not available yet
 
-- `update --system` and `install --system --auto-update` (`... is not available with --system yet (#188)`, exit 2): upgrade by running
-  `install --system` from a newer release.
 - macOS (#189) and Windows (#190).
 
 ## Maintainer decisions
@@ -382,7 +521,24 @@ The design is in `lib/install/install_system*.sh` (lifecycle), `lib/cli/system_c
   proposed generation finishes forward. A pending uninstall is finished. Each config change is one key per write, checked before and
   after, metadata kept; the pending record is rewritten after each phase and before the next lasting change. Phases: install
   `planned published checked command pre-commit commit-msg probed` (upgrade: `planned published checked switched probed`); uninstall
-  `planned commit-msg-gone pre-commit-gone command-gone config-deleted` (the section goes with the command, there is no separate phase).
+  `planned [job-stopped job-gone action-gone checkout-gone] commit-msg-gone pre-commit-gone command-gone config-deleted` (the job
+  phases only on an enrolled machine; the section goes with the command, there is no separate phase).
+- **The config's SELinux label** (`sys_cfg_meta_verdict`, `sys_cfg_meta_kept`, `lib/install/install_system_config.sh`, #188 A4): Git
+  writes by lock plus rename, so each write leaves a new file labelled by the writer's domain: an admin's root shell (`unconfined_t`)
+  gives `unconfined_u:object_r:etc_t:s0`, the update service (`initrc_t`) `system_u:object_r:etc_runtime_t:s0` (manual test of
+  2026-12-18, Rocky 9.8 enforcing). A plain comparison refused every write by one side after the other. The rule: mode, owner, group,
+  SELinux role and level must stay; the SELinux user is not compared (it follows the writer, and access goes by type); when only the
+  type changed, the protected `restorecon` (`sys_find_tool`, without `-F`: the type only) puts the policy's type back and the rule
+  runs again, so a type set by hand that `restorecon` cannot keep (`chcon`, no `semanage fcontext` rule) still refuses. A machine
+  never enrolled writes from one domain only, Git keeps the type, and the rule asks for no `restorecon`: no new tool runs and the label
+  is Git's, as before; the one change there is that a file whose SELinux user alone differs (written last by another SELinux user) is
+  accepted. Tests: `test_the_label_rule_ignores_the_selinux_user_and_asks_a_relabel_only_for_a_type_change` (the rule as a table, every
+  host) and `test_a_changed_selinux_type_is_relabelled_and_one_restorecon_cannot_keep_refuses` (real `chcon` and `restorecon`; skipped
+  without SELinux) in `tests/install/test_system_target.sh`. **Proven on the VM** (re-run of 2026-12-18; the suite has one domain): the
+  service's sandbox (`ProtectSystem=strict`, `ReadWritePaths` with the config folder, `NoNewPrivileges=yes`) lets `restorecon` relabel
+  the config, the first update after enrolment and an admin uninstall after an update pass at once, and each service write ends at
+  `etc_t`. A stop between Git's rename and `restorecon` can still leave `etc_runtime_t`
+  ([rarities.md](rarities.md#system-install-the-config-left-at-etc_runtime_t-by-a-stop-mid-step)).
 - **Per-generation release record** (`generations/<id>/release`): written staged, promoted after the live probe, read by
   `status --system` for the generation the state names; the key record is `/var/lib/git-secret-guard/allowed_signers`, judged under the
   lock. `install_release_key*.sh` and `install_release_record.sh` are reused with machine paths in their globals, not changed.
@@ -433,3 +589,101 @@ The design is in `lib/install/install_system*.sh` (lifecycle), `lib/cli/system_c
   per-user copy, a relative home); the frame faults, an inherited descriptor (of a worker and of the `nobody` check, whose check
   script is a probe there) and the uid bound are checked in one shell; direct
   worker runs check an old git after the new one and the homes `/` and `/usr`. E5 (`setpriv` as root) runs only on the Linux test VM.
+- **Machine auto-update** (#188). Tests: `tests/install/test_system_update.sh`
+  (one enrolled machine per file, built once and copied per test with the checkout identity stamped again; a `file://` origin under
+  the seam; a recording `systemctl` stand-in, `sys_job_standin` of `tests/support/system.sh`, in the seam's trusted folder),
+  `tests/install/test_system_update_checks.sh` (functions loaded without an install).
+  - **Enrolment** (`lib/autoupdate/sysupdate_enrol.sh`, called by `system_install_run`): `sys_autoupdate_load` reads the record before
+    the release-key precheck of every `install --system` (`ST_AUTO_UPDATE=yes` when enrolled, so ssh-keygen stays required);
+    `sys_enrol_check` refuses before the lock (keygen, `IRK_TAG`, the `IRK_HEAD_OBJS` entry of `v<VERSION>`, the origin read with
+    `git config --file <src>/.git/config --get` and judged by `sys_record_value_ok origin`, the would-be `keep` of review F10), and
+    reports a refused origin by its kind only (`sys_origin_class`), then `sys_job_probe write`.
+    `sys_enrol_build` runs under the lock after the tools stage: `mktemp -d $SYS_OPT/.checkout.build.XXXXXX`, `git init --template=`,
+    the four allowlisted keys by `config --file`, `autoupdate_fetch` (bounded), the fetched tag object equal to the verified one, its
+    commit merged into `origin/main`, `checkout -B main`, then D9. `sys_enrol_place` (after `sys_finalize`, or the healthy rerun)
+    renames the build to `checkout` before it writes the record, so a record never names a missing checkout; `sys_install_exit`
+    removes an unplaced build.
+  - **The job** (`lib/autoupdate/sysupdate_job.sh`, the platform contract `sys_job_{probe,write,enable,remove}` of design §9; units in
+    `SYS_UNIT_DIR`, `/etc/systemd/system`, under the seam root in tests). `systemctl`, `sha256sum` and `timeout` come from
+    `sys_find_tool` (a protected program of the trusted folders); every `systemctl` call is bounded (`timeout --foreground -k 5`,
+    30 s for the manager probe, 120 s for the others) and runs without `--user`. `sys_job_texts` builds the action, service and timer
+    from `SYS_BASH`, the machine paths and the config folder, each checked against `SYS_JOB_PATH_RE` (no character a unit or bash
+    reads as syntax); the timer text is `timer_unit_timer_text`, files go through `timer_write_unit` (temp file beside, then rename;
+    a mode argument for the 755 action). Ownership (`sys_job_file_owned`): absent; or a regular file, no link, the marker as first
+    line and the SHA-256 recorded in `autoupdate`; when writing, also exactly the text this install writes. The files are written
+    before their hashes are recorded, so a kill in between leaves files the next run accepts by their text ([rarities](rarities.md#system-auto-update-a-job-file-left-between-a-release-change-and-its-record)).
+    `sys_job_owned` adds `<unit>.d` and `systemctl show` (`FragmentPath` = our file or none, `DropInPaths` empty; at most
+    `SYS_JOB_SHOW_MAX` lines). `sys_job_finish` (both success paths of `system_install_run`) returns at once in the update child
+    (`SYS_UPDATE_CHILD = 1`, review F6) and without `--auto-update` or `--no-auto-update`, so a plain install never undoes an
+    admin's pause. A consequence (maintainer decision): a release that changes the job text (the action, a unit line such as
+    `TimeoutStartSec`) reaches an enrolled machine only through a manual `install --system --auto-update`, never through an update
+    or a plain reinstall. `sys_job_phase` keeps the generation live on a failure; `job=pending` before the first write, `enabled` after
+    the identity check (`FragmentPath`, `DropInPaths`, `UnitFileState=enabled`).
+  - **Off and uninstall** (`sys_job_unenrol`, `sys_job_remove`): every check runs before `sys_job_pause` (`disable --now` of an owned
+    timer, which waits for no run), the pause before `sys_lock_take`, and `sys_job_lock_note` adds the timer line to a lock refusal.
+    `sys_job_remove PEND` under the lock: `stop` of the service only when active and `ActiveState` inactive or failed after it, the
+    units and `daemon-reload`, the action, then the checkout only while it is `$SYS_OPT/checkout`, no link, with the recorded
+    `dev:ino` (otherwise `kept <path>` and nothing removed). With PEND = 1 (uninstall) each step is recorded once as a pending phase
+    (`job-stopped`, `job-gone`, `action-gone`, `checkout-gone`), so `uninstall --system` finishes a cut run; `--no-auto-update` has
+    no pending record and is repeated by the same command while `autoupdate` exists. `sys_uninstall_files` removes `update`,
+    `update-auth` and `autoupdate` with the other records. `ST_AUTO_UPDATE` stays `no` under `--no-auto-update` (no keygen needed).
+  - **The cycle** (`system_update_run`, `lib/autoupdate/sysupdate.sh`): no record = one `off` line, no lock, no write. Otherwise
+    the tools of `install --system`, `sys_signal_traps`, `sys_lock_take 1`, `sys_stage_prune`, then `sys_update_cycle`: the state
+    and the running generation, the pending rules (`sys_rollback_pending` only for the finish-forward case: proposed = state
+    generation, command = state command and the live keys equal it; any other pending install is left to the child, and from
+    `pending_seen` 3 on the run skips, the count reset only by `updated` or a run without pending; a pending uninstall skips), drift only without pending, D9, the generation's `settings`
+    protected, then `autoupdate_prepare`, `sys_checkout_git`, `autoupdate_owner_advance`, `sys_checkout_repack` and
+    `autoupdate_install_ready` of the per-user updater, unchanged. `sys_update_finish` writes the record with codes only and
+    `AU_TIMED_OUT` turns any outcome into `failed`.
+  - **The handoff** (`sys_update_child`): `update-auth` is written under the lock (lock text, tag, commit, the physical export path,
+    `sys_update_digest`), then the child runs as `(cd / && sys_close_fds && exec timeout -k 30 1800 env -i <seam> bash --norc
+    --noprofile <export>/bin/git-secret-guard install --system) </dev/null`. The subshell keeps bash's script descriptor in the parent
+    and the `exec` makes `timeout` the child's parent, so the updater is its grandparent (`autoupdate_is_ancestor`). Seam variables
+    (`SYS_ENV_SEAM` without the coverage pair) pass only under `sys_test_mode`. After the child, `sys_update_reclaim` takes the lock
+    back first: still naming the run (a child refused before its handover), it is kept as is (`sys_lock_take` is not re-entrant);
+    lost to a third command (OQ5, R2-1), the run writes only a `failed` outcome and leaves that holder's lock and
+    `update-auth` alone; held, `sys_update_verify` needs exit 0, a new generation of `AU_TO` in the state, no pending, the new
+    generation's release record `verified` by `update` for `v<to>`, and the live command naming it (§3.6).
+  - **Leftovers**: `sys_stage_prune` (`sys_prune_left`) also removes `$SYS_OPT/.checkout.build.*` and, outside the update child,
+    `update-work.*` and `update-auth` (the child would remove its own export and its parent's authorization).
+  - **`sys_close_fds`** closes each descriptor inside `{ exec {n}>&-; } 2>/dev/null`: a bare `exec {n}>&- 2>/dev/null` keeps the
+    `2>/dev/null` for the rest of the subshell and the child's stderr (rollback lines, refusals) was lost.
+  - **The checkout check, D9** (`sys_checkout_trusted CO URL IDENTITY`, `lib/autoupdate/sysupdate_checkout.sh`): before any git reads
+    the root-owned checkout. The folder is a protected path reached without a link, with the `dev:ino` recorded at enrolment
+    (`sys_target_identity`); `.git` is a folder; none of `commondir`, `objects/info/alternates`, `objects/info/http-alternates`,
+    `info/grafts`, `shallow`, `worktrees`, `modules` exists; `info/attributes` is empty. The work tree and `.git` except `objects`
+    go through the `ls -lnRA` walk of the share (`sys_items_protected`, shared with `sys_tree_protected`, same 2000-entry bound;
+    the entries `git init` leaves pass, probe P8). A link anywhere in that walk refuses, work tree included. `.git/objects` is one
+    `find -xdev ... -print -quit` under `timeout`: any entry not owned by a trusted uid, writable by group or other, a link or no
+    regular file or folder refuses. `.git/config` is read by bash, never by git: at most 40 lines and 4096 bytes, sections `core`,
+    `remote "origin"`, `branch "main"` only, and exactly the keys `core.repositoryformatversion=0`, `filemode=true`, `bare=false`,
+    `logallrefupdates=true`, `remote.origin.url=<recorded origin>`, `remote.origin.fetch=+refs/heads/main:refs/remotes/origin/main`,
+    `branch.main.remote=origin`, `branch.main.merge=refs/heads/main`, each once. A refusal names the line, never a value.
+  - **The isolated git** (`sys_checkout_git CO` sets `AU_GIT`): the judged `env` (`SYS_EXEC_ENV`) with no `-u` after a `NAME=VALUE`,
+    `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_NO_REPLACE_OBJECTS=1`, `GIT_TERMINAL_PROMPT=0`, `GIT_ATTR_NOSYSTEM=1`,
+    the trusted git, and the pins `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `protocol.allow=never`,
+    `protocol.https.allow=always` (`protocol.file.allow=always` only under the seam), `credential.helper=`, `submodule.recurse=false`,
+    `core.attributesFile=/dev/null`, `tar.umask=0022`, `fetch.unpackLimit=1`, `transfer.unpackLimit=1`, `gc.auto=0`,
+    `gc.autoDetach=false`, `maintenance.auto=false`, `--no-optional-locks`. The unpack pins keep fetched objects in packs, so the
+    objects folder holds `info` and `pack` only; above 20 packs `sys_checkout_repack` runs one foreground `repack -a -d -q` under
+    the step limit, never `gc` (a detached gc would be killed with the service).
+  - **The update child's let-in** (`sys_update_letin`, `lib/install/install_system_update.sh`, called by `system_install_run`
+    before `sys_lock_take`): the child install is let in only when the lock names a live parent or grandparent by pid and start time
+    (`autoupdate_is_ancestor PID START`: the ppid from `/proc/<pid>/stat`, never `ps`, then the identity checked), and
+    `/var/lib/git-secret-guard/update-auth` (protected, mode 600, magic `git-secret-guard system update-auth 1`) names that same lock text,
+    the physical `GSG_ROOT` as `export`, the SHA-256 of `sys_tree_digest` of it as `digest` and `v<VERSION>` as `tag`. Let in, it
+    takes the lock over the way `sys_lock_take` breaks a stale one: `mv -T` of the lock to `<lock>.handover.<pid>`; an aside that
+    does not name the parent is put back with `ln -sT` and the child is refused; then `ln -sT` of its own identity, which fails
+    when a third command took the lock after the move (the child is refused, the parent has lost the lock, two holders never
+    exist); then the aside goes. A killed parent leaves a lock its child holds, never a lock nobody owns. A child killed between
+    the move and the removal leaves an inert aside: `sys_stage_prune` (every `install --system` and `uninstall --system`, under
+    the lock) removes an aside whose pid no longer runs.
+  - **Trust terms**: `SYS_UPDATE_CHILD` is set to 0 when `install_system_update.sh` loads and to 1 only by `sys_update_letin`; it
+    is the system counterpart of `install_path_is_update_child` in `install_release_key_action` (a key record may be replaced) and
+    `install_release_record_write` (the verdict `verified by=update` for `GSG_UPDATE_SIGNED_TAG`, from `update-auth`). The value from
+    the environment grants nothing. Both predicates meet in `install_release_update_checked VERSION`
+  (`lib/install/install_release_record.sh`): the record's `verified by=update` and the install's line `tag v<VERSION> was checked by
+  update ...` (`install_release_key_report`, review F5; that line only with `SYS_UPDATE_CHILD = 1`, review D1: a per-user update
+  child prints its line of before #188) come from it. The machine records `autoupdate`, `update` and `update-auth` have their magics and checked keys
+    in `install_system_lock.sh` (`sys_record_value_ok`, one accept and one refuse row per key in the checks file); `generation` is never
+    empty in them.

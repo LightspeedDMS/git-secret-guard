@@ -89,7 +89,9 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   three are needed: a `gpg.program` in the checkout's `.git/config` that prints `GOODSIG`/`VALIDSIG` made a PGP-signed tag pass
   `verify-tag`, also with `minTrustLevel=fully` (git 2.56;
   `test_a_pgp_signed_tag_a_repository_gpg_program_would_pass_is_refused`). The owner checks right after `autoupdate_tags_select`, before
-  `merge-base` and the fast-forward, so an unchecked tag never reaches the work tree; `autoupdate_install_step` checks before
+  `merge-base` and the fast-forward, so an unchecked tag never reaches the work tree; `autoupdate_install_step` runs
+  `autoupdate_install_ready` (the head version, the signature check, the export; the machine updater of #188 reuses it with its
+  own child install) and then the per-user child install. `autoupdate_install_ready` checks before
   `autoupdate_export` unless `AU_SIGNED` and `AU_SIGNED_COMMIT` already name that tag and HEAD's commit (a follower always checks).
   A clean run makes exactly one verify-tag call besides at most 19 short calls (`VERIFY_TAG_CALLS` 1, `MAX_BOUNDED_CALLS` 19 in
   `tests/autoupdate/test_autoupdate.sh`); the lock sum is 19 short calls 1330 s + the scan 670 s + 4 long steps 1240 s + fetch
@@ -200,7 +202,9 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   path (`lib/inspect/doctor_findings.sh`, whose defaults are still the findings lock): one attempt, a live holder refuses unless
   the link is older than `GSG_UPDATE_LOCK_MAX_AGE_MIN` (120; a run holds it for about 33 minutes at its bounds, the
   findings lock for milliseconds). A process is **let in without taking the lock** only when
-  the lock names `GSG_UPDATE_LOCK_PID` and that pid is its parent or its grandparent (`autoupdate_is_ancestor`). The
+  the lock names `GSG_UPDATE_LOCK_PID` and that pid is its parent or its grandparent (`autoupdate_is_ancestor PID ""`; the
+  machine let-in of #188 passes the holder's start time as the second argument, reads the ppid from `/proc/<pid>/stat` and
+  checks the identity, see [system-install.md#maintainer-notes](system-install.md#maintainer-notes)). The
   grandparent is needed because the child install's parent is `timeout`; `$PPID` alone lets nobody in. A process let in
   never releases the lock (`AU_LOCK_HELD` stays 0). A wrong or missing `GSG_UPDATE_LOCK_PID` is refused
   (`test_a_child_of_the_lock_holder_is_let_in_and_leaves_the_lock`, `test_the_child_install_of_an_update_run_is_let_in`).

@@ -21,13 +21,24 @@ system_main() {
         uninstall) sys_cli_uninstall "$@" ;;
         status) sys_cli_status "$@" ;;
         doctor) sys_cli_doctor "$@" ;;
-        *) usage_error "$cmd is not available with --system yet (#188)" ;;
+        update) sys_cli_update "$@" ;;
+        *) usage_error "$cmd is not available with --system" ;;
     esac
+}
+
+# ^ invariant update --system takes no other argument (design §3.3); the privilege check follows the usage check
+sys_cli_update() {
+    local arg
+    for arg in "$@"; do
+        if [ "$arg" != --system ]; then usage_error "update --system takes no other arguments"; return; fi
+    done
+    sys_cli_privileged update || return 1
+    system_update_run
 }
 
 # ^ coupled pin texts with bin/git-secret-guard:cmd_install; test:test_every_flag_matrix_row_gives_its_message_and_exit_status
 sys_cli_install() {
-    local arg next="" pin="" tools="" flag
+    local arg next="" pin="" tools="" flag on=0 off=0
     local -a noeffect=()
     for arg in "$@"; do
         case "$next" in
@@ -53,7 +64,8 @@ sys_cli_install() {
             --signing-key-fingerprint) next=pin ;;
             --tools-from) next=tools ;;
             --dont-configure-smartgit | --dont-link-desktop-git | --dont-change-path) noeffect+=("$arg") ;;
-            --auto-update) usage_error "--auto-update is not available with --system yet (#188)"; return ;;
+            --auto-update) on=1 ;;
+            --no-auto-update) off=1 ;;
             --with-timer) usage_error "$arg cannot be used with --system"; return ;;
             --upgrade-git | --take-over-system-git) usage_error "$arg cannot be used with --system; prepare Git separately"; return ;;
             --replace-hooks-path) usage_error "$arg cannot be used with --system; the per-user install keeps this choice"; return ;;
@@ -68,6 +80,7 @@ sys_cli_install() {
         pin) usage_error "install: --signing-key-fingerprint needs a value, SHA256:..."; return ;;
         tools) usage_error "install: --tools-from needs a directory"; return ;;
     esac
+    if [ "$on" -eq 1 ] && [ "$off" -eq 1 ]; then usage_error "install: --auto-update and --no-auto-update cannot be used together"; return; fi
     # ^ security the caller's TMPDIR is judged, never used; the clean start passes it as GSG_SYSTEM_CALLER_TMPDIR
     if [ "${GSG_SYSTEM_MODE:-0}" = 1 ]; then
         TMPDIR="${GSG_SYSTEM_CALLER_TMPDIR:-}" gsg_tmpdir_refused && return 1
@@ -77,7 +90,7 @@ sys_cli_install() {
     sys_cli_privileged install || return 1
     for flag in "${noeffect[@]}"; do printf '%s: %s has no effect with --system\n' "$GSG_NAME" "$flag"; done
     # shellcheck disable=SC2034 # read by lib/install/install_release_key.sh and lib/install/install_system.sh
-    SIGNING_KEY_PIN="$pin" SYS_TOOLS_FROM="$tools"
+    SIGNING_KEY_PIN="$pin" SYS_TOOLS_FROM="$tools" SYS_ENROL="$on" SYS_UNENROL="$off"
     system_install_run
 }
 

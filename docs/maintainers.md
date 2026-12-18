@@ -90,9 +90,22 @@ or with an AI agent. This section is the one full text; [CLAUDE.md](../CLAUDE.md
     `autoupdate_tag_candidates`, `autoupdate_tags_*`, `autoupdate_signature_ready`, `autoupdate_tag_signed`,
     `autoupdate_pick_signed`, `autoupdate_head_tagged` (a follower's HEAD must match the tag of its `VERSION` before any signature check),
     `autoupdate_head_signed`; the hand-off of the checked commit (`autoupdate_owner_advance` merges it,
-    `autoupdate_install_step` and `autoupdate_export` archive it) and `autoupdate_git_env` (`GIT_NO_REPLACE_OBJECTS`);
+    `autoupdate_install_ready`, called by `autoupdate_install_step`, and `autoupdate_export` archive it) and `autoupdate_git_env` (`GIT_NO_REPLACE_OBJECTS`);
   - in `lib/core/common.sh`: `load_settings` (loads the `ssh-keygen` path the check uses) and `gsg_re` (every key-line and
     tag-pattern match);
+  - `lib/install/install_release_record.sh`, all of it (who may write the `verified by=update` verdict);
+  - `lib/autoupdate/sysupdate*.sh` and `lib/install/install_system_update.sh`, all of them (#188: the machine updater's checkout
+    check, its isolated git, the let-in that makes an install the update's child, `SYS_UPDATE_CHILD`, and the systemd job of
+    `sysupdate_job.sh`, which decides what root runs every hour);
+  - the system functions the let-in and that checkout check rest on: in `lib/install/install_system_lock.sh` `sys_proc_stat`,
+    `sys_proc_identity`, `sys_record_read`, `sys_record_value_ok` and `SYS_UPDATE_AUTH_MAGIC`; in
+    `lib/install/install_system_paths.sh` `sys_path_protected`, `sys_items_protected`, `sys_entry_ok` and `sys_ls_line_ok`; in
+    `lib/install/install_system_gen.sh` `sys_tree_digest`; in `lib/install/install_system.sh` the `sys_update_letin` call and its
+    place before `sys_lock_take`, and the enrolment calls and their places (`sys_autoupdate_load` before the key precheck,
+    `sys_enrol_check` and `sys_job_probe` before the lock, `sys_job_pause` after them and before `sys_update_letin ||
+    sys_lock_take`, `sys_enrol_build` under the lock, `sys_job_finish` after `sys_finalize` on both success paths: it returns at
+    once in the update child and calls `sys_enrol_place` then `sys_job_phase`); in `lib/install/install_system_uninstall.sh`
+    `sys_job_probe remove` and `sys_job_pause` before `sys_lock_take`, `sys_job_remove 1` before the keys are removed;
   - in `lib/install/install.sh`: the calls to `install_release_key_*` and their order;
   - `GSG_RELEASE_KEY_RECORD` in `lib/core/state.sh` (the record's path) and the `--signing-key-fingerprint` parsing in
     `bin/git-secret-guard`.

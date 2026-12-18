@@ -58,19 +58,25 @@ AU_GIT=()
 # ^ invariant AU_TAG_OBJS = the tag object of each ("" = lightweight), AU_TAG_IDS = its commit, both from the one read of the refs
 AU_TAGS=() AU_TAG_HEADS=() AU_TAG_OBJS=() AU_TAG_IDS=()
 
-# ^ invariant rc 0 = pid $1 is the parent or the grandparent of this process
+# ^ invariant autoupdate_is_ancestor PID START; rc 0 = PID is the parent or the grandparent of this process, START not empty => PID:START is its identity
 # ^ why the grandparent too, not the parent alone; update starts its child install under timeout, the parent of the child is this timeout
-# ^ external ps -o ppid= -p PID prints the parent pid alone (procps and macOS); a failing ps lets nobody in
+# ^ external ps -o ppid= -p PID prints the parent pid alone (procps and macOS); a failing ps lets nobody in; with START /proc only, ps is no judged tool
 autoupdate_is_ancestor() {
     local grand
-    if [ "$PPID" = "$1" ]; then return 0; fi
-    # ^ external the MSYS ps has no -o (probed); /proc/PID/ppid holds the parent there, as lib/core/proc.sh reads it
-    if tools_is_windows; then
-        { read -r grand <"/proc/$PPID/ppid"; } 2>/dev/null || return 1
-    else
-        grand="$(ps -o ppid= -p "$PPID" 2>/dev/null)" || return 1
+    if [ "$PPID" != "$1" ]; then
+        if [ -n "$2" ]; then
+            sys_proc_stat "$PPID" 1 || return 1
+            grand="$REPLY"
+        elif tools_is_windows; then
+            # ^ external the MSYS ps has no -o (probed); /proc/PID/ppid holds the parent there, as lib/core/proc.sh reads it
+            { read -r grand <"/proc/$PPID/ppid"; } 2>/dev/null || return 1
+        else
+            grand="$(ps -o ppid= -p "$PPID" 2>/dev/null)" || return 1
+        fi
+        [ "${grand//[[:space:]]/}" = "$1" ] || return 1
     fi
-    [ "${grand//[[:space:]]/}" = "$1" ]
+    if [ -z "$2" ]; then return 0; fi
+    sys_proc_identity "$1" && [ "$REPLY" = "$1:$2" ]
 }
 
 # ^ invariant rc 0 = taken or let in, 1 = held by a live run or a directory in the way (DR_REC_LOCK_NOT_LINK), 2 = the lock could not be made
@@ -81,7 +87,7 @@ autoupdate_lock_take() {
     AU_LOCK_HELD=0 AU_LET_IN=0
     if [ -n "${GSG_UPDATE_LOCK_PID:-}" ]; then
         holder="$(readlink -- "$GSG_UPDATE_LOCK" 2>/dev/null)" || holder=""
-        if [ -n "$holder" ] && [ "$holder" = "$GSG_UPDATE_LOCK_PID" ] && autoupdate_is_ancestor "$holder"; then
+        if [ -n "$holder" ] && [ "$holder" = "$GSG_UPDATE_LOCK_PID" ] && autoupdate_is_ancestor "$holder" ""; then
             AU_LET_IN=1
             return 0
         fi
@@ -685,18 +691,25 @@ autoupdate_head_signed() {
 }
 
 # ^ invariant owner and follower share this step; a follower runs only rev-parse, show, for-each-ref, tag, cat-file, verify-tag and archive on the checkout
-# ^ security the commit installed is AU_SIGNED_COMMIT, the one whose tag object was checked (#104)
-autoupdate_install_step() {
+# ^ security the commit exported is AU_SIGNED_COMMIT, the one whose tag object was checked (#104)
+# ^ invariant rc 0 = AU_SIGNED_COMMIT is exported into the work dir's tree, AU_TO its version; AU_RC_CURRENT = installed (outcome current); 1 = outcome set
+autoupdate_install_ready() {
     local rc=0
     autoupdate_head_version || return 1
     autoupdate_head_signed "$REPLY" "$AU_TO" || rc=$?
-    if [ "$rc" -eq "$AU_RC_CURRENT" ]; then return 0; fi
-    if [ "$rc" -ne 0 ]; then return 1; fi
+    if [ "$rc" -ne 0 ]; then return "$rc"; fi
     AU_TO="${AU_SIGNED#v}"
     if ! autoupdate_export "$AU_SIGNED" "$AU_SIGNED_COMMIT"; then
         autoupdate_outcome failed install-failed "$REPLY"
         return 1
     fi
+}
+
+autoupdate_install_step() {
+    local rc=0
+    autoupdate_install_ready || rc=$?
+    if [ "$rc" -eq "$AU_RC_CURRENT" ]; then return 0; fi
+    if [ "$rc" -ne 0 ]; then return 1; fi
     autoupdate_child_install "$AU_TO"
 }
 

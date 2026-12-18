@@ -51,6 +51,50 @@ sys_begin() {
         GSG_TOOLS_BASE_URL="$(lc_fixture_url)" GSG_TOOLS_LOCK="$LC_FIX/fixture.lock")
 }
 
+# ^ security a recording systemctl first in the seam's trusted folder => no test of the #188 job reaches the real system manager (design §10)
+# ^ invariant state and log in SYS_ROOT/run/systemctl-standin (copied with the machine); a file fail holding TEXT fails every call whose arguments hold TEXT
+# ^ invariant show answers from SYS_ROOT/etc/systemd/system; UNIT.enabled = UnitFileState; UNIT.running = ActiveState; UNIT.show = the whole answer
+sys_job_standin() {
+    mkdir -p -- "$SYS_ROOT/etc/systemd/system" || return 1
+    cat >"$SYS_BIN/systemctl" <<'EOF' || return 1
+#!/bin/sh
+m="$(cd "${0%/*}/.." && pwd)" || exit 1
+m="$m/machine"
+s="$m/run/systemctl-standin" u="$m/etc/systemd/system" n=""
+mkdir -p "$s" || exit 1
+printf '%s\n' "$*" >>"$s/log"
+if [ -f "$s/fail" ]; then
+    case " $* " in *"$(cat "$s/fail")"*) echo "Failed: injected systemctl failure" >&2; exit 1 ;; esac
+fi
+for a in "$@"; do n="$a"; done
+now=0
+case " $* " in *" --now "*) now=1 ;; esac
+case "$1" in
+    show)
+        case "$*" in *Version*) echo Version=252; exit 0 ;; esac
+        if [ -f "$s/$n.show" ]; then cat "$s/$n.show"; exit 0; fi
+        f="" st="" ac=inactive di=""
+        if [ -f "$u/$n" ]; then f="$u/$n" st=disabled; fi
+        if [ -f "$s/$n.enabled" ]; then st=enabled; fi
+        if [ -f "$s/$n.running" ]; then ac=active; fi
+        for x in "$u/$n.d"/*.conf; do if [ -e "$x" ]; then di="$di${di:+ }$x"; fi; done
+        printf 'FragmentPath=%s\nDropInPaths=%s\nUnitFileState=%s\nActiveState=%s\n' "$f" "$di" "$st" "$ac"
+        ;;
+    enable)
+        : >"$s/$n.enabled"
+        if [ "$now" -eq 1 ]; then : >"$s/$n.running"; fi
+        ;;
+    disable)
+        rm -f "$s/$n.enabled"
+        if [ "$now" -eq 1 ]; then rm -f "$s/$n.running"; fi
+        ;;
+    stop) rm -f "$s/$n.running" ;;
+esac
+exit 0
+EOF
+    chmod 755 "$SYS_BIN/systemctl"
+}
+
 # ^ invariant sys_lib_bash BODY ARGS... runs BODY with the install --system checks loaded, sys_paths_init done and SYS_GIT set, under SYS_ENV
 # ^ why one shell, not a CLI run; a row proving only a check's verdict needs no clean start and no install
 sys_lib_bash() {

@@ -10,8 +10,11 @@ plain_cli() { run_cap env -i "${GSG_ENV[@]}" bash "$GSG_PROJECT/bin/git-secret-g
 # ^ invariant one row = arguments (split on spaces), exit status, the line the error starts with; every row needs no root and changes nothing
 SYS_FLAG_ROWS=(
     "install --tools-from /opt/x|2|git-secret-guard: --tools-from needs --system"
-    "install --system --auto-update|2|git-secret-guard: --auto-update is not available with --system yet (#188)"
-    "update --system|2|git-secret-guard: update is not available with --system yet (#188)"
+    "install --system --auto-update|1|git-secret-guard: install --system must be run as root; nothing changed"
+    "install --system --auto-update --no-auto-update|2|git-secret-guard: install: --auto-update and --no-auto-update cannot be used together"
+    "install --system --no-auto-update|1|git-secret-guard: install --system must be run as root; nothing changed"
+    "update --system|1|git-secret-guard: update --system must be run as root; nothing changed"
+    "update --system --x|2|git-secret-guard: update --system takes no other arguments"
     "install --system --with-timer|2|git-secret-guard: --with-timer cannot be used with --system"
     "install --system --upgrade-git|2|git-secret-guard: --upgrade-git cannot be used with --system; prepare Git separately"
     "install --system --take-over-system-git|2|git-secret-guard: --take-over-system-git cannot be used with --system; prepare Git separately"

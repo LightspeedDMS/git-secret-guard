@@ -669,3 +669,97 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **If hit.** As root, remove the `audit.*` and `accounts.tmp.*` entries of `/var/lib/git-secret-guard`, then the folder if it is
   empty.
 - **Possible fix.** Let the next audit and uninstall remove `audit.*` and `accounts.tmp.*` entries older than the audit bound.
+
+## System auto-update: an older CLI over an enrolled machine
+
+- **What.** `install --system` from a release older than machine auto-update (#188), run on an enrolled machine, makes its own
+  generation live and knows nothing of the `autoupdate` record. `update --system` then runs that generation's CLI, which has no
+  `update --system` (`update is not available with --system yet (#188)`, exit 2): the machine stops updating.
+- **Why rare.** It needs an admin to install an older release by hand over a machine that updates itself.
+- **If hit.** Visible: every run exits 2 with that line. Run `install --system --auto-update` from a current release.
+- **Possible fix.** None in this code; an older release cannot be changed.
+
+## System auto-update: a passwd home of `/var/lib` or `/var`
+
+- **What.** The update child is the export's own CLI in `/var/lib/git-secret-guard/update-work.*/tree`, and the clean start refuses a
+  source inside any account's home. An account whose passwd home is `/var/lib`, `/var` or `/var/lib/git-secret-guard` makes every
+  child refuse: `failed (install-failed)` on each run, the live generation kept.
+- **Why rare.** Service accounts have homes like `/var/lib/<service>`, which do not hold the export; a home of `/var/lib` itself is a
+  misconfiguration.
+- **If hit.** Visible as `failed (install-failed)` with the child's refusal naming the home. Give that account its own home folder.
+- **Possible fix.** Stage the export in a root-owned folder outside `/var`, such as under `/opt/git-secret-guard`.
+
+## System auto-update: a frozen mirror
+
+- **What.** `update --system` fetches only from the origin recorded at enrolment. An internal mirror that stops syncing keeps
+  answering, so every run says `current` with the last release it carries.
+- **Why rare.** It needs a mirror that is reachable but no longer updated, unnoticed by whoever runs it.
+- **If hit.** `current` means current with the recorded origin. Fix the mirror; the next run installs what it then carries.
+- **Possible fix.** Warn when the newest tag on the origin is older than a set age.
+
+## System auto-update: two lifecycle commands inside a dead parent's handover
+
+- **What.** When the lock changes between an update child's first read and its move aside (the parent died and a third command
+  broke and took the lock), the child puts that lock back with `ln -sT`. A fourth command that takes the lock in the microseconds
+  between the move and the put-back leaves the third command's identity in the aside, and both believe they hold the lock.
+- **Why rare.** A dead update parent plus two other root lifecycle commands within microseconds. `sys_lock_take`'s stale break has
+  the same window.
+- **If hit.** Both runs work under the pending record's rules; a run that finds the live values unexpected keeps the pending record
+  and exits 1, and the next run recovers.
+- **Possible fix.** A lock held through an open file (`flock`) instead of a link.
+
+## System auto-update: a job file left between a release change and its record
+
+- **What.** `install --system --auto-update` writes the action and the units before it records their SHA-256. Killed in between, the
+  next run accepts a file equal to the text it would write. If the next run comes from a release whose job text differs, the file
+  matches neither the record nor the new text, and the run refuses with `<file> was changed after git-secret-guard wrote it`.
+- **Why rare.** A KILL in the few milliseconds between the writes and the record, followed by a run from another release.
+- **If hit.** Check the file is ours (its first line is the git-secret-guard marker), remove it, and run the command again.
+- **Possible fix.** Record the new hashes in a pending entry before the write.
+
+## System auto-update: a refusal after the timer was stopped
+
+- **What.** `uninstall --system` and `install --system --no-auto-update` stop the timer before they take the lock. When an update
+  holds the lock, the refusal's first line ends `nothing changed`, and the next line says `the auto-update timer is stopped`. A
+  refusal under the lock (an `uninstall --system` refused for a changed system config, an unusable pending record, a failed install
+  step of `--no-auto-update`) leaves the timer stopped too, and says nothing of it.
+- **Why rare.** It needs the command to start during the few minutes an hourly update runs, or a machine already refused by
+  another check. Scanning is not affected; only the hourly updates pause.
+- **If hit.** Run the command again once the cause is fixed, or turn the timer back on with `systemctl enable --now
+  git-secret-guard-system-update.timer`.
+- **Possible fix.** Print `sys_job_lock_note` on every refusal after the pause, not only on the lock's.
+
+## System auto-update: an uninstall without the state leaves the job
+
+- **What.** When the machine state is missing but the `autoupdate` record exists, `uninstall --system` takes the orphan path: it
+  removes the records, `autoupdate` among them, but not the units, the action or the checkout. The timer was paused before, so
+  nothing runs; a later `install --system --auto-update` refuses the files left, since no record holds their SHA-256.
+- **Why rare.** It needs the state file lost on an enrolled machine, which only a hand edit or a damaged disk does.
+- **If hit.** As root, check that the first line of each unit and the action is the git-secret-guard marker, then remove
+  `/etc/systemd/system/git-secret-guard-system-update.service`, its `.timer`, `/opt/git-secret-guard/update-action` and
+  `/opt/git-secret-guard/checkout`, and run `systemctl daemon-reload`.
+- **Possible fix.** Run `sys_job_remove 0` in the orphan branch when the record is enrolled.
+
+## System install: a refused install does not keep a hand-set type on the system config
+
+- **What.** An admin gives the system config a custom SELinux type with `chcon` (no `semanage fcontext` rule). An install, upgrade or
+  uninstall `--system` then refuses as designed (`Git did not preserve the mode, owner or label ...`), and its rollback puts the
+  bytes back. The type does not come back: Git replaced the file on the forward write and again on the rollback's write, so the file
+  ends at the policy's type (`etc_t`), as `restorecon` would give. The check runs after Git's write, so it can refuse but cannot keep
+  the old type. This was the same before #188.
+- **Why rare.** A hand-set type on `/etc/gitconfig` is unusual, and one set the lasting way (`semanage fcontext`) is kept by
+  `restorecon` and accepted.
+- **If hit.** Set the type the lasting way: `semanage fcontext -a -t <type> /etc/gitconfig`, then `restorecon /etc/gitconfig`, then
+  run the command again.
+- **Possible fix.** None planned; keeping a `chcon` type would mean `chcon` back to the old label, against the policy.
+
+## System install: the config left at `etc_runtime_t` by a stop mid-step
+
+- **What.** Inside the update service each config write is relabelled from `etc_runtime_t` to `etc_t` in the same step. A stop
+  between Git's rename and that `restorecon` (a `systemctl stop` or a power loss in those few milliseconds) leaves the file at
+  `etc_runtime_t`. Later service writes keep it, since the type then does not change. The next admin `install`, upgrade or
+  `uninstall --system` refuses once (`Git did not preserve the mode, owner or label ...`): its write and relabel end at `etc_t`,
+  which differs from the `etc_runtime_t` before. That run leaves the file at `etc_t`. It fails closed, and accounts stay scanned.
+- **Why rare.** The window is a few milliseconds per write, and the stop must land in it.
+- **If hit.** Run the command again, or first run `restorecon /etc/gitconfig` as root.
+- **Possible fix.** Accept a step whose before type is the one `restorecon` gives anyway (compare against `matchpathcon`).

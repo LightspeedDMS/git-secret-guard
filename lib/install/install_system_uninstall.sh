@@ -105,7 +105,9 @@ sys_uninstall_files() {
         done
     done
     IRK_RECORD_TMP="" GSG_STATE_DIR="$SYS_VAR" install_release_key_tidy || { sys_say "cannot remove a staged key record in $SYS_VAR; kept the pending record"; return 1; }
-    rm -f -- "$SYS_VAR/allowed_signers" "$SYS_VAR/accounts" "$SYS_STATE" || { sys_say "cannot remove the records in $SYS_VAR; kept the pending record"; return 1; }
+    # ^ order the autoupdate record after the job removal => an interrupted run still knows the job and the checkout it removes
+    rm -f -- "$SYS_VAR/allowed_signers" "$SYS_VAR/accounts" "$SYS_STATE" "$SYS_VAR/update" "$SYS_VAR/update-auth" "$SYS_VAR/autoupdate" ||
+        { sys_say "cannot remove the records in $SYS_VAR; kept the pending record"; return 1; }
 }
 
 # ^ invariant removes each empty machine folder, deepest first; a folder holding foreign files is kept and named, the uninstall still complete
@@ -155,9 +157,13 @@ system_uninstall_run() {
     sys_uninstall_tools_check || return 1
     sys_uninstall_precheck || rc=$?
     if [ "$rc" -ne 2 ]; then return "$rc"; fi
+    if ! sys_autoupdate_load; then sys_say "the auto-update record $SYS_VAR/autoupdate cannot be used: $REPLY; nothing changed"; return 1; fi
+    # ^ order design §7; every job check before the timer stops, the timer stopped before the lock => a refusal changes nothing
+    if [ "$SYS_AU_ENROLLED" -eq 1 ]; then sys_job_probe remove || return 1; fi
     sys_signal_traps || return 1
     trap sys_uninstall_exit EXIT
-    sys_lock_take || return 1
+    if [ "$SYS_AU_ENROLLED" -eq 1 ]; then sys_job_pause || return 1; fi
+    sys_lock_take || { sys_job_lock_note "uninstall --system"; return 1; }
     sys_stage_prune || return 1
     # shellcheck disable=SC2034 # read by lib/install/install_release_key.sh:install_release_key_tidy in sys_rollback_pending
     GSG_STATE_DIR="$SYS_VAR"
@@ -180,6 +186,7 @@ system_uninstall_run() {
         sys_uninstall_orphans
         return
     fi
+    if [ "$SYS_AU_ENROLLED" -eq 1 ] && ! sys_job_remove 1; then sys_say "$REPLY; kept the pending record"; return 1; fi
     sys_uninstall_keys && sys_uninstall_created && sys_uninstall_files || return 1
     rm -f -- "$SYS_PENDING" || { sys_say "cannot remove $SYS_PENDING"; return 1; }
     sys_lock_release || return 1

@@ -31,7 +31,8 @@ sys_close_fds() {
     for f in /proc/self/fd/*; do
         c=$((c + 1)) n="${f##*/}"
         if [ "$c" -gt "$SYS_FD_MAX" ] || [[ ! $n =~ ^[0-9]{1,9}$ ]]; then return 1; fi
-        if [ "$n" -gt 2 ]; then exec {n}>&- 2>/dev/null || :; fi
+        # ^ hazard exec {n}>&- 2>/dev/null without the group => the 2>/dev/null stays and the child's stderr is lost
+        if [ "$n" -gt 2 ]; then { exec {n}>&-; } 2>/dev/null || :; fi
     done
 }
 
@@ -86,6 +87,8 @@ sys_paths_init() {
         SYS_GENRECS="$SYS_VAR/generations"
     # shellcheck disable=SC2034 # read by lib/install/install_system_start.sh:sys_env_verdict
     SYS_HOME="$SYS_VAR/home"
+    # shellcheck disable=SC2034 # read by lib/autoupdate/sysupdate_job.sh (design §2)
+    SYS_UNIT_DIR="$root/etc/systemd/system"
     # shellcheck disable=SC2034 # read by lib/install/install_system_gen.sh:sys_exec_cause
     SYS_FAPOLICYD_FIFO="$root/run/fapolicyd/fapolicyd.fifo"
     # shellcheck disable=SC2034 # read by lib/install/install_release_key.sh
@@ -183,13 +186,17 @@ sys_path_protected() {
 }
 
 # ^ invariant sys_tree_protected ROOT judges ROOT, each item of SYS_SHARE_ITEMS and every entry below them; no link, bounded entries and lines
+sys_tree_protected() { sys_items_protected "$1" "${SYS_SHARE_ITEMS[@]}"; }
+
+# ^ invariant sys_items_protected ROOT ITEM... judges ROOT, each ITEM (relative to ROOT) and every entry below them; rc 1 sets REPLY = the reason
 # ^ external ls -R names a directory argument only in its header line => each item is judged with its own ls -ld first
-sys_tree_protected() {
+sys_items_protected() {
     local root="$1" out line item dir="" n=0
     local -a lines=()
+    shift
     sys_path_protected "$root" dir || return 1
-    for item in "${SYS_SHARE_ITEMS[@]}"; do sys_entry_ok "$root/$item" t || return 1; done
-    out="$(cd -- "$root" && LC_ALL=C "$SYS_LS" -lnRA --time-style=+T -- "${SYS_SHARE_ITEMS[@]}" 2>&1)" || {
+    for item in "$@"; do sys_entry_ok "$root/$item" t || return 1; done
+    out="$(cd -- "$root" && LC_ALL=C "$SYS_LS" -lnRA --time-style=+T -- "$@" 2>&1)" || {
         REPLY="cannot list the tree below $root"
         return 1
     }

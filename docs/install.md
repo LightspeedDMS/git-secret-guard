@@ -370,14 +370,14 @@ the SmartGit ones listed [above](#smartgit---dont-configure-smartgit-and-restore
 ## Machine-wide install: `install --system`
 
 On Linux, root can install git-secret-guard once for every account, through the system git config instead of each account's
-global config: `install --system`, `uninstall --system` and `status --system`. It has its own guide,
+global config: `install --system`, `uninstall --system`, `status --system` and `update --system`. It has its own guide,
 [system-install.md](system-install.md) (the clean start, the layout under `/opt/git-secret-guard` and `/var/lib/git-secret-guard`,
 hardened machines, sudo, migration both ways, recovery). The flags with `--system`:
 
 | Flag | With `--system` |
 |---|---|
 | `--tools-from DIR`, `--signing-key-fingerprint SHA256:...` | work (`--tools-from` needs `--system`) |
-| `--auto-update` | refused: not available with `--system` yet (#188); `update --system` likewise |
+| `--auto-update`, `--no-auto-update` | `--auto-update` sets up the machine's auto-update, an hourly systemd timer of root that runs `update --system` (one cycle; [system-install.md](system-install.md#auto-update---auto-update-and-update---system)); `--no-auto-update` removes the job, the checkout and its records, and the generation keeps scanning |
 | `--with-timer`, `--upgrade-git`, `--take-over-system-git`, `--replace-hooks-path`, `--configure-smartgit`, `--allow-smartgit-sandbox-removal`, `--link-desktop-git` | refused, exit 2, each with its reason |
 | `--dont-configure-smartgit`, `--dont-link-desktop-git`, `--dont-change-path` | no effect (said in one line each) |
 | `uninstall --system --remove-tools` | `--remove-tools` is implied |

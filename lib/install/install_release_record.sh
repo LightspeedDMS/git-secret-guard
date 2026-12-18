@@ -30,19 +30,24 @@ release_record_drop() {
     return 1
 }
 
+# ^ security rc 0 = a let-in update child (system or per-user) whose update checked tag v<VERSION> against the recorded key (review F5)
+install_release_update_checked() {
+    { install_path_is_update_child || [ "$SYS_UPDATE_CHILD" = 1 ]; } && [ -n "$1" ] && [ "${GSG_UPDATE_SIGNED_TAG:-}" = "v$1" ]
+}
+
 # ^ invariant from install_release_key_report after the share is installed; a failure is a stderr warning, never install's status, and leaves no record
 # ^ security update child verified = GSG_UPDATE_SIGNED_TAG is this version's tag, or 1.6.0 <= updater ST_VERSION <= 1.9.0 (they check all, name none)
-# ^ coupled ST_VERSION = the state before this install; test:test_the_update_childs_verdict_follows_the_checked_tag_or_a_checking_updater
+# ^ coupled ST_VERSION = the prior state, "" in a system update child; test:test_the_update_childs_verdict_follows_the_checked_tag_or_a_checking_updater
 install_release_record_write() {
     local version f tmp="" signers="" verdict=not-verified by=install st="${ST_VERSION:-}"
     local -a lines=()
     version="$(<"$GSG_ROOT/VERSION")" || version=""
     if [ -n "${IRK_TAG:-}" ]; then
         verdict=verified signers="${IRK_FPRS[*]}" lines=("tag=$IRK_TAG")
-    elif ! install_path_is_update_child; then
+    elif ! { install_path_is_update_child || [ "$SYS_UPDATE_CHILD" = 1 ]; }; then
         trunc_text "${IRK_WHY//[[:cntrl:]]/?}" "$GSG_RELREC_TEXT_MAX"
         lines=("reason=$REPLY")
-    elif [ "${GSG_UPDATE_SIGNED_TAG:-}" = "v$version" ] ||
+    elif install_release_update_checked "$version" ||
         { gitup_version_at_least "$st" "$GSG_RELREC_FIRST_CHECKING" && gitup_version_at_least "$GSG_RELREC_LAST_WITHOUT" "$st"; }; then
         verdict=verified by=update signers="${IRK_REC_FPRS[*]}" lines=("tag=v$version")
     elif gitup_version_at_least "$st" "$GSG_RELREC_FIRST_CHECKING"; then

@@ -174,7 +174,7 @@ timer_timer_text() { timer_unit_timer_text "$GSG_TIMER_MARKER" "$GSG_TIMER_DESCR
 timer_write_unit() {
     local path="$1" tmp
     tmp="$(mktemp "${path%/*}/.gsg-unit.XXXXXX")" || return 1
-    if ! printf '%s\n' "$2" >"$tmp" || ! chmod 644 -- "$tmp" || ! mv -f -- "$tmp" "$path"; then
+    if ! printf '%s\n' "$2" >"$tmp" || ! chmod "${3:-644}" -- "$tmp" || ! mv -f -- "$tmp" "$path"; then
         rm -f -- "$tmp"
         return 1
     fi

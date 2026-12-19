@@ -33,7 +33,7 @@ sys_view_status_system() {
     assert_rc 0 "D1: a healthy system install"
     for r in "ok|git: $SYS_GITBIN/git" "ok|system config: $SYS_TARGET" "ok|event pre-commit: effective" "ok|event commit-msg: effective" \
         "ok|command: ours, generation $id" "ok|generation: $id ($share, protected)" "info|CLI: $share/bin/git-secret-guard" \
-        "info|installed: version $2, generation $id"; do
+        "info|installed: version $2, generation $id" "info|auto-update: off (install --system --auto-update turns it on)"; do
         assert_contains "$OUT" "$(row "${r%%|*}" "${r#*|}")" "D1 row ${r#*|}"
     done
     assert_contains "$OUT" "summary: 0 problems" "D1: no problem"
@@ -60,10 +60,15 @@ sys_view_status_system() {
 # ^ invariant D2; sys_view_ordinary ID; the ordinary view (GSG_SYSTEM_MODE unset) in one shell
 sys_view_ordinary() {
     local share="$SYS_OPT/releases/$1/share"
+    local -a keep=("${EXTRA_ENV[@]}")
+    # ^ security the seam's trusted folders => the account's job row never runs the host's systemctl
+    EXTRA_ENV+=(GSG_SYSTEM_TEST_PATH="$SYS_GITBIN:$SYS_BIN")
     sys_inspect_bash 'system_status_run'
     assert_rc 0 "D2: the ordinary view of a healthy install"
-    assert_contains "$OUT" "$(row info "machine records: unavailable (needs root): state, pending, release key, account audit")" \
-        "D2/MT-F7: the private rows need root, the account audit too"
+    assert_contains "$OUT" "$(row info "machine records: unavailable (needs root): state, pending, release key, account audit, auto-update")" \
+        "D2/MT-F7: the private rows need root, the account audit and the auto-update records too"
+    assert_contains "$OUT" "$(row info "job: not checked (systemctl, sha256sum or timeout is not a protected program in the trusted folders)")" \
+        "D2: an account sees the unit row, at most info"
     assert_not_contains "$OUT" "installed: version" "D2: the machine state is not read"
     chmod 000 -- "$SYS_TARGET" || return 1
     sys_inspect_bash 'system_status_run'
@@ -73,6 +78,7 @@ sys_view_ordinary() {
     sys_inspect_bash 'system_status_run'
     assert_rc 2 "D-N1: a generation this account cannot read leaves the machine baseline unjudged"
     assert_contains "$OUT" "$(row info "generation: $1 ($share cannot be read by this account)")" "D-N1: says so"
+    EXTRA_ENV=("${keep[@]}")
     chmod 644 -- "$share/settings"
 }
 
@@ -177,7 +183,7 @@ sys_view_audit() {
         "ok|command: the system generation wins (system config, $SYS_TARGET)" "ok|command: a per-user copy wins (global config, $a/carol/.gitconfig)" \
         "info|repository $a/alice/proj" "PROBLEM|command: an unrecognised command wins (local config, .git/config)" \
         "PROBLEM|commit-msg: event-disabled ($a/alice/wt)" "info|hook.commit-msg.enabled in worktree config (" \
-        "PROBLEM|incomplete: the home in the passwd database is not an absolute path"; do
+        "PROBLEM|incomplete: the home in the passwd database is not an absolute path" "info|auto-update: off (install --system --auto-update turns it on)"; do
         assert_contains "$OUT" "$(row "${r%%|*}" "${r#*|}")" "E1 row ${r#*|}"
     done
     no_leak gsg-audit-mark

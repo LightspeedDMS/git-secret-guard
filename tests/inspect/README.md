@@ -1,7 +1,7 @@
 # tests/inspect: status and doctor
 
 Tests of `lib/inspect/`: `status`, and `doctor` with its findings record, repositories, home handling, read-only mode, exemptions
-and betterleaks checks, the doctor line for the git GitHub Desktop bundles (`test_doctor_bundled_git.sh`), plus the severity levels and the status output shown by the UI, and the `llm-scan` lines of status and doctor (`test_llm_status.sh`: the verdict from static facts with a stand-in engine that must never start, the unclear settings file, the last outcome, the cooldown, the repository opt-out, terminal mode), and `test_system_inspect.sh` (`status --system` and the plain `status`, `doctor` and
+and betterleaks checks, the doctor line for the git GitHub Desktop bundles (`test_doctor_bundled_git.sh`), plus the severity levels and the status output shown by the UI, and the `llm-scan` lines of status and doctor (`test_llm_status.sh`: the verdict from static facts with a stand-in engine that must never start, the unclear settings file, the last outcome, the cooldown, the repository opt-out, terminal mode), and `test_system_inspect.sh` (`status --system` with its `auto-update` off row and an account's job row, and the plain `status`, `doctor` and
 install views of an account the machine-wide install of #87 covers; it loads `tests/support/system.sh`).
 
 - **Covers:** `lib/inspect/`.

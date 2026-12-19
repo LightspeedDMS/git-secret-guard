@@ -148,6 +148,10 @@ commands:
         of the system scope, the class of the winning hook command (ours, another generation, foreign, missing), the
         generation and its tools. As root also the machine state, an unfinished run (pending recovery) and the
         release key; any other account gets one line "unavailable (needs root)" instead.
+        auto-update: as root the timer's job (enabled, active, next run), that its files are ours with no drop-in,
+        the last update --system outcome (WARNING for a failure, a signature skip or no current or updated run for 7 days), the checkout,
+        or "off"; a system config the state no longer matches is a PROBLEM (doctor --system prints the fix).
+        Any other account sees the job row alone, at most info.
         As root it ends with the accounts of the last doctor --system (WARNING at most, never the exit status).
         Exit 0 = no PROBLEM, 1 = a PROBLEM, 2 = this account cannot read the system config.
   doctor [--roots DIR...]
@@ -167,6 +171,8 @@ commands:
         which command wins; --with-repos also the repositories under its home (not for a home of / or one the
         account does not own). Exit 0 = every account complete,
         1 = a known gap, 2 = an account or the audit incomplete. Saves a private snapshot status --system reads.
+        Then the auto-update rows of status --system, with the three git config lines that restore a drifted
+        system config; they never change the exit status.
   doctor --account-report
         The calling account's own part of that audit, the same rows. Exit 0 = complete, 1 = a known gap,
         2 = incomplete. Not with --roots, --recheck or --with-repos.

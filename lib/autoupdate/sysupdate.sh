@@ -6,7 +6,17 @@
 
 # ^ invariant pending_seen >= this count of failed runs started with a pending install => the next run skips (pending) without a child
 SYS_UPDATE_SEEN_MAX=3
-SU_PEND="" SU_SEEN_PREV=0 SU_SEEN=0 SU_AUTH=0 SU_GEN_BEFORE=""
+SU_PEND="" SU_SEEN_PREV=0 SU_SEEN=0 SU_AUTH=0 SU_GEN_BEFORE="" SU_WINDOW_PREV=""
+# ^ invariant the keys of the update record PR A wrote; window_start (B4) follows them, read by sys_update_record_read
+SYS_UPDATE_KEYS=(checked_at result reason from to generation pending_seen)
+
+# ^ invariant sys_update_record_read FILE fills SR; a PR A record without window_start is read with SR[window_start] = ""; rc 1 = REPLY says why
+sys_update_record_read() {
+    if sys_record_read "$1" "$SYS_UPDATE_MAGIC" "${SYS_UPDATE_KEYS[@]}" window_start; then return 0; fi
+    if [ "$REPLY" != "$1 has no window_start" ]; then return 1; fi
+    sys_record_read "$1" "$SYS_UPDATE_MAGIC" "${SYS_UPDATE_KEYS[@]}" || return 1
+    SR["window_start"]=""
+}
 
 # ^ invariant REPLY = the generation id this CLI runs from (GSG_ROOT = SYS_RELEASES/<id>/share, links resolved), "" when it is no generation
 sys_update_running_gen() {
@@ -20,10 +30,11 @@ sys_update_running_gen() {
 }
 
 # ^ invariant SU_SEEN_PREV = pending_seen of the last outcome; 0 without a usable record => at most SYS_UPDATE_SEEN_MAX more failed runs
+# ^ invariant SU_WINDOW_PREV = window_start of the last outcome; "" without a usable record or in a PR A record => this run starts the window
 sys_update_seen_read() {
-    SU_SEEN_PREV=0
+    SU_SEEN_PREV=0 SU_WINDOW_PREV=""
     if [ ! -f "$SYS_VAR/update" ]; then return 0; fi
-    if sys_record_read "$SYS_VAR/update" "$SYS_UPDATE_MAGIC" checked_at result reason from to generation pending_seen; then SU_SEEN_PREV="${SR[pending_seen]}"; fi
+    if sys_update_record_read "$SYS_VAR/update"; then SU_SEEN_PREV="${SR[pending_seen]}" SU_WINDOW_PREV="${SR[window_start]}"; fi
 }
 
 # ^ invariant step 2; the tools of install --system, its git and system config; each refusal is said on stderr
@@ -184,7 +195,7 @@ sys_update_exit() {
 # ^ order step 12; auth and work dir removed before the record; the line (stderr for failed) after it; the lock released last
 # ^ invariant rc 0 for current, updated and skipped, 1 for failed and for a record or lock problem
 sys_update_finish() {
-    local rc=0 text reason=install-failed
+    local rc=0 text reason=install-failed now ws
     if [ -n "$AU_TIMED_OUT" ]; then
         if [ "$AU_RESULT" = failed ] && [ -n "$AU_REASON" ]; then reason="$AU_REASON"; fi
         autoupdate_outcome failed "$reason" "$AU_TIMED_OUT"
@@ -194,8 +205,11 @@ sys_update_finish() {
     sys_update_auth_drop || rc=1
     autoupdate_work_remove
     if [ -z "$SYS_ST_GENERATION" ]; then sys_state_load 2>/dev/null || :; fi
-    if ! sys_record_write "$SYS_VAR/update" "$SYS_UPDATE_MAGIC" "checked_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" "result=$AU_RESULT" "reason=$AU_REASON" \
-        "from=$AU_FROM" "to=$AU_TO" "generation=$SYS_ST_GENERATION" "pending_seen=$SU_SEEN"; then
+    now="$(date -u +%Y-%m-%dT%H:%M:%SZ)" ws="$SU_WINDOW_PREV"
+    # ^ why one key, not a last-success time plus an enrolment time; window_start = last current or updated run, else the first recorded run
+    if [ "$AU_RESULT" = current ] || [ "$AU_RESULT" = updated ] || [ -z "$ws" ]; then ws="$now"; fi
+    if ! sys_record_write "$SYS_VAR/update" "$SYS_UPDATE_MAGIC" "checked_at=$now" "result=$AU_RESULT" "reason=$AU_REASON" \
+        "from=$AU_FROM" "to=$AU_TO" "generation=$SYS_ST_GENERATION" "pending_seen=$SU_SEEN" "window_start=$ws"; then
         rc=1
     fi
     case "$AU_RESULT" in

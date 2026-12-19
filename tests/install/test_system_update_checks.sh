@@ -453,4 +453,111 @@ test_the_reclaim_keeps_its_own_lock_and_a_lock_lost_to_a_third_command_leaves_on
     assert_not_contains "$(sed -n 's/^own //p' <<<"$OUT")" "another lifecycle command" "own lock: never refused as its own holder"
 }
 
+# ^ invariant design §5 levels; enrolled root => PROBLEM for a broken job, other accounts info at most; ok rows in test 1 of test_system_update.sh
+# ^ security the drift lines quote the state's command (a quote in it too) and run as printed; neither the live command nor a drop-in path is printed (#87)
+test_the_auto_update_rows_judge_the_job_the_last_outcome_and_the_drift_by_level() {
+    local cmd="$SANDBOX/it's/secret-scan" t old j=git-secret-guard-system-update.timer s=git-secret-guard-system-update.service g
+    sys_begin && sys_job_standin || return 1
+    t="$(date -u +%Y-%m-%dT%H:%M:%SZ)" old="$(date -u -d '8 days ago' +%Y-%m-%dT%H:%M:%SZ)" g="'$SYS_GITBIN/git'"
+    sys_lib_bash "$UC_LIBS"'source "$p/lib/autoupdate/timer.sh" && source "$p/lib/autoupdate/autoupdate_report.sh" &&
+        source "$p/lib/install/install_release_record.sh" && source "$p/lib/autoupdate/sysupdate_enrol.sh" &&
+        source "$p/lib/autoupdate/sysupdate_job.sh" && source "$p/lib/autoupdate/sysupdate.sh" && source "$p/lib/inspect/status.sh" &&
+        source "$p/lib/inspect/system_status.sh" || exit 9
+        SYS_BASH="$BASH" SYS_TARGET="$1" st="$2" cmd="$3" t="$4" old="$5" STATUS_PROBLEMS=0 STATUS_WARNINGS=0 STATUS_SECTION=""
+        sys_job_tools && sys_job_texts "${SYS_TARGET%/*}" || exit 8
+        mkdir -p -- "$SYS_OPT/checkout" "$SYS_GENRECS/1.0.1.2" "$st" || exit 8
+        for i in 0 1 2; do printf "%s\n" "${SYS_JOB_TEXTS[i]}" >"${SYS_JOB_PATHS[i]}" || exit 8; done
+        : >"$st/$SYS_JOB_TIMER.enabled" && : >"$st/$SYS_JOB_TIMER.running" || exit 8
+        SYS_AU_ORIGIN=file:///o SYS_AU_CHECKOUT="$SYS_OPT/checkout" SYS_AU_IDENTITY=1:1 SYS_AU_TARGET_DIR="${SYS_TARGET%/*}" SYS_AU_SHAS=("${SYS_JOB_SHAS[@]}")
+        sys_autoupdate_write enabled && sys_autoupdate_load || exit 8
+        show="$st/$SYS_JOB_TIMER.show"
+        for row in "ok|" "masked|LoadState=masked UnitFileState=masked ActiveState=inactive" "gone|LoadState=not-found ActiveState=inactive" \
+            "disabled|LoadState=loaded UnitFileState=disabled ActiveState=inactive" "failed|LoadState=loaded UnitFileState=enabled ActiveState=failed"; do
+            rm -f -- "$show" || exit 7
+            if [ -n "${row#*|}" ]; then printf "%s\n" ${row#*|} >"$show"; fi
+            for root in 1 0; do printf "%s/%s" "${row%%|*}" "$root"; sys_status_job_row "$root" 1; done
+        done
+        rm -f -- "$show" && printf "notools/1" && sys_status_job_row 1 0
+        SYS_AU_JOB=pending && printf "pending/1" && sys_status_job_row 1 1 && SYS_AU_JOB=enabled
+        printf "x\n" >>"${SYS_JOB_PATHS[0]}" && printf "changed" && sys_status_identity_row
+        printf "%s\n" "${SYS_JOB_TEXTS[0]}" >"${SYS_JOB_PATHS[0]}" && printf "FragmentPath=%s\nDropInPaths=/run/gsg-dropin-mark.conf\n" "${SYS_JOB_PATHS[1]}" \
+            >"$st/$SYS_JOB_SERVICE.show" && printf "drop-in" && sys_status_identity_row
+        rm -f -- "$st/$SYS_JOB_SERVICE.show" "${SYS_JOB_PATHS[2]}" && printf "no-timer" && sys_status_identity_row
+        SYS_ST_GENERATION=1.0.1.2 SYS_ST_VERSION=1.0.1
+        rel() { printf "%s\n" "$GSG_RELREC_MAGIC" version=1.0.1 "$@" >"$SYS_GENRECS/1.0.1.2/release" || exit 7; }
+        last() {
+            local -a ws=("window_start=${5-$1}")
+            if [ "${5-}" = - ]; then ws=(); fi
+            sys_record_write "$SYS_VAR/update" "$SYS_UPDATE_MAGIC" "checked_at=$1" "result=$2" "reason=$3" from=1.0.0 to=1.0.1 "generation=$4" pending_seen=0 \
+                "${ws[@]}" || exit 7
+            printf "%s/%s" "$2" "$4" && sys_status_last_row
+        }
+        printf "none" && sys_status_last_row
+        rel verdict=verified by=update tag=v1.0.1 "signers=SHA256:$(printf "%043d" 0)"
+        last "$t" updated "" 1.0.1.2 && last "$old" current "" 1.0.1.2 && last "$t" updated "" 1.0.1.1
+        rel verdict=not-verified by=install "reason=no tag at HEAD"
+        last "$t" updated "" 1.0.1.2 && last "$t" failed install-failed 1.0.1.2 && last "$t" skipped bad-signature 1.0.1.2 && last "$t" skipped locked 1.0.1.2
+        last "$t" skipped fetch-failed 1.0.1.2 "$old" && last "$old" skipped locked 1.0.1.2 "$old" && last "$t" skipped locked 1.0.1.2 -
+        printf "x\n" >"$SYS_VAR/update" && printf "bad" && sys_status_last_row
+        SYS_ST_EXISTS=1 SYS_ST_TARGET="$SYS_TARGET" SYS_ST_COMMAND="$cmd"
+        c() { "$SYS_GIT" config --file "$SYS_TARGET" "$@" || exit 7; }
+        c --replace-all hook.git-secret-guard.command "$cmd" && c --replace-all hook.git-secret-guard.event pre-commit && c --add hook.git-secret-guard.event commit-msg
+        printf "same\n" && sys_status_drift_rows doctor
+        c --replace-all hook.git-secret-guard.command gsg-foreign-live-mark
+        printf "status" && sys_status_drift_rows status
+        : >"$SYS_PENDING" && printf "pending\n" && sys_status_drift_rows doctor && rm -f -- "$SYS_PENDING"
+        SYS_ST_TARGET=/elsewhere && printf "elsewhere\n" && sys_status_drift_rows doctor && SYS_ST_TARGET="$SYS_TARGET"
+        sys_status_drift_rows doctor >"$st/lines" && printf "doctor" && cat -- "$st/lines"
+        sed -n "s/^    //p" "$st/lines" >"$st/run.sh" && "$BASH" "$st/run.sh" && sys_cfg_values "$SYS_TARGET" && sys_cfg_is "$cmd" pre-commit commit-msg && echo restored
+        for v in "2w 17h 17min 51.691619s" "3h 14min 7.613938s" "1y 1month 500ms" infinity "" "5 min" "1d 1d 1d 1d 1d 1d 1d 1d 1d 1d 1d 1d 1d"; do
+            if sys_status_span "$v"; then printf "span %s=%s\n" "$v" "$REPLY"; else printf "span %s=no\n" "$v"; fi
+        done' "$SYS_TARGET" "$SYS_ROOT/run/systemctl-standin" "$cmd" "$t" "$old"
+    assert_rc 0 "the rows run"
+    no_leak gsg-foreign-live-mark
+    no_leak gsg-dropin-mark
+    assert_eq "$OUT" "ok/1  ok       job: enabled, timer active, next run in about 30 min
+ok/0  ok       job: enabled, timer active, next run in about 30 min
+masked/1  PROBLEM  job: masked ($j); no update runs
+masked/0  info     job: masked ($j); no update runs
+gone/1  PROBLEM  job: missing ($j is not-found); run install --system --auto-update
+gone/0  info     job: none ($j is not-found)
+disabled/1  PROBLEM  job: disabled ($j); systemctl enable --now $j turns it on
+disabled/0  info     job: disabled ($j); systemctl enable --now $j turns it on
+failed/1  PROBLEM  job: enabled, timer failed; no update runs
+failed/0  info     job: enabled, timer failed; no update runs
+notools/1  PROBLEM  job: not checked (systemctl, sha256sum or timeout is not a protected program in the trusted folders)
+pending/1  WARNING  job: setup incomplete; run install --system --auto-update
+changed  PROBLEM  job identity: $SYS_OPT/update-action was changed after git-secret-guard wrote it
+drop-in  PROBLEM  job identity: the unit $s has drop-ins (systemctl show $s lists them)
+no-timer  PROBLEM  job identity: $SYS_ROOT/etc/systemd/system/$j is missing; run install --system --auto-update
+none  info     last update: none recorded yet (the first run is 5 to 15 minutes after the timer starts; the job row gives the next run)
+updated/1.0.1.2  ok       last update: updated 1.0.0 -> 1.0.1 at $t (generation 1.0.1.2, verified at update)
+current/1.0.1.2  WARNING  last update: current 1.0.0 at $old (generation 1.0.1.2, verified at update); no run recorded for more than 7 days (journalctl -u $s)
+updated/1.0.1.1  ok       last update: updated 1.0.0 -> 1.0.1 at $t (generation 1.0.1.1; the live generation is 1.0.1.2)
+updated/1.0.1.2  ok       last update: updated 1.0.0 -> 1.0.1 at $t (generation 1.0.1.2; release: not a verified release (no tag at HEAD))
+failed/1.0.1.2  WARNING  last update: failed (install-failed) at $t
+skipped/1.0.1.2  WARNING  last update: skipped (bad-signature) at $t
+skipped/1.0.1.2  info     last update: skipped (locked) at $t
+skipped/1.0.1.2  WARNING  last update: skipped (fetch-failed) at $t; no current or updated run for more than 7 days (journalctl -u $s)
+skipped/1.0.1.2  WARNING  last update: skipped (locked) at $old; no run recorded for more than 7 days (journalctl -u $s)
+skipped/1.0.1.2  info     last update: skipped (locked) at $t
+bad  WARNING  last update: $SYS_VAR/update is not a git-secret-guard system update 1 record
+same
+status  PROBLEM  system config: the managed keys differ from the machine state; automatic updates skip (config-drift) until they are restored; run doctor --system for the lines to restore them
+pending
+elsewhere
+doctor  PROBLEM  system config: the managed keys differ from the machine state; automatic updates skip (config-drift) until they are restored; as root run:
+    $g config --system --replace-all hook.git-secret-guard.command '$SANDBOX/it'\\''s/secret-scan'
+    $g config --system --replace-all hook.git-secret-guard.event pre-commit
+    $g config --system --add hook.git-secret-guard.event commit-msg
+restored
+span 2w 17h 17min 51.691619s=1271871
+span 3h 14min 7.613938s=11647
+span 1y 1month 500ms=34187400
+span infinity=no
+span =no
+span 5 min=no
+span 1d 1d 1d 1d 1d 1d 1d 1d 1d 1d 1d 1d 1d=no" "every level, the drift lines run as printed, the timespan parser"
+}
+
 run_file_tests

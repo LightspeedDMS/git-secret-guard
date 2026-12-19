@@ -75,7 +75,7 @@ su_pending() {
 
 # ^ perf no child install here; test 2's transition proves the signed update and its records
 test_an_enrolled_machine_is_current_through_a_stale_lock() {
-    local gen
+    local gen r
     su_machine || return 1
     gen="$(sys_state_value generation)"
     assert_eq "$(sys_state_value job autoupdate) $(sys_state_value origin autoupdate)" "enabled $(lc_file_url "$SU_ORIGIN")" "the enrolment record"
@@ -105,6 +105,22 @@ enable --now $SU_TIMER" "the enrolment reloads and enables the timer"
     assert_eq "$(sys_state_value result update) $(sys_state_value generation update)" "current $gen" "the outcome record"
     assert_no_file "$SYS_VAR/lock" "the lock is released"
     assert_eq "$(compgen -G "$SYS_VAR/update-work.*" | wc -l)" 0 "no work folder is left"
+    # ^ invariant design §5; root's auto-update section after tools, before the accounts; the release verdict is the record's own (by install here)
+    gsgsys status --system
+    assert_rc 0 "status --system of an enrolled machine"
+    for r in "ok|job: enabled, timer active, next run in about 30 min" "ok|job identity: ours (service, timer and action unchanged, no drop-in)" \
+        "ok|last update: current $SU_V at " "info|checkout: $SYS_OPT/checkout at v$SU_V (protected)"; do
+        assert_contains "$OUT" "$(printf '  %-8s %s' "${r%%|*}" "${r#*|}")" "status row ${r#*|}"
+    done
+    assert_contains "$OUT" "(generation $gen; release: verified at install (tag v$SU_V, signed by $(rk_fpr release)))" "the outcome names the release record's verdict"
+    assert_contains "${OUT#*tools:}" "auto-update:" "the section follows the tools"
+    assert_contains "${OUT#*auto-update:}" "accounts:" "the accounts stay last"
+    # ^ invariant #188; the update rows never supply doctor's coverage verdict => a masked job prints a PROBLEM, exit 0 stays
+    printf 'root:x:0:0:root:/root:/bin/bash\n' >"$SYS_ROOT/etc/passwd" && printf 'LoadState=masked\n' >"$SU_ST/$SU_TIMER.show" || return 1
+    gsgsys doctor --system
+    assert_rc 0 "doctor --system: complete coverage, a masked job does not change the exit status"
+    assert_contains "$OUT" "$(printf '  %-8s %s' PROBLEM "job: masked ($SU_TIMER); no update runs")" "doctor prints the job row"
+    rm -f -- "$SU_ST/$SU_TIMER.show" || return 1
 }
 
 # ^ security the recorded key decides; the newest tag unsigned or foreign never installs, a transition signed by the record brings the next key (#104)
@@ -168,7 +184,7 @@ config|failed install-failed|the system config does not name generation $gen" "u
 
 # ^ invariant design §3.3 step 5 and §3.6; the parent finishes forward, the child rolls back, a loop stops at 3, drift is a skip and never a write (Q4 A)
 test_a_failed_child_is_rolled_back_by_the_next_run_and_pending_and_drift_are_skips() {
-    local v1 gen old cmd sum
+    local v1 gen old cmd sum lines ws
     su_machine || return 1
     v1="$(su_next "$SU_V" 1)" && su_release "$v1" release || return 1
     old="$(sys_state_value generation)"
@@ -193,22 +209,36 @@ test_a_failed_child_is_rolled_back_by_the_next_run_and_pending_and_drift_are_ski
     assert_contains "$ERR" "finishing the install of generation $gen" "is finished forward by the parent"
     assert_no_file "$SYS_VAR/pending" "and removed"
     assert_eq "$(sys_state_value result update)" current "nothing newer"
-    su_pending "$v1.99" "$gen" "$cmd" && sed -i 's/^pending_seen=.*/pending_seen=3/' "$SYS_VAR/update" || return 1
+    ws="$(sys_state_value window_start update)"
+    assert_eq "$ws" "$(sys_state_value checked_at update)" "a current run starts the 7-day window at its own time"
+    ws=2001-01-01T00:00:00Z
+    su_pending "$v1.99" "$gen" "$cmd" && sed -i "s/^pending_seen=.*/pending_seen=3/;s/^window_start=.*/window_start=$ws/" "$SYS_VAR/update" || return 1
     su_update
     assert_rc 0 "a third failed run in a row"
     assert_contains "$OUT" "update --system: skipped (pending): 3 runs in a row ended failed with an unfinished install" "stops the loop"
     assert_eq "$(sys_state_value pending_seen update)" 3 "the count is kept until an admin acts"
-    rm -f -- "$SYS_VAR/pending" && sys_cfg --remove-section hook.git-secret-guard || return 1
+    assert_eq "$(sys_state_value window_start update)" "$ws" "a pending skip carries the window forward"
+    rm -f -- "$SYS_VAR/pending" && sys_cfg --remove-section hook.git-secret-guard && sys_cfg hook.git-secret-guard.command gsg-foreign-live-mark || return 1
     sum="$(cksum <"$SYS_TARGET")"
     su_update
-    assert_rc 0 "a removed stanza"
+    assert_rc 0 "a removed stanza with a foreign command"
     assert_contains "$OUT" "update --system: skipped (config-drift)" "is drift"
     assert_eq "$(cksum <"$SYS_TARGET")" "$sum" "the system config is not written (Q4 A)"
     assert_eq "$(sys_state_value pending_seen update)" 0 "a run without pending resets the count"
-    sys_cfg --replace-all hook.git-secret-guard.command "$cmd" && sys_cfg --replace-all hook.git-secret-guard.event pre-commit &&
-        sys_cfg --add hook.git-secret-guard.event commit-msg || return 1
+    assert_eq "$(sys_state_value window_start update)" "$ws" "so does a drift skip"
+    # ^ invariant design §5 drift rows; the lines doctor --system prints are the state's command, run verbatim; the live value never shows (#87)
+    printf 'root:x:0:0:root:/root:/bin/bash\n' >"$SYS_ROOT/etc/passwd" || return 1
+    gsgsys doctor --system
+    assert_rc 1 "doctor --system: the foreign command is a known gap"
+    assert_contains "$OUT" "$(printf '  %-8s %s' PROBLEM "system config: the managed keys differ from the machine state; automatic updates skip (config-drift) until \
+they are restored; as root run:")" "the drift row"
+    no_leak gsg-foreign-live-mark
+    lines="$(printf '%s\n' "$OUT" | sed -n 's/^    //p')"
+    assert_eq "$(printf '%s\n' "$lines" | wc -l)" 3 "three restore lines"
+    run_cap env -i "${SYS_ENV[@]}" /usr/bin/bash -c "$lines"
+    assert_rc 0 "the printed lines run"
     su_update
-    assert_rc 0 "after the three restore lines of the docs"
+    assert_rc 0 "after the restore lines doctor --system printed"
     assert_contains "$OUT" "update --system: current" "the next run goes on by itself"
 }
 

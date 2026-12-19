@@ -12,9 +12,10 @@ takeover refusal; `test_system_install.sh`), commits through the system stanza w
 the trusted core of the machine updater (#188) without an install: the checkout check, the update child's let-in, `SYS_UPDATE_CHILD`
 from the environment and the update child's verdict line, a checkout aged by fetches, the record values, the enrolment refusals
 (the system manager too), the job files' ownership, the action's refusals, the checkout removal, the update child's job guard, off
-without the record and a lock lost after the child (`test_system_update_checks.sh`), and the machine
-updater end to end on one enrolled machine per file: the job's units and action, update, current, an unsigned tag, key
-rotation, a failed child, pending and drift, a failed enable, `--no-auto-update` and `uninstall --system` with the job and its
+without the record, a lock lost after the child and the levels of the auto-update rows of `status --system` and `doctor --system`
+(`test_system_update_checks.sh`), and the machine
+updater end to end on one enrolled machine per file: the job's units and action, update, current and its `status --system` rows,
+an unsigned tag, key rotation, a failed child, pending and drift with the restore lines `doctor --system` prints, a failed enable, `--no-auto-update` and `uninstall --system` with the job and its
 refusals (`test_system_update.sh`). Both use the recording `systemctl` stand-in `sys_job_standin` of `tests/support/system.sh`.
 
 - **Covers:** `lib/install/`.

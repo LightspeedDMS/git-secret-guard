@@ -740,6 +740,18 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   `/opt/git-secret-guard/checkout`, and run `systemctl daemon-reload`.
 - **Possible fix.** Run `sys_job_remove 0` in the orphan branch when the record is enrolled.
 
+## System auto-update: a locked manual run hides a fresh success
+
+- **What.** `update --system` reads `pending_seen` and `window_start` from the `update` record before it takes the lock. A manual
+  run that ends `skipped (locked)` while the timer's run holds the lock writes its record after that run: the holder's fresh
+  `current` or `updated` record is replaced by `skipped (locked)` with the older `window_start`. When that start is more than 7
+  days old, `status --system` and `doctor --system` show `no current or updated run for more than 7 days` though a run just
+  succeeded.
+- **Why rare.** A manual run inside the minutes the hourly run holds the lock, on a machine whose last success is already a
+  week old. The warning is noise, never a silent pass, and the next `current` or `updated` run clears it.
+- **If hit.** Run `update --system` again once the timer's run is over (`journalctl -u git-secret-guard-system-update.service`).
+- **Possible fix.** Leave the record alone on a `locked` skip, or read the record again under the lock.
+
 ## System install: a refused install does not keep a hand-set type on the system config
 
 - **What.** An admin gives the system config a custom SELinux type with `chcon` (no `semanage fcontext` rule). An install, upgrade or

@@ -56,6 +56,7 @@ sys_begin() {
 # ^ invariant show answers from SYS_ROOT/etc/systemd/system; UNIT.enabled = UnitFileState; UNIT.running = ActiveState; UNIT.show = the whole answer
 sys_job_standin() {
     mkdir -p -- "$SYS_ROOT/etc/systemd/system" || return 1
+    # ^ external a running unit's NextElapseUSecMonotonic = /proc/uptime + 1800 s as a timespan (probe P6); LoadState loaded = the unit file exists
     cat >"$SYS_BIN/systemctl" <<'EOF' || return 1
 #!/bin/sh
 m="$(cd "${0%/*}/.." && pwd)" || exit 1
@@ -73,12 +74,17 @@ case "$1" in
     show)
         case "$*" in *Version*) echo Version=252; exit 0 ;; esac
         if [ -f "$s/$n.show" ]; then cat "$s/$n.show"; exit 0; fi
-        f="" st="" ac=inactive di=""
-        if [ -f "$u/$n" ]; then f="$u/$n" st=disabled; fi
+        f="" st="" ac=inactive di="" ld=not-found nx=infinity
+        if [ -f "$u/$n" ]; then f="$u/$n" st=disabled ld=loaded; fi
         if [ -f "$s/$n.enabled" ]; then st=enabled; fi
-        if [ -f "$s/$n.running" ]; then ac=active; fi
+        if [ -f "$s/$n.running" ]; then
+            ac=active
+            read -r up _ </proc/uptime || exit 1
+            up=$((${up%%.*} + 1800))
+            nx="$((up / 86400))d $((up % 86400 / 3600))h $((up % 3600 / 60))min $((up % 60)).5s"
+        fi
         for x in "$u/$n.d"/*.conf; do if [ -e "$x" ]; then di="$di${di:+ }$x"; fi; done
-        printf 'FragmentPath=%s\nDropInPaths=%s\nUnitFileState=%s\nActiveState=%s\n' "$f" "$di" "$st" "$ac"
+        printf 'FragmentPath=%s\nDropInPaths=%s\nUnitFileState=%s\nActiveState=%s\nLoadState=%s\nNextElapseUSecMonotonic=%s\n' "$f" "$di" "$st" "$ac" "$ld" "$nx"
         ;;
     enable)
         : >"$s/$n.enabled"

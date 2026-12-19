@@ -324,6 +324,11 @@ system_audit_run() {
     sys_audit_baseline
     sys_audit_accounts
     sys_audit_print
+    # ^ invariant design §5; the auto-update rows follow the baseline and never feed rc (#193's 0/1/2)
+    # shellcheck disable=SC2034 # read by lib/inspect/status.sh:status_line
+    STATUS_PROBLEMS=0 STATUS_WARNINGS=0 STATUS_SECTION=""
+    sys_status_au_load
+    sys_status_update_rows 1 doctor
     for i in "${!SYS_ACCT_NAME[@]}"; do
         case "${SYS_ACCT_RESULT[i]}" in complete) c=$((c + 1)) ;; gap) g=$((g + 1)) ;; privileged) p=$((p + 1)) ;; *) inc=$((inc + 1)) ;; esac
     done

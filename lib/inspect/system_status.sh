@@ -89,9 +89,9 @@ sys_status_generation_rows() {
 
 # ^ invariant sys_status_records_rows ROOT ID; the private records are read with ROOT = 1 only, an ordinary account gets one info row
 sys_status_records_rows() {
-    local root="$1" id="$2" phases
+    local root="$1" id="$2" phases au=no
     if [ "$root" != 1 ]; then
-        status_line info "machine records" "unavailable (needs root): state, pending, release key, account audit"
+        status_line info "machine records" "unavailable (needs root): state, pending, release key, account audit, auto-update"
         return 0
     fi
     if [ "$SYS_ST_EXISTS" -eq 1 ]; then
@@ -111,8 +111,248 @@ sys_status_records_rows() {
         fi
     fi
     if [ -n "$id" ] && [ "$SYS_ST_EXISTS" -eq 1 ]; then
-        GSG_STATE_DIR="$SYS_GENRECS/$id" ST_VERSION="$SYS_ST_VERSION" ST_AUTO_UPDATE=no release_record_lines status_line
+        if [ "$SYS_AU_ENROLLED" -eq 1 ]; then au=yes; fi
+        GSG_STATE_DIR="$SYS_GENRECS/$id" ST_VERSION="$SYS_ST_VERSION" ST_AUTO_UPDATE="$au" release_record_lines status_line
     fi
+}
+
+# ^ invariant #188 design §5; the rows of status --system and doctor --system for the machine auto-update; codes, versions, ids and our paths only
+SYSST_AU_WHY=""
+SYSST_STALE_SECONDS=$((7 * 86400))
+SYSST_STATE_RE='^[a-z-]{1,32}$'
+SYSST_SPAN_RE='^([0-9]{1,9})(\.[0-9]{1,9})?(y|month|w|d|h|min|s|ms|us)$'
+SYSST_SPAN_MAX=12
+
+# ^ invariant SYSST_AU_WHY = "" after a usable or missing autoupdate record, else why it cannot be used; SYS_AU_* hold the record
+sys_status_au_load() {
+    SYSST_AU_WHY=""
+    sys_autoupdate_load || SYSST_AU_WHY="$REPLY"
+}
+
+# ^ external systemctl show prints a USec property as a timespan ("2w 17h 17min 51.691619s"), never a number (systemd 252 and 259, probe P6)
+# ^ invariant sys_status_span TEXT sets REPLY = whole seconds; rc 1 = empty, infinity, more than SYSST_SPAN_MAX parts or any other text
+sys_status_span() {
+    local rest="$1" part n s=0 i
+    if [ -z "$rest" ] || [ "${#rest}" -gt 200 ]; then return 1; fi
+    for ((i = 0; i < SYSST_SPAN_MAX; i++)); do
+        part="${rest%% *}"
+        gsg_re "$part" "$SYSST_SPAN_RE" SYSST_SPAN_RE || return 1
+        n=$((10#${BASH_REMATCH[1]}))
+        case "${BASH_REMATCH[3]}" in
+            y) n=$((n * 31557600)) ;;
+            month) n=$((n * 2629800)) ;;
+            w) n=$((n * 604800)) ;;
+            d) n=$((n * 86400)) ;;
+            h) n=$((n * 3600)) ;;
+            min) n=$((n * 60)) ;;
+            s) ;;
+            *) n=0 ;;
+        esac
+        s=$((s + n))
+        if [ "$part" = "$rest" ]; then
+            REPLY="$s"
+            return 0
+        fi
+        rest="${rest#* }"
+    done
+    return 1
+}
+
+# ^ external NextElapseUSecMonotonic counts from boot (Realtime is empty with OnActiveSec, probe P6) => minus /proc/uptime gives the wait
+sys_status_next() {
+    local at up=""
+    sys_status_span "$1" || return 1
+    at="$REPLY"
+    { read -r up _ </proc/uptime; } 2>/dev/null || return 1
+    up="${up%%.*}"
+    gsg_re "$up" '^[0-9]{1,12}$' SYSST_UPTIME_RE || return 1
+    at=$((at - 10#$up))
+    if [ "$at" -le 0 ]; then
+        REPLY="next run due now"
+    elif [ "$at" -lt 7200 ]; then
+        REPLY="next run in about $(((at + 59) / 60)) min"
+    else
+        REPLY="next run in about $((at / 3600)) h"
+    fi
+}
+
+# ^ invariant one show of the timer bounded by SYS_JOB_PROBE_SECONDS; SYSST_LOAD, _FILE and _ACTIVE stay "" unless [a-z-]; SYSST_NEXT is only parsed
+sys_status_timer() {
+    local out line n=0 v
+    SYSST_LOAD="" SYSST_FILE="" SYSST_ACTIVE="" SYSST_NEXT=""
+    out="$("$SYS_JOB_TIMEOUT" --foreground -k "$SYS_JOB_KILL_SECONDS" "$SYS_JOB_PROBE_SECONDS" "$SYS_JOB_SYSTEMCTL" show \
+        --property=LoadState,UnitFileState,ActiveState,NextElapseUSecMonotonic "$SYS_JOB_TIMER" 2>/dev/null)" || return 1
+    while [ -n "$out" ] && [ "$n" -lt "$SYS_JOB_SHOW_MAX" ]; do
+        n=$((n + 1))
+        line="${out%%$'\n'*}"
+        if [ "$line" = "$out" ]; then out=""; else out="${out#*$'\n'}"; fi
+        v="${line#*=}"
+        if [ "${line%%=*}" = NextElapseUSecMonotonic ]; then SYSST_NEXT="$v" && continue; fi
+        gsg_re "$v" "$SYSST_STATE_RE" SYSST_STATE_RE || continue
+        case "${line%%=*}" in
+            LoadState) SYSST_LOAD="$v" ;;
+            UnitFileState) SYSST_FILE="$v" ;;
+            ActiveState) SYSST_ACTIVE="$v" ;;
+        esac
+    done
+}
+
+# ^ invariant sys_status_job_row ROOT TOOLS; PROBLEM only for ROOT = 1 on an enrolled machine; any other account gets info at most (it cannot read the record)
+sys_status_job_row() {
+    local bad=info
+    if [ "$1" = 1 ]; then bad=PROBLEM; fi
+    if [ "$1" = 1 ] && [ "$SYS_AU_JOB" = pending ]; then
+        status_line WARNING job "setup incomplete; run install --system --auto-update"
+    elif [ "$2" != 1 ]; then
+        status_line "$bad" job "not checked (systemctl, sha256sum or timeout is not a protected program in the trusted folders)"
+    elif ! sys_status_timer; then
+        status_line "$bad" job "not checked (systemctl show $SYS_JOB_TIMER failed or gave no answer within $SYS_JOB_PROBE_SECONDS seconds)"
+    elif [ "$SYSST_LOAD" = masked ] || [ "${SYSST_FILE%-runtime}" = masked ]; then
+        status_line "$bad" job "masked ($SYS_JOB_TIMER); no update runs"
+    elif [ "$SYSST_LOAD" != loaded ] && [ "$1" = 1 ]; then
+        status_line "$bad" job "missing ($SYS_JOB_TIMER is ${SYSST_LOAD:-unknown}); run install --system --auto-update"
+    elif [ "$SYSST_LOAD" != loaded ]; then
+        status_line info job "none ($SYS_JOB_TIMER is ${SYSST_LOAD:-unknown})"
+    elif [ "$SYSST_FILE" != enabled ]; then
+        status_line "$bad" job "${SYSST_FILE:-unknown} ($SYS_JOB_TIMER); systemctl enable --now $SYS_JOB_TIMER turns it on"
+    elif [ "$SYSST_ACTIVE" != active ]; then
+        status_line "$bad" job "enabled, timer ${SYSST_ACTIVE:-unknown}; no update runs"
+    else
+        sys_status_next "$SYSST_NEXT" || REPLY="next run not known"
+        status_line ok job "enabled, timer active, $REPLY"
+    fi
+}
+
+# ^ security a drop-in path or fragment systemd reports is never printed (#87 values rule); the row names the unit and the show to run
+sys_status_identity_row() {
+    local i u
+    for i in 0 1 2; do
+        if [ ! -f "${SYS_JOB_PATHS[$i]}" ]; then
+            status_line PROBLEM "job identity" "${SYS_JOB_PATHS[$i]} is missing; run install --system --auto-update"
+            return 0
+        fi
+    done
+    if sys_job_owned remove; then
+        status_line ok "job identity" "ours (service, timer and action unchanged, no drop-in)"
+        return 0
+    fi
+    u="${REPLY#the unit }"
+    u="${u%% *}"
+    case "$REPLY" in
+        "the unit $u has drop-ins ("*) REPLY="the unit $u has drop-ins (systemctl show $u lists them)" ;;
+        "the unit $u is loaded from "*) REPLY="the unit $u is loaded from another file (systemctl show $u names it)" ;;
+    esac
+    status_line PROBLEM "job identity" "$REPLY"
+}
+
+sys_status_capture() { SYSST_CAP="$3"; }
+
+# ^ invariant sys_status_epoch YYYY-MM-DDTHH:MM:SSZ sets REPLY = its Unix time; bash arithmetic (days from civil), the record checked the shape
+sys_status_epoch() {
+    local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2})) era yoe doy
+    if [ "$m" -le 2 ]; then y=$((y - 1)); fi
+    era=$((y / 400)) yoe=$((y % 400))
+    if [ "$m" -gt 2 ]; then doy=$(((153 * (m - 3) + 2) / 5 + d - 1)); else doy=$(((153 * (m + 9) + 2) / 5 + d - 1)); fi
+    REPLY=$(((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) * 86400 + 10#${1:11:2} * 3600 + 10#${1:14:2} * 60 + 10#${1:17:2}))
+}
+
+# ^ invariant verified at update only for the live generation whose release record says verified by update; else the record's own verdict (#128)
+# ^ invariant checked_at older than SYSST_STALE_SECONDS = no run for 7 days; else window_start older = no current or updated run for 7 days; one row
+# ^ invariant a PR A record without window_start (ws = "") => the checked_at rule alone judges its age
+sys_status_last_row() {
+    local f="$SYS_VAR/update" lvl=info text res reason at g now stamp ws
+    if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+        status_line info "last update" "none recorded yet (the first run is 5 to 15 minutes after the timer starts; the job row gives the next run)"
+        return 0
+    fi
+    if ! sys_update_record_read "$f"; then
+        status_line WARNING "last update" "$REPLY"
+        return 0
+    fi
+    res="${SR[result]}" reason="${SR[reason]}" at="${SR[checked_at]}" g="${SR[generation]}" ws="${SR[window_start]}"
+    case "$res" in
+        updated) lvl=ok text="updated ${SR[from]} -> ${SR[to]} at $at" ;;
+        current) lvl=ok text="current ${SR[from]} at $at" ;;
+        *)
+            text="$res${reason:+ ($reason)} at $at"
+            if [ "$res" = failed ] || AR_RESULT="$res" AR_REASON="$reason" autoupdate_report_refused; then lvl=WARNING; fi
+            ;;
+    esac
+    if [ "$lvl" = ok ] && [ "$g" != "${SYS_ST_GENERATION:-}" ]; then
+        text+=" (generation $g; the live generation is ${SYS_ST_GENERATION:-none})"
+    elif [ "$lvl" = ok ] && GSG_STATE_DIR="$SYS_GENRECS/$g" release_record_read && [ "$RR_VERDICT" = verified ] && [ "$RR_BY" = update ]; then
+        text+=" (generation $g, verified at update)"
+    elif [ "$lvl" = ok ]; then
+        GSG_STATE_DIR="$SYS_GENRECS/$g" ST_VERSION="$SYS_ST_VERSION" release_record_verdict_line sys_status_capture
+        text+=" (generation $g; release: $SYSST_CAP)"
+    fi
+    sys_status_epoch "$at"
+    stamp="$REPLY"
+    printf -v now '%(%s)T' -1
+    if [ $((now - stamp)) -gt "$SYSST_STALE_SECONDS" ]; then
+        lvl=WARNING text+="; no run recorded for more than 7 days (journalctl -u $SYS_JOB_SERVICE)"
+    elif [ -n "$ws" ] && sys_status_epoch "$ws" && [ $((now - REPLY)) -gt "$SYSST_STALE_SECONDS" ]; then
+        lvl=WARNING text+="; no current or updated run for more than 7 days (journalctl -u $SYS_JOB_SERVICE)"
+    fi
+    status_line "$lvl" "last update" "$text"
+}
+
+# ^ invariant the checkout is read as data (its VERSION by bash), no git runs on it; update --system judges it with the D9 check
+sys_status_checkout_row() {
+    local co="$SYS_AU_CHECKOUT" v=""
+    if ! sys_path_protected "$co" dir; then
+        status_line WARNING checkout "$co (not protected: $REPLY; updates skip it as untrusted-checkout)"
+        return 0
+    fi
+    { IFS= read -r v <"$co/VERSION"; } 2>/dev/null || v=""
+    if gsg_re "$v" "$SYS_VERSION_RE" SYS_VERSION_RE; then v="v$v"; else v="no readable VERSION"; fi
+    status_line info checkout "$co at $v (protected)"
+}
+
+# ^ security REPLY = TEXT in single quotes for a shell paste; a quote inside is closed, escaped and reopened
+sys_status_quote() { REPLY="'${1//\'/\'\\\'\'}'"; }
+
+# ^ invariant sys_status_drift_rows MODE; root only; none with a pending record (recovery first) or a state naming another system config
+# ^ security MODE doctor prints the restore lines of doc:system-install#restore-the-system-config-by-hand with the state's command; never a live value
+sys_status_drift_rows() {
+    local why="the managed keys differ from the machine state; automatic updates skip (config-drift) until they are restored" g
+    if [ "${SYS_ST_EXISTS:-0}" -ne 1 ] || [ -e "$SYS_PENDING" ] || [ -L "$SYS_PENDING" ] || [ "$SYS_ST_TARGET" != "$SYS_TARGET" ]; then return 0; fi
+    sys_cfg_values "$SYS_TARGET" 2>/dev/null || return 0
+    if sys_cfg_is "$SYS_ST_COMMAND" pre-commit commit-msg; then return 0; fi
+    if [ "$1" != doctor ]; then
+        status_line PROBLEM "system config" "$why; run doctor --system for the lines to restore them"
+        return 0
+    fi
+    status_line PROBLEM "system config" "$why; as root run:"
+    sys_status_quote "$SYS_GIT"
+    g="$REPLY"
+    sys_status_quote "$SYS_ST_COMMAND"
+    printf '    %s config --system --replace-all %s %s\n' "$g" "$SYS_CMD_KEY" "$REPLY"
+    printf '    %s config --system --replace-all %s pre-commit\n' "$g" "$SYS_EV_KEY"
+    printf '    %s config --system --add %s commit-msg\n' "$g" "$SYS_EV_KEY"
+}
+
+# ^ invariant sys_status_update_rows ROOT MODE (status, doctor); ROOT = 1 after sys_status_au_load; the section never feeds doctor's exit status
+sys_status_update_rows() {
+    local tools=0
+    status_section auto-update
+    if [ "$1" != 1 ]; then
+        if sys_job_tools 2>/dev/null; then tools=1; fi
+        sys_status_job_row 0 "$tools"
+        return 0
+    fi
+    if [ -n "$SYSST_AU_WHY" ]; then
+        status_line PROBLEM auto-update "the record $SYS_VAR/autoupdate cannot be used: $SYSST_AU_WHY"
+    elif [ "$SYS_AU_ENROLLED" -ne 1 ]; then
+        status_line info auto-update "off (install --system --auto-update turns it on)"
+    else
+        if sys_job_tools 2>/dev/null; then tools=1; fi
+        sys_status_job_row 1 "$tools"
+        if [ "$tools" -eq 1 ]; then sys_status_identity_row; fi
+        sys_status_last_row
+        sys_status_checkout_row
+    fi
+    sys_status_drift_rows "$2"
 }
 
 # ^ invariant status --system; rc 0 = no PROBLEM line, 1 = one or more, 2 = an ordinary account cannot read the system config or its generation
@@ -140,6 +380,7 @@ system_status_run() {
         status_line PROBLEM "system config" "refused (run install --system for the reason)"
     fi
     if [ "$root" = 1 ] && ! sys_state_load 2>/dev/null; then status_line PROBLEM installed "the machine state cannot be used: $REPLY"; fi
+    if [ "$root" = 1 ]; then sys_status_au_load; fi
     sys_status_hook_rows "$root"
     id="$SYSST_LIVE_ID"
     if [ "$root" = 1 ] && [ -n "${SYS_ST_GENERATION:-}" ]; then id="$SYS_ST_GENERATION"; fi
@@ -148,6 +389,7 @@ system_status_run() {
     if [ -n "$id" ] && [ "$gen_rc" -eq 0 ]; then
         GSG_SHARE="$SYS_RELEASES/$id/share" status_tools || status_line PROBLEM tools "a tool setting could not be read; the lines above are incomplete"
     fi
+    sys_status_update_rows "$root" status
     if [ "$root" = 1 ] && [ "${SYS_ST_EXISTS:-0}" -eq 1 ]; then sys_snapshot_rows; fi
     status_summary
     if [ "$gen_rc" -eq 2 ] && [ "$root" != 1 ]; then return 2; fi

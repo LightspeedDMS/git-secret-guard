@@ -125,7 +125,7 @@ sys_record_value_ok() {
         commit) gsg_re "$v" '^[0-9a-f]{40}([0-9a-f]{24})?$' SYS_COMMIT_RE ;;
         origin) gsg_re "$v" "$SYS_ORIGIN_RE" SYS_ORIGIN_RE || { sys_test_mode && gsg_re "$v" "$SYS_SEAM_ORIGIN_RE" SYS_SEAM_ORIGIN_RE; } ;;
         job) [ "$v" = pending ] || [ "$v" = enabled ] ;;
-        checked_at) gsg_re "$v" '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' SYS_STAMP_RE ;;
+        checked_at | window_start) gsg_re "$v" '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' SYS_STAMP_RE ;;
         result) [[ " current updated skipped failed " == *" $v "* ]] && [ -n "$v" ] ;;
         reason) [ -z "$v" ] || [[ $SYS_UPDATE_REASONS == *" $v "* ]] ;;
         pending_seen) gsg_re "$v" '^[0-9]{1,9}$' SYS_COUNT_RE ;;

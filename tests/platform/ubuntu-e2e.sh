@@ -91,7 +91,9 @@ check_has "$LOGS/gver.out" "$(pinned betterleaks)" "the installed betterleaks re
 # ^ coupled GSG_HOOK_EVENTS in lib/install/hookspath.sh; install writes exactly this ordered set, --get alone returns the last value only
 check_eq "$(git config --global --get-all hook.git-secret-guard.event | paste -sd, -)" pre-commit,commit-msg \
     "the pre-commit and commit-msg events are configured, in this order and nothing else"
-check_eq "$(git config --global --get hook.git-secret-guard.command)" "$HOME/.local/share/git-secret-guard/hooks/secret-scan" "with the installed hook"
+# shellcheck source=lib/core/common.sh
+check_eq "$(git config --global --get hook.git-secret-guard.command)" \
+    "$(source "$CHECKOUT/lib/core/common.sh" && hook_command_text "$HOME/.local/share/git-secret-guard" "$(type -P bash)")" "with the installed hook and the recorded bash"
 check_eq "$(grep -cE '^(JQ|SETSID|TIMEOUT)_BIN=/' "$HOME/.local/share/git-secret-guard/settings")" 3 "jq, setsid and timeout are recorded as absolute paths"
 
 run status "$INSTALLED" status
@@ -105,9 +107,10 @@ printf 'nothing secret here\n' >"$WORK/repo/clean.txt" || exit 2
 git -C "$WORK/repo" add clean.txt || exit 2
 commit_in "$WORK/repo" clean
 check_rc 0 "a clean commit passes through the installed hook"
+notice="$(sed 's/{adapter}/claude/' "$CHECKOUT/lib/core/llm-notice.md")" || exit 2
 check_eq "$(sed -E 's/, [0-9]+s$/, Ns/' "$LOGS/clean.err")" \
-    "git-secret-guard: scanned 1 file, 1 added line (betterleaks $(pinned betterleaks); trufflehog $(pinned trufflehog) at commit-msg): no findings, Ns" \
-    "and prints exactly the pass line"
+    "$notice"$'\n'"git-secret-guard: scanned 1 file, 1 added line (betterleaks $(pinned betterleaks); trufflehog $(pinned trufflehog) at commit-msg): no findings, Ns" \
+    "and prints exactly the first-use LLM notice and the pass line"
 
 printf 'one\ntoken = "%s"\n' "$(fake_token)" >"$WORK/repo/leak.txt" || exit 2
 git -C "$WORK/repo" add leak.txt || exit 2

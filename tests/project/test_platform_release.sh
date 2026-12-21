@@ -109,6 +109,27 @@ test_stage_release_tag_fails_unless_the_launcher_announced_exactly_its_one_regul
     assert_file "$good" "a link's target is not removed"
 }
 
+# ^ why install's own HEAD check, not a rev-parse of the test; what install refuses in a checkout decides here (#203)
+test_the_staged_checkout_is_one_commit_of_the_copys_files_that_install_can_read() {
+    local ck="$SANDBOX/staged" files
+    local -a runas=(env -i "${GSG_ENV[@]}")
+    release_proj || return 1
+    mkdir -p -- "$ck/lib" "$SANDBOX/irk" && printf 'k\n' >"$ck/lib/keep.sh" && printf '*.log\n' >"$ck/.gitignore" && printf 'l\n' >"$ck/kept.log" || return 1
+    files="$(cd -- "$ck" && find . -type f -printf '%P\n' | LC_ALL=C sort)" || return 1
+    gitx -C "$SANDBOX/relproj" archive --format=tar -o "$ck/.gsg-release-v1.5.1.tar" refs/tags/v1.5.1 || return 1
+    # shellcheck disable=SC2016 # the single-quoted text is the inner bash -c script; $1 to $5 and the RUNAS words expand there
+    run_cap env -i PATH="/usr/local/bin:/usr/bin:/bin" bash -c 'source "$1"
+        source "$5/install/install_release_key.sh" && source "$5/autoupdate/autoupdate.sh" || exit 9
+        GIT_BIN="$2" GSG_GIT="$2" GSG_ROOT="$3" IRK_DIR="$4" INSTALL_TIMEOUT_BIN="$(type -P timeout)"; shift 5
+        stage_repository "$GSG_ROOT" v1.5.1 "$@" && install_release_key_tag_judge && printf "%s" "$IRK_WHY"' _ \
+        "$GSG_PROJECT/tests/platform/ubuntu-container.sh" "$GIT" "$ck" "$SANDBOX/irk" "$GSG_PROJECT/lib" "${runas[@]}"
+    assert_rc 0 "install can read the staged repository (stderr: $ERR)"
+    assert_eq "$OUT" "HEAD is not at a release tag" "the release tag is not at HEAD"
+    assert_eq "$(gitx -C "$ck" rev-list --count HEAD)" 1 "one parentless commit: no history"
+    assert_eq "$(gitx -C "$ck" ls-tree -r --name-only HEAD | LC_ALL=C sort)" "$files" "every file of the copy, an ignored one too, and no release tar"
+    assert_empty "$(gitx -C "$ck" status --porcelain)" "nothing is left uncommitted"
+}
+
 # ^ invariant parse_release ARG... = parse_args of the container script in a clean bash; prints RELEASE_TAG; RC, OUT and ERR as run_cap leaves them
 parse_release() {
     # shellcheck disable=SC2016 # the single-quoted text is the inner bash -c script; $1 and $@ expand there

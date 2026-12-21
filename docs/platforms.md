@@ -740,15 +740,16 @@ Result: not yet recorded.
   wrapper over the product's `gitup_apt_ppa_apply`; a failed disable makes it return 2 and no source build runs (its root `apt-get install` would trust a PPA that may still be
   enabled). `--phase upgrade` (`tests/platform/apt-phase.sh`, then `apt-upgrade-e2e.sh` as `gsguser` with sudo) is the real `install --upgrade-git`; `ubuntu.sh --os`
   chooses the pinned image and passes `--expect-os ID:VERSION` for the isolation check. Rocky also installs the stock distro git, because a doctor test calls `/usr/bin/git` directly.
-- **Mac runner gotchas.** `stage_checkout` runs `git init` in the copy (`tests/project/test_quality.sh` uses `git ls-files`); BSD `mktemp -t`
+- **Mac runner gotchas.** `stage_checkout` runs `git init` in the copy (`tests/project/test_quality.sh` uses `git ls-files`) and commits its files (`install` refuses an unborn HEAD); BSD `mktemp -t`
   appends a suffix; macOS bash rejects a regex repetition over 255.
 - **Shell traps that bit.** `set -o pipefail` plus `sed ...q` inside `$( )` is a race (the writer gets SIGPIPE); it once turned a good
   PPA install into a silent source build. A failed redirection is reported before `2>/dev/null` applies: write
   `{ mapfile ... <"$f"; } 2>/dev/null`. bash 5.3 in the C locale reads a UTF-8 `…` after `$name` as part of the name: write `${name}…`.
 - **awk portability**: `tests/scan/test_awk_portability.sh` picks each interpreter through `awk_farm` and skips with a reason when one is absent.
-  mawk 1.3.4 20240123 (Ubuntu 24.04's `awk`) cannot compile an interval (`{4}`, `{2,}`, `{1,3}`) directly followed by `(`: the regex fails with
-  `REcompile() - panic: values still on machine stack`. Write the alternatives out instead, as `tests/scan/test_llm_catalogue.sh` does
-  (`T[0-9]{4}|T[0-9]{4}\.[0-9]{3}`, not `T[0-9]{4}(\.[0-9]{3})?`). CI's `suite (head)` runs mawk; locally only a machine with mawk shows it.
+  Never write an interval (`{4}`, `{2,}`, `{1,3}`) in an awk program: mawk 1.3.4 20200120 (Ubuntu 22.04's `awk`) has none and reads `{4}` as literal text, so
+  the regex silently matches nothing it should; mawk 1.3.4 20240123 (Ubuntu 24.04's) cannot compile one directly followed by `(` and fails with
+  `REcompile() - panic: values still on machine stack`. Repeat the class instead, as `tests/scan/test_llm_catalogue.sh` does (`T[0-9][0-9][0-9][0-9]`).
+  A bash `[[ =~ ]]` may use intervals. CI's `suite (head)` runs the 24.04 mawk; only a 22.04 run (`tests/platform/ubuntu.sh --os ubuntu-22.04`) shows the older one.
 - **No `realpath` at start-up.** macOS 12 has no `realpath` in `/usr/bin` or `/bin` (Homebrew coreutils links one into `/usr/local/bin` only), and a GUI
   git client or SmartGit starts the hook with a PATH that has nothing else. `hooks/secret-scan` and `bin/git-secret-guard` therefore find their own location
   with builtins plus plain `readlink` (no `-f`, BSD has none): `cd -P` on the directory part under `CDPATH=`, then a symlink is read and the walk repeats,

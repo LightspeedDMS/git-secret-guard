@@ -43,7 +43,21 @@ function Pinned-Version {
     }
     throw 'no git-for-windows row in tools.lock'
 }
-function Expected-Git { return ((Pinned-Version) -replace '^(\d+\.\d+\.\d+)\.(\d+)$', '$1.windows.$2') }
+# ^ external Git for Windows a.b.c.n = git a.b.c.windows.n, a.b.c = git a.b.c.windows.1; '' = not such a version
+function Git-Name([string]$Version) {
+    if ($Version -notmatch '\A([0-9]+\.[0-9]+\.[0-9]+)(?:\.([0-9]+))?\z') { return '' }
+    $build = if ($Matches[2]) { $Matches[2] } else { '1' }
+    return ($Matches[1] + '.windows.' + $build)
+}
+function Expected-Git { return (Git-Name (Pinned-Version)) }
+# ^ why winget's own listing on the winget route, not the pin; winget installs its catalogue's version, tools.lock pins the installer route only (#204)
+function Search-Winget { return ((& winget.exe search --id Git.Git --exact --source winget --accept-source-agreements 2>&1) -join "`n") }
+function Winget-Git([string]$Listing) { return (Git-Name ([regex]::Match($Listing, '(?m)(?:^|\s)Git\.Git[ \t]+(\S+)').Groups[1].Value)) }
+# ^ invariant true only for exactly git $Want and $Want >= 2.54; '' (nothing listed) is false
+function Is-Upgraded-Git([string]$Got, [string]$Want) {
+    if ($Want -notmatch '\A([0-9]+\.[0-9]+)\.') { return $false }
+    return (([version]$Matches[1] -ge [version]'2.54') -and ($Got -ceq "git version $Want"))
+}
 function Registry-Version {
     $k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Git_is1'
     if (Test-Path $k) { return (Get-ItemProperty $k).DisplayVersion } else { return '(no Git_is1 record)' }
@@ -112,9 +126,10 @@ function Commit-Blocked {
 function Assert-No-Key([string]$Name, [string]$Text) { Check $Name (-not $Text.Contains((Fake-Key))) }
 function Installer-Files { return ,@(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'git-secret-guard') -Recurse -Filter '*.exe' -ErrorAction SilentlyContinue) }
 
-function Full-Upgrade-Checks($r) {
+function Full-Upgrade-Checks($r, [string]$Want = (Expected-Git), [string]$Source = 'tools.lock pins') {
     Check "install --upgrade-git ends with exit 0" ($r.Rc -eq 0 -and -not $r.TimedOut)
-    Check "git is the pinned version afterwards" ((Git-Version) -like "*$(Pinned-Version)*" -or (Git-Version) -like "*$((Pinned-Version) -replace '\.(\d+)$', '.windows.$1')*")
+    Show "git: $(Git-Version)"
+    Check "git is the version $Source afterwards ($(if ($Want) { $Want } else { 'none found' }))" (Is-Upgraded-Git (Git-Version) $Want)
     Check "a commit with a fake key is blocked" (Commit-Blocked)
 }
 
@@ -129,7 +144,7 @@ function Scenario-Winget {
         Finish
     }
     Show ((& winget.exe --version) -join ' ')
-    $s = (& winget.exe search --id Git.Git --exact --source winget --accept-source-agreements 2>&1) -join "`n"
+    $s = Search-Winget
     Show $s
     Check "winget lists Git.Git" ($s -like '*Git.Git*')
     Install-OldGit
@@ -137,10 +152,16 @@ function Scenario-Winget {
     Show ($r.Out -split "`n" | Select-Object -First 30 | Out-String)
     Check "the plan names the winget route" ($r.Out -like '*winget*')
     Check "winget was run with the planned scope" ($r.Out -like '*--scope*')
-    Full-Upgrade-Checks $r
+    Full-Upgrade-Checks $r (Winget-Git $s) 'winget lists'
 }
 
 function Scenario-InUse([bool]$WithWinget) {
+    $expected = @((Expected-Git), 'tools.lock pins')
+    if ($WithWinget) {
+        $s = Search-Winget
+        Show $s
+        $expected = @((Winget-Git $s), 'winget lists')
+    }
     Install-OldGit
     if (-not $WithWinget) { Hide-Winget }
     $bash = Join-Path $GitDir 'usr\bin\bash.exe'
@@ -161,7 +182,7 @@ function Scenario-InUse([bool]$WithWinget) {
     Check "the hand-off is kept, so closing the program and running the command again works" (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'git-secret-guard\git-upgrade\handoff.txt'))
     $r2 = Invoke-Gsg @('install', '--upgrade-git') 900
     Show ($r2.Out -split "`n" | Select-Object -Last 12 | Out-String)
-    Full-Upgrade-Checks $r2
+    Full-Upgrade-Checks $r2 @expected
 }
 
 function Scenario-Killed {
@@ -247,7 +268,7 @@ function Scenario-Rerun {
     $p2 = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList "/c $ps51 -NoProfile -ExecutionPolicy Bypass -File $runner $handoff > $o2 2>&1" -Wait -PassThru -WindowStyle Hidden
     Show ((Read-Shared $o2) -split "`n" | Select-Object -Last 4 | Out-String)
     Check "the runner upgrades git (exit 0)" ($p2.ExitCode -eq 0)
-    Check "git is the pinned version now" ((Git-Version) -like ("*" + (Expected-Git) + "*"))
+    Check "git is the pinned version now" (Is-Upgraded-Git (Git-Version) (Expected-Git))
     $env:GSG_HANDOFF = ''
     $env:GSG_GIT_UPGRADED = '1'
     $env:HTTPS_PROXY = 'http://127.0.0.1:9'
@@ -361,7 +382,7 @@ function Scenario-Prompt {
     Check "a typed y was taken as the consent" ($clean -like '*[[]typed: y]*' -and $clean -notlike '*refus*')
     Check "install ends with exit 0 after the hand-off and the rerun" ($rc -eq 0)
     Assert-No-Key "the transcript holds no fake key" $clean
-    Check "git is the pinned version afterwards" ((Git-Version) -like ("*" + (Expected-Git) + "*"))
+    Check "git is the pinned version afterwards" (Is-Upgraded-Git (Git-Version) (Expected-Git))
     # Diagnosis: does MSYS bash see a terminal on a ConPTY, and does any way of starting it change that?
     $probeScript = 'echo T0=$([ -t 0 ] && echo yes || echo no) T2=$([ -t 2 ] && echo yes || echo no) tty=$(tty 2>&1); echo probe-end'
     $variants = @(

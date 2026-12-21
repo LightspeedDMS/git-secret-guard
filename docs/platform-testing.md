@@ -247,7 +247,9 @@ written. It pulls the image when it is absent and runs it with `--rm --init`. Th
     file of such a name, committed or left over from an earlier run, is never copied. The launcher passes `--release-tag v1.5.1` to the container
     script only when it placed the tar, and `stage_release_tag` of `ubuntu-container.sh` (called by `stage_checkout`, as the test user) stages a tar
     only then. It makes it one parentless commit tagged `v1.5.1` in the container's empty repository, with the same tree id (the `eol=crlf` `.cmd`
-    files go back to their LF blobs), HEAD still unborn and the tar removed. No commit or history of the host enters the container, and `/src` still
+    files go back to their LF blobs), HEAD still unborn and the tar removed. After it, `stage_repository` commits the files of the copy, ignored ones too, as
+    one parentless commit at HEAD, apart from the release tag: `install` refuses a checkout whose HEAD is no commit
+    ([auto-update.md#signed-releases](auto-update.md#signed-releases)). No commit or history of the host enters the container, and `/src` still
     has no `.git`. These fail the stage, with no tag made: a tar without `--release-tag`; `--release-tag` without a tar; two tars; a tar of another
     name or a link; a tag that is not `vX.Y.Z`; a tar that does not unpack. Without the tag (a shallow clone) the launcher says so on stderr and runs anyway,
     and `test_signed_update.sh` fails in the container: no skip. The launcher does not stop on purpose: a run of other suite files does not
@@ -493,6 +495,12 @@ and not part of `tests.yml`. It runs only by `workflow_dispatch`.
   `ssh-keygen`, so the 23 tests of `test_signed_update.sh` that need it skipped (the v1.5.1 one among them) and only its two tag-pattern
   (regex) tests ran. With `openssh-client` installed, the v1.5.1 test fails without the tag. The
   `containers-upgrade` jobs run no suite and keep the default depth. Pinned by `test_the_container_suite_job_checks_out_all_tags_and_the_workflow_runs_on_dispatch_only`.
+- **The staged checkout has a commit (#203).** `stage_checkout` left HEAD unborn, and `install` has refused such a checkout since it checks the release tag at HEAD (#104), with
+  `git cannot read the repository in /home/gsguser/checkout`: every default-phase run failed. The `upgrade` phases copy no `.git`, so they passed. The refusal is meant; the harness was
+  wrong. `test_the_staged_checkout_is_one_commit_of_the_copys_files_that_install_can_read` runs install's own check on a staged repository. The refusal also hid two expectations of the install E2E
+  that earlier product changes had made stale. They are exact again: the hook command names the recorded bash, and the first clean commit prints the first-use LLM notice before its pass line.
+- **The container suite runs one test file per core, at most 4 (`SUITE_MAX_JOBS`).** One file at a time, the whole suite took about 53 of the 55 minutes `SUITE_TIMEOUT` allows once its lifecycle
+  tests really ran again.
 - **Isolation checks: one mount rule added, nothing skipped.** Podman 4.9.3 masks `/sys/dev/block` as well (the `maskedPaths` of its `config.json`, read in a probe job). `ISOLATION_MOUNT_RULES`
   gained `/sys/dev/block=tmpfs`; the fstype is checked like every other entry, and the variable, `/dev`, namespace, `/run/secrets` and read-only `/src` checks are unchanged. `ubuntu.sh` still has no way to skip a check.
 - **Isolation checks on podman 6.1.3 (Fedora 45 with SELinux, crun 1.30.1, 12 CPUs).** The Debian 13 image aborted the run on three things, all measured in a probe container with the
@@ -583,6 +591,10 @@ the key is in the history. **Commits made by GitHub Desktop's bundled git are no
 
 The `windows` job runs on `windows-2025` (Windows Server 2025, build 26100, elevated). `tests/platform/windows-gitup-e2e.ps1 -Scenario NAME` first installs Git for Windows 2.53.0.3 over the image's git
 (`/ALLOWDOWNGRADE=1` is for this fixture only; the digest `bc88381e...` equals the release's own table), then drives `bin\git-secret-guard.cmd install --upgrade-git`. The installer route needs winget off `PATH`, so those scenarios remove it for the product only.
+
+**Which git counts as upgraded (#204).** The installer route installs the `tools.lock` pin, and the check expects that version. winget installs whatever its catalogue holds, so `winget` and `inuse-winget`
+read the version winget lists for `Git.Git` before the upgrade and expect exactly that one (`2.56.1.2` is `git version 2.56.1.windows.2`, three parts are `.windows.1`). The check fails when winget lists no
+version it can parse, when git stayed at the old version, and for any version below 2.54. Before #204 both scenarios expected the pin and failed as soon as the catalogue moved past it.
 
 | Scenario | Result |
 |---|---|

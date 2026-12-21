@@ -23,6 +23,7 @@ DOWNLOAD_TIMEOUT=300
 BUILD_TIMEOUT=2400
 E2E_TIMEOUT=900
 SUITE_TIMEOUT=3300
+SUITE_MAX_JOBS=4
 TEST_USER=gsguser
 USER_HOME=/home/$TEST_USER
 CHECKOUT=$USER_HOME/checkout
@@ -647,7 +648,7 @@ stage_release_tidy() {
 # ^ security TAG = the launcher's --release-tag => a tar it did not announce (left over, from the checkout) fails the stage, never becomes a tag
 # ^ invariant rc 0 = no TAG and no tar, or the tag made; rc 1 = any other tar set or a failed step, no tag; the tars are removed either way
 stage_release_tag() {
-    local repo="$1" tag="$2" tar work idx tree commit
+    local repo="$1" tag="$2" tar work idx
     shift 2
     local -a tars=("$repo"/.gsg-release-*.tar)
     # ^ invariant RUNAS... prefixes every command (runuser to the test user in the container)
@@ -684,13 +685,7 @@ stage_release_tag() {
         stage_release_tidy "$work" "$tar"
         return 1
     fi
-    # ^ why add -f with the tree's own .gitattributes, not a raw copy; eol=crlf .cmd files go back to their LF blobs => the tree id equals the tag's
-    if ! { "${STAGE_RUNAS[@]}" env GIT_INDEX_FILE="$idx" "$GIT_BIN" --git-dir="$repo/.git" --work-tree="$work" add -A -f \
-        && tree="$("${STAGE_RUNAS[@]}" env GIT_INDEX_FILE="$idx" "$GIT_BIN" --git-dir="$repo/.git" write-tree)" \
-        && commit="$("${STAGE_RUNAS[@]}" env GIT_AUTHOR_NAME="platform fixture" GIT_AUTHOR_EMAIL=fixture@localhost GIT_AUTHOR_DATE="@0 +0000" \
-            GIT_COMMITTER_NAME="platform fixture" GIT_COMMITTER_EMAIL=fixture@localhost GIT_COMMITTER_DATE="@0 +0000" \
-            "$GIT_BIN" --git-dir="$repo/.git" commit-tree -m "$tag tree from the launcher's git archive, no history" "$tree")" \
-        && "${STAGE_RUNAS[@]}" "$GIT_BIN" --git-dir="$repo/.git" update-ref "refs/tags/$tag" "$commit" ""; }; then
+    if ! stage_commit "$repo" "$work" "$idx" "refs/tags/$tag" "$tag tree from the launcher's git archive, no history"; then
         printf 'ubuntu-container.sh: cannot make the tag %s from %s\n' "$tag" "$tar" >&2
         stage_release_tidy "$work" "$idx" "$tar"
         return 1
@@ -698,14 +693,37 @@ stage_release_tag() {
     stage_release_tidy "$work" "$idx" "$tar"
 }
 
+# ^ invariant stage_commit REPO DIR INDEX REF MESSAGE = every file of DIR as one parentless commit at the new ref REF, under STAGE_RUNAS; rc 1 = no ref
+# ^ why add -f with the tree's own .gitattributes, not a raw copy; eol=crlf .cmd files go back to their LF blobs => the tree id equals the tag's
+stage_commit() {
+    local tree commit
+    "${STAGE_RUNAS[@]}" env GIT_INDEX_FILE="$3" "$GIT_BIN" --git-dir="$1/.git" --work-tree="$2" add -A -f \
+        && tree="$("${STAGE_RUNAS[@]}" env GIT_INDEX_FILE="$3" "$GIT_BIN" --git-dir="$1/.git" write-tree)" \
+        && commit="$("${STAGE_RUNAS[@]}" env GIT_AUTHOR_NAME="platform fixture" GIT_AUTHOR_EMAIL=fixture@localhost GIT_AUTHOR_DATE="@0 +0000" \
+            GIT_COMMITTER_NAME="platform fixture" GIT_COMMITTER_EMAIL=fixture@localhost GIT_COMMITTER_DATE="@0 +0000" \
+            "$GIT_BIN" --git-dir="$1/.git" commit-tree -m "$5" "$tree")" \
+        && "${STAGE_RUNAS[@]}" "$GIT_BIN" --git-dir="$1/.git" update-ref "$4" "$commit" "" || return 1
+}
+
+# ^ why a new repository in the copy, not the host history; tests list the project's files with git ls-files (test_quality.sh), and /src has no .git
+# ^ hazard no commit at HEAD => install refuses the checkout (lib/install/install_release_key.sh:install_release_key_tag_judge); #203
+# ^ order stage_release_tag before the commit; it sets STAGE_RUNAS and removes the release tar => the tar is not in the commit
+stage_repository() {
+    local repo="$1" tag="$2"
+    shift 2
+    "$@" "$GIT_BIN" -C "$repo" init -q || return 1
+    stage_release_tag "$repo" "$tag" "$@" || return 1
+    stage_commit "$repo" "$repo" "$repo/.git/index" HEAD "files of the copy, no history" && return 0
+    printf 'ubuntu-container.sh: cannot commit the files of %s\n' "$repo" >&2
+    return 1
+}
+
 # ^ order stage_checkout after prepare => the copy of /src is owned by the test user and writable, /src itself stays read-only
 stage_checkout() {
     rm -rf -- "$CHECKOUT" || return 1
     cp -a /src "$CHECKOUT" || return 1
     chown -R "$TEST_USER:$TEST_USER" "$CHECKOUT" || return 1
-    # ^ why an empty repository in the copy, not the host history; tests list the project's files with git ls-files (test_quality.sh), and /src has no .git
-    runuser -u "$TEST_USER" -- env -i HOME="$USER_HOME" PATH="/usr/local/bin:/usr/bin:/bin" "$GIT_BIN" -C "$CHECKOUT" init -q || return 1
-    stage_release_tag "$CHECKOUT" "$RELEASE_TAG" runuser -u "$TEST_USER" -- env -i HOME="$USER_HOME" PATH="/usr/local/bin:/usr/bin:/bin" || return 1
+    stage_repository "$CHECKOUT" "$RELEASE_TAG" runuser -u "$TEST_USER" -- env -i HOME="$USER_HOME" PATH="/usr/local/bin:/usr/bin:/bin" || return 1
 }
 
 # ^ security env -i and a fixed variable list => the test user's shell starts with nothing from this container's process environment
@@ -736,11 +754,14 @@ phase_e2e() {
 
 # shellcheck disable=SC2016
 phase_suite() {
-    local log="$LOGDIR/suite.log" rc
+    local log="$LOGDIR/suite.log" rc jobs
     need_git || return 1
-    printf '== tests/run.sh as %s (awk is %s)\n' "$TEST_USER" "$(awk -W version 2>&1 | head -n 1)"
+    # ^ perf the whole suite one file at a time = about 53 of the 55 minutes SUITE_TIMEOUT allows; at most 4, a developer's machine is shared
+    jobs="$(nproc)" || { record_fail "nproc failed"; return 1; }
+    if [ "$jobs" -gt "$SUITE_MAX_JOBS" ]; then jobs="$SUITE_MAX_JOBS"; fi
+    printf '== tests/run.sh as %s, %s file(s) at a time (awk is %s)\n' "$TEST_USER" "$jobs" "$(awk -W version 2>&1 | head -n 1)"
     stage_checkout || { record_fail "cannot stage the checkout"; return 1; }
-    as_user timeout "$SUITE_TIMEOUT" bash -c 'cd "$1" && shift && exec bash tests/run.sh "$@"' _ "$CHECKOUT" "${SUITE_FILES[@]}" 2>&1 | tee "$log"
+    as_user GSG_TEST_JOBS="$jobs" timeout "$SUITE_TIMEOUT" bash -c 'cd "$1" && shift && exec bash tests/run.sh "$@"' _ "$CHECKOUT" "${SUITE_FILES[@]}" 2>&1 | tee "$log"
     rc="${PIPESTATUS[0]}"
     SUITE_SUMMARY="$(grep '^SUMMARY:' "$log" | tail -n 1)"
     if [ "$rc" -ne 0 ] || [[ $SUITE_SUMMARY != *" 0 failed"* ]]; then record_fail "tests/run.sh (exit $rc): ${SUITE_SUMMARY:-no summary}"; fi

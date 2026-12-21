@@ -303,6 +303,8 @@ bin/git-secret-guard install        # lists what is missing, installs it with br
   `coreutils` (GNU `timeout`, `realpath -m`, `mv -T`, `install -T` ... in `$(brew --prefix)/opt/coreutils/libexec/gnubin`), `util-linux`
   (`setsid`; keg-only, so it lives in `$(brew --prefix)/opt/util-linux/bin`) and `jq` only when none is on `PATH` (macOS 15 and later ship
   `/usr/bin/jq`).
+- **The machine-wide install.** `install --system` (as root, for Homebrew Git) also needs the `findutils` formula and never runs `brew`
+  itself: [system-install-macos.md#requirements](system-install-macos.md#requirements).
 - **When `brew install` runs.** Started by the system bash 3.2 and with no Homebrew bash 4.4 or newer present, `install` first runs
   `brew install bash` **alone** (it says so) and re-executes under that bash. That is the one Homebrew package installed before the checks. With a
   suitable bash already running or installed, nothing is installed up front. The other missing formulae (`coreutils`, `util-linux`, `jq`) are

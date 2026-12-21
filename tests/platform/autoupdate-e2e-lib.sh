@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 
-# ^ invariant sourced by tests/platform/autoupdate-e2e.sh only; the sourcing script sets the constants (accounts, paths, bounds) before a function here runs
+# ^ invariant sourced by tests/platform/autoupdate-e2e.sh; the sourcing script sets the constants (accounts, paths, bounds) before a function here runs
+# ^ invariant tests/platform/macos-system-e2e.sh sources it too, for report, excerpt, check_*, gone, run and fixture only
 # ^ invariant report is the only writer of PASSED and FAILED; a helper returning early without it has claimed nothing
 PASSED=0
 FAILED=0

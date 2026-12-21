@@ -244,11 +244,13 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   fails, its message carries `ul_report`: the bash `-ef` results, the `stat` of fd 1, of fd 2 and of the path, and what `autoupdate_log_target` answered, so the CI
   log itself shows what each method saw. A pipe (the journal), a
   terminal or another file is unchanged byte for byte (`test_a_run_whose_output_is_not_the_update_log_is_unchanged`).
-  - **The shape** (`autoupdate_run_logged`): the parent runs `"$BASH" "$GSG_ROOT/bin/$GSG_NAME" update 2>&1 | autoupdate_stamp "$from"` and returns
-    `${PIPESTATUS[0]}`, the child's status. The child is **a fresh bash, not a subshell**: the lock records `$$` and `autoupdate_is_ancestor` lets the
+  - **The shape** (`autoupdate_run_logged`, through `autoupdate_logged_child FROM CMD...`, which sets the three stop traps, rotates unless on Windows,
+    runs `CMD 2>&1 | autoupdate_stamp "$from"` and returns `${PIPESTATUS[0]}`): the parent runs `"$BASH" "$GSG_ROOT/bin/$GSG_NAME" update` as CMD and
+    returns the child's status. The machine updater of macOS (#189, `sys_ld_update_logged`) is the helper's second caller, with its clean start as CMD. The child is **a fresh bash, not a subshell**: the lock records `$$` and `autoupdate_is_ancestor` lets the
     child install in only when the lock holder is its parent or grandparent; in a `( ... ) |` subshell `$$` would be the parent's pid and the child
     install would be locked out (`test_a_logged_update_that_installs_stamps_the_installer_output_and_ends_with_the_result` installs through it). The
-    child is started as `GSG_UPDATE_LOGGED_CHILD=1 "$BASH" ...` (the marker is set for that one command): `autoupdate_run` reads it, unsets it (the child install never sees it)
+    child is started through `GSG_UPDATE_LOGGED_CHILD=1 autoupdate_logged_child ...` (bash exports an assignment before a function call to that
+    call's children only): `autoupdate_run` reads it, unsets it (the child install never sees it)
     and runs the plain update, so the logged path is one level whatever the detection answers; the pipe makes the detection false there as well, but termination does not
     rest on that (`test_a_detection_that_is_always_true_still_logs_one_level_only` forces the detection true under a timeout, `test_the_logged_child_marker_does_not_reach_the_child_install`). On Windows
     the parent already runs from the private copy (`GSG_UPDATE_COPY` is inherited), so the child skips the re-exec and nothing pins the share.

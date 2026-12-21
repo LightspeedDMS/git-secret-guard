@@ -5,6 +5,7 @@
 # ^ coupled lib/install/install_release_key.sh:GSG_RELEASE_PRINCIPAL; the tree's key file and the recorded one name this principal
 
 RK_PRINCIPAL=git-secret-guard-release
+# ^ coupled tests/platform/macos-system-e2e.sh sources it without lib.sh (SANDBOX, TEST_IS_WINDOWS, RK_KEYGEN, gitx its own); rk_key to rk_tag only
 RK_KEYGEN=""
 # ^ coupled lib/install/install_release_key.sh:GSG_RELEASE_KEY_REL, the key file of a tree
 RK_REL=lib/install/allowed_signers

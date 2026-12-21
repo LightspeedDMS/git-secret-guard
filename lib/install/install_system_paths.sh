@@ -5,8 +5,8 @@ SYS_SHARE_ITEMS=(hooks lib bin tools.lock VERSION)
 # ^ security fixed absolute paths, never PATH; these two judge the directories PATH is built from
 SYS_LS=/usr/bin/ls
 SYS_READLINK=/usr/bin/readlink
-# ^ external GNU ls with --time-style=+T prints one literal T for the date => group 6 is the name
-SYS_LS_RE='^([-dlcbps])([-rwxsStT]{9})([.+]?) +([0-9]+) +([0-9]+) +[0-9]+ +[0-9]+ T (.*)$'
+# ^ external GNU ls with --time-style=+T prints one literal T for the date => group 6 is the gid, group 7 the name
+SYS_LS_RE='^([-dlcbps])([-rwxsStT]{9})([.+]?) +([0-9]+) +([0-9]+) +([0-9]+) +[0-9]+ T (.*)$'
 SYS_MAX_TREE_ENTRIES=2000
 SYS_MAX_TREE_LINES=10000
 SYS_MAX_LINKS=40
@@ -22,13 +22,35 @@ sys_above_seam() { sys_test_mode && [[ ${GSG_SYSTEM_TEST_ROOT%/*} == "${1%/}"/* 
 
 sys_say() { printf '%s: %s\n' "$GSG_NAME" "$1" >&2; }
 
+SYS_SUDO=/usr/bin/sudo
+SYS_DROP_GRACE=10
+# ^ invariant sys_drop_cmd SETSID TIMEOUT SECONDS UID GID GROUPS sets SYS_DROP = the launch prefix up to the program; rc 1 sets REPLY
+# ^ security Linux setpriv drops capabilities and sets no_new_privs; macOS sudo -n has no no_new_privs (design §7.2, documented)
+# ^ why the inner bound inside sudo on macOS, not outside; sudo forks => a KILL of sudo alone would orphan the worker (design §7.2)
+sys_drop_cmd() {
+    local setsid="$1" timeout="$2" secs="$3" uid="$4" gid="$5" groups="$6"
+    SYS_DROP=("$setsid" "$timeout" -k 5 "$secs")
+    if sys_test_mode; then return 0; fi
+    if sys_is_darwin; then
+        sys_path_protected "$SYS_SUDO" exec || return 1
+        SYS_DROP=("$timeout" -k 5 "$((secs + SYS_DROP_GRACE))" "$SYS_SUDO" -n -u "#$uid" -g "#$gid" -- "$setsid" "$timeout" -k 5 "$secs")
+        return 0
+    fi
+    sys_find_tool setpriv || { REPLY="setpriv: $REPLY" && return 1; }
+    SYS_DROP+=("$REPLY" "--reuid=$uid" "--regid=$gid")
+    if [ -n "$groups" ]; then SYS_DROP+=("--groups=$groups"); else SYS_DROP+=(--clear-groups); fi
+    SYS_DROP+=(--inh-caps=-all --bounding-set=-all --no-new-privs --)
+}
+
 SYS_FD_MAX=1024
 # ^ security sys_close_fds closes every descriptor > 2 of the calling shell before sys_audit_launch and sys_gen_exec_check exec; rc 1 = over SYS_FD_MAX
 # ^ external bash >= 4.1 exec {n}>&- closes the descriptor numbered n; exec $n>&- != it (runs exec 9 with stdout closed)
 # ^ why close errors ignored, not checked; the glob's own directory descriptor is listed and already closed
 sys_close_fds() {
-    local f n c=0
-    for f in /proc/self/fd/*; do
+    local f n c=0 dir=/proc/self/fd
+    # ^ external macOS has no /proc; its /dev/fd lists the calling process's own descriptors (#189 probe P6)
+    if sys_is_darwin; then dir=/dev/fd; fi
+    for f in "$dir"/*; do
         c=$((c + 1)) n="${f##*/}"
         if [ "$c" -gt "$SYS_FD_MAX" ] || [[ ! $n =~ ^[0-9]{1,9}$ ]]; then return 1; fi
         # ^ hazard exec {n}>&- 2>/dev/null without the group => the 2>/dev/null stays and the child's stderr is lost
@@ -59,8 +81,34 @@ sys_split_colon() {
 }
 
 # ^ coupled bin/git-secret-guard --system start; its PATH, bash candidates and HOME must equal these, system_start_verify refuses a mismatch
+# ^ invariant rc 0 = the running bash was built for macOS; BASH_VERSINFO is read-only => no environment value and no tool decides it
+sys_is_darwin() { [[ ${BASH_VERSINFO[5]} == *-apple-darwin* ]]; }
+
+# ^ security #189 sys_brew_init ROOT ARGS... acknowledges the prefix owner once per process (flag or record) and re-judges the chain with SIP tools
+# ^ invariant rc 2 = refused (usage), rc 1 = a machine problem, both printed; sets SYS_BREW_PREFIX, _UID, _NAME, _ACK and _FLAG; a later call reuses them
+sys_brew_init() {
+    local root="$1" rc=0
+    shift
+    if [ -n "${SYS_BREW_PREFIX:-}" ]; then return 0; fi
+    brew_system_prefix || { sys_say "$REPLY"; return 1; }
+    # ^ security an ordinary account cannot read the 0700 owner record and reaches only read-only views => the prefix owner, ACK "" (review F1)
+    # ^ invariant root and the seam always pass brew_system_owner_check; install, uninstall, update and doctor --system refuse non-root before this
+    if [ "$EUID" -ne 0 ] && ! sys_test_mode; then
+        brew_system_owner_of "$BREW_SYS_PREFIX/bin" || { sys_say "cannot read the owner of $BREW_SYS_PREFIX/bin"; return 1; }
+        BREW_SYS_UID="$BREW_SYS_OWNER_UID" BREW_SYS_NAME="$BREW_SYS_OWNER_NAME" BREW_SYS_ACK="" BREW_SYS_FLAG=""
+    else
+        brew_system_owner_check "$root" "$@" || rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then sys_say "$REPLY"; return "$rc"; fi
+    brew_system_chain_ok || { sys_say "$REPLY"; return 1; }
+    # shellcheck disable=SC2034 # read by lib/install/install_system*.sh and lib/inspect/system_status.sh (design §8)
+    SYS_BREW_UID="$BREW_SYS_UID" SYS_BREW_NAME="$BREW_SYS_NAME" SYS_BREW_ACK="$BREW_SYS_ACK" SYS_BREW_FLAG="$BREW_SYS_FLAG"
+    SYS_BREW_PREFIX="$BREW_SYS_PREFIX"
+}
+
+# ^ invariant sys_paths_init [ARGS...]; ARGS = the CLI arguments, read only on macOS for --trust-homebrew-owner; rc 2 = refused
 sys_paths_init() {
-    local root="" d
+    local root="" d var=/var/lib/git-secret-guard units=/etc/systemd/system fifo=/run/fapolicyd/fapolicyd.fifo
     SYS_TRUSTED_UIDS=(0)
     SYS_TRUSTED_DIRS=(/usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin)
     SYS_BASH_CANDS=(/usr/bin/bash /bin/bash)
@@ -71,15 +119,25 @@ sys_paths_init() {
             *) sys_say "GSG_SYSTEM_TEST_ROOT must be an absolute path"; return 1 ;;
         esac
         SYS_TRUSTED_UIDS+=("$EUID")
-        if [ -n "${GSG_SYSTEM_TEST_PATH:-}" ]; then
-            sys_split_colon "$GSG_SYSTEM_TEST_PATH" || { sys_say "GSG_SYSTEM_TEST_PATH has more than $SYS_MAX_TRUSTED_DIRS folders"; return 1; }
-            SYS_TRUSTED_DIRS=("${SYS_SPLIT[@]}") SYS_BASH_CANDS=()
-            for d in "${SYS_TRUSTED_DIRS[@]}"; do SYS_BASH_CANDS+=("$d/bash"); done
-        fi
     fi
+    if sys_is_darwin; then
+        sys_brew_init "$root" "$@" || return "$?"
+        brew_system_dirs "$SYS_BREW_PREFIX"
+        sys_split_colon "$BREW_SYS_PATH" || return 1
+        SYS_TRUSTED_DIRS=("${SYS_SPLIT[@]}")
+        SYS_LS="$SYS_BREW_PREFIX/opt/coreutils/libexec/gnubin/ls" SYS_READLINK="$SYS_BREW_PREFIX/opt/coreutils/libexec/gnubin/readlink"
+        var=/private/var/db/git-secret-guard units=/Library/LaunchDaemons fifo=""
+    fi
+    if sys_test_mode && [ -n "${GSG_SYSTEM_TEST_PATH:-}" ]; then
+        sys_split_colon "$GSG_SYSTEM_TEST_PATH" || { sys_say "GSG_SYSTEM_TEST_PATH has more than $SYS_MAX_TRUSTED_DIRS folders"; return 1; }
+        SYS_TRUSTED_DIRS=("${SYS_SPLIT[@]}") SYS_BASH_CANDS=()
+        for d in "${SYS_TRUSTED_DIRS[@]}"; do SYS_BASH_CANDS+=("$d/bash"); done
+    fi
+    # ^ invariant stage 1 execs <prefix>/bin/bash itself => on macOS it is the one candidate, under the seam too
+    if sys_is_darwin; then SYS_BASH_CANDS=("$SYS_BREW_PREFIX/bin/bash"); fi
     # shellcheck disable=SC2034 # read by lib/install/install_system_start.sh:sys_env_verdict
     SYS_START_PATH="$(IFS=: && printf '%s' "${SYS_TRUSTED_DIRS[*]}")"
-    SYS_VAR="$root/var/lib/git-secret-guard"
+    SYS_VAR="$root$var"
     SYS_OPT="$root/opt/git-secret-guard"
     SYS_DIRS_OK=$'\n'
     # shellcheck disable=SC2034 # read by lib/install/install_system*.sh (design §2.1)
@@ -88,27 +146,37 @@ sys_paths_init() {
     # shellcheck disable=SC2034 # read by lib/install/install_system_start.sh:sys_env_verdict
     SYS_HOME="$SYS_VAR/home"
     # shellcheck disable=SC2034 # read by lib/autoupdate/sysupdate_job.sh (design §2)
-    SYS_UNIT_DIR="$root/etc/systemd/system"
+    SYS_UNIT_DIR="$root$units"
     # shellcheck disable=SC2034 # read by lib/install/install_system_gen.sh:sys_exec_cause
-    SYS_FAPOLICYD_FIFO="$root/run/fapolicyd/fapolicyd.fifo"
+    SYS_FAPOLICYD_FIFO="${fifo:+$root$fifo}"
     # shellcheck disable=SC2034 # read by lib/install/install_release_key.sh
     GSG_RELEASE_KEY_RECORD="$SYS_VAR/allowed_signers"
 }
 
 # ^ invariant sys_ls_line_ok LINE PATH WANT; WANT d = directory, f = regular file with one link, x = regular file with an x bit, t = directory or file
 # ^ why any link count for x, not one; make install of git hard-links bin/git to libexec, fs.protected_hardlinks stops a foreign alias (review R1)
+# ^ invariant rc 0 = SYS_BREW_PREFIX is set (macOS) and PATH is it or lies below it; Linux leaves it empty => never
+sys_in_brew_prefix() { [ -n "${SYS_BREW_PREFIX:-}" ] && [[ $1 == "$SYS_BREW_PREFIX" || $1 == "$SYS_BREW_PREFIX"/* ]]; }
+
 # ^ invariant rc 1 sets REPLY = the reason naming PATH; the owner must be a trusted uid, no group or other write, no ACL
+# ^ security #189 the acknowledged Homebrew owner and admin group write (Q2) count only inside the prefix; everything else as on Linux
 sys_ls_line_ok() {
-    local line="$1" p="$2" want="$3" type perms acl nlink uid u ok=0
+    local line="$1" p="$2" want="$3" type perms acl nlink uid gid u ok=0
     if ! gsg_re "$line" "$SYS_LS_RE" SYS_LS_RE; then
         REPLY="$p cannot be judged (ls lists it in no known shape)"
         return 1
     fi
     type="${BASH_REMATCH[1]}" perms="${BASH_REMATCH[2]}" acl="${BASH_REMATCH[3]}" nlink="${BASH_REMATCH[4]}" uid="${BASH_REMATCH[5]}"
+    gid="${BASH_REMATCH[6]}"
     if [ "$type" = l ]; then REPLY="$p is a link"; return 1; fi
     for u in "${SYS_TRUSTED_UIDS[@]}"; do if [ "$u" = "$uid" ]; then ok=1; fi; done
+    if [ "$ok" -ne 1 ] && [ -n "${SYS_BREW_UID:-}" ] && [ "$uid" = "$SYS_BREW_UID" ] && sys_in_brew_prefix "$p"; then ok=1; fi
     if [ "$ok" -ne 1 ]; then REPLY="$p is owned by uid $uid"; return 1; fi
-    if [ "${perms:4:1}" = w ] || [ "${perms:7:1}" = w ]; then REPLY="$p is writable by group or other"; return 1; fi
+    if [ "${perms:7:1}" = w ]; then REPLY="$p is writable by group or other"; return 1; fi
+    if [ "${perms:4:1}" = w ] && { [ "$gid" != "${BREW_SYS_ADMIN_GID:-}" ] || ! sys_in_brew_prefix "$p"; }; then
+        REPLY="$p is writable by group or other"
+        return 1
+    fi
     if [ "$acl" = + ]; then REPLY="$p has an ACL"; return 1; fi
     case "$want$type" in
         dd | td | t-) return 0 ;;
@@ -207,7 +275,7 @@ sys_items_protected() {
             n=$((n + 1))
             if [ "$n" -gt "$SYS_MAX_TREE_ENTRIES" ]; then REPLY="$root holds more than $SYS_MAX_TREE_ENTRIES entries"; return 1; fi
             # ^ invariant a top-level file has no header line => its name is relative to ROOT, like an entry below a header
-            sys_ls_line_ok "$line" "$root/$dir${BASH_REMATCH[6]%% -> *}" t || return 1
+            sys_ls_line_ok "$line" "$root/$dir${BASH_REMATCH[7]%% -> *}" t || return 1
             continue
         fi
         case "$line" in
@@ -260,6 +328,17 @@ sys_find_tool() {
     done
     REPLY="$1 was not found in ${SYS_TRUSTED_DIRS[*]}"
     return 2
+}
+
+# ^ invariant sys_gnubin_dir sets REPLY = the generation's GNUBIN_DIR; macOS = the judged coreutils gnubin of the prefix, else ""; rc 1 = not protected
+# ^ coupled sys_paths_init sets SYS_LS = the coreutils gnubin ls on macOS; hooks/secret-scan and install_system_check.sh put the folder first on PATH
+sys_gnubin_dir() {
+    local d
+    REPLY=""
+    if ! sys_is_darwin; then return 0; fi
+    d="${SYS_LS%/*}"
+    sys_path_protected "$d" dir || return 1
+    REPLY="$d"
 }
 
 SYS_GEN_ID_RE='^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}\.[1-9][0-9]{0,8}$'

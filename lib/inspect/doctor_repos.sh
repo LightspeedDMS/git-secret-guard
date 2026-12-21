@@ -75,17 +75,19 @@ doctor_only_permission_denied() {
 
 # ^ external ~/Library holds system data and raises privacy prompts; ~/.Trash is hidden => GSG_DOCTOR_SKIP_DIRS skips it
 GSG_DOCTOR_MAC_SKIP=(Library)
+# ^ see lib/inspect/system_account.sh:acct_tcc_scope; only the system audit's account worker fills it (#189 Q6)
+DR_TCC_SKIP=()
 
 # ^ invariant both discovery finds skip node_modules and every hidden directory below a root except .git; a root is never pruned (-mindepth 1)
 GSG_DOCTOR_SKIP_DIRS=(-name node_modules -type d -prune -o -name '.*' ! -name .git -type d -prune -o)
 
-# ^ invariant sets DR_PRUNE = find words skipping each existing $1/<name> of GSG_DOCTOR_MAC_SKIP; only a default macOS run gets any
+# ^ invariant sets DR_PRUNE = find words skipping each existing $1/<name> of GSG_DOCTOR_MAC_SKIP and DR_TCC_SKIP; only a default macOS run gets any
 # ^ why -samefile, not -path; a root holding a glob character would be read as a pattern, and a Library folder deeper down (Unity) must stay searched
 doctor_prune_args() {
     local name
     DR_PRUNE=()
     if [ "$DR_DEFAULT_ROOTS" -ne 1 ] || ! brew_is_macos; then return 0; fi
-    for name in "${GSG_DOCTOR_MAC_SKIP[@]}"; do
+    for name in "${GSG_DOCTOR_MAC_SKIP[@]}" "${DR_TCC_SKIP[@]}"; do
         if [ -d "$1/$name" ]; then DR_PRUNE+=(-samefile "$1/$name" -prune -o); fi
     done
 }

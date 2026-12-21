@@ -7,8 +7,8 @@ SV_SHARE=""
 SV_CMD=""
 SV_REASON=""
 
-# ^ why an early return off Linux, not a git run; --system refuses there (#189, #190) => no protected generation; a failed fill counts as Linux
-sv_platform_off() { gsg_os_fill && [ "$GSG_UNAME_S" != Linux ]; }
+# ^ why an early return off Linux and macOS (#189), not a git run; --system refuses there (#190) => no protected generation; a failed fill counts as Linux
+sv_platform_off() { gsg_os_fill && [ "$GSG_UNAME_S" != Linux ] && [ "$GSG_UNAME_S" != Darwin ]; }
 
 # ^ invariant SV_FOUND=1 = git's scoped listing holds a system-scope hook.git-secret-guard key; SV_OK=1 = it is exactly a protected generation's stanza
 # ^ invariant the caller's env decides => GIT_CONFIG_NOSYSTEM=1 lists no system scope, SV_FOUND stays 0 and nothing new is printed (design §0.8)

@@ -115,7 +115,7 @@ Exemptions are read from the last commit (HEAD), so a commit cannot exempt itsel
 | Doc | Covers |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | how the parts fit together: the commit path, the CLI, `lib/`, the trust model, the platforms |
-| [docs/install.md](docs/install.md) | install, upgrade, uninstall, `status`, the `core.hooksPath` takeover, GitHub Desktop on Linux; auto-update and signed releases: [docs/auto-update.md](docs/auto-update.md); rare cases: [docs/rarities.md](docs/rarities.md); the machine-wide install for every account on Linux (`--system`, as root): [docs/system-install.md](docs/system-install.md) |
+| [docs/install.md](docs/install.md) | install, upgrade, uninstall, `status`, the `core.hooksPath` takeover, GitHub Desktop on Linux; auto-update and signed releases: [docs/auto-update.md](docs/auto-update.md); rare cases: [docs/rarities.md](docs/rarities.md); the machine-wide install for every account on Linux and macOS (`--system`, as root): [docs/system-install.md](docs/system-install.md) (macOS with Homebrew Git: [docs/system-install-macos.md](docs/system-install-macos.md)) |
 | [docs/scan.md](docs/scan.md) | how a scan runs, its output, the settings file, signals, Git LFS, the scan's limits; scanning a whole repository's history and work tree with `git-secret-guard scan`: [docs/audit.md](docs/audit.md) |
 | [docs/llm-scan.md](docs/llm-scan.md) | what the LLM check sends, controls, warnings and outcomes |
 | [docs/exemptions.md](docs/exemptions.md) | `.secret-scan-ignore`, inline markers, betterleaks config, local switches, and the per-scanner exemption recipes |

@@ -186,6 +186,12 @@ sys_chain_install() {
         "published||target" "planned||target gen"; do
         sys_rollback_row "$1" "$row"
     done
+    printf 'git-secret-guard system brew-owner 1\n' >"$SYS_VAR/brew-owner" || return 1
+    gsgsys uninstall --system
+    assert_rc 0 "#189 D6: an uninstall after a rolled-back first install"
+    assert_contains "$OUT" "nothing to do: no system install found" "#189 D6: no install to remove"
+    assert_contains "$OUT" "removed the Homebrew owner record $SYS_VAR/brew-owner" "#189 D6: the record of the rolled-back install is named"
+    assert_no_file "$SYS_VAR/brew-owner" "#189 D6: and removed"
     sys_snap_back probed || return 1
     sys_rewind_bash command "undo-commit-msg undo-pre-commit" keep
     assert_rc 0 "the probed copy rewound to the phase command"
@@ -229,8 +235,12 @@ test_every_phase_of_install_and_uninstall_recovers() {
     sys_drift_refusals "$ver" "$cmd1" || return 1
     sys_chain_uninstall "$ver" "$cmd1" || return 1
     EXTRA_ENV=()
+    printf 'git-secret-guard system brew-owner 1\n' >"$SYS_VAR/brew-owner" && printf 'run\n' >"$SYS_VAR/update.log" && printf 'old\n' >"$SYS_VAR/update.log.1" || return 1
     gsgsys uninstall --system
     assert_rc 0 "an uninstall after the stop at config-deleted finishes"
+    assert_no_file "$SYS_VAR/brew-owner" "#189: the Homebrew owner record goes with the install"
+    assert_no_file "$SYS_VAR/update.log" "#189 D8: the LaunchDaemon's log goes with the install"
+    assert_no_file "$SYS_VAR/update.log.1" "#189 D8: its rotated log too"
     assert_contains "$OUT" "git-secret-guard: finishing the pending uninstall" "the CLI finishes the stopped uninstall"
     assert_contains "$OUT" "git-secret-guard: removed generation $ver.1" "the generation goes"
     assert_contains "$OUT" "git-secret-guard: removed the system install from $SYS_TARGET" "says so"
@@ -363,6 +373,32 @@ sys_takeover_record() {
         printf 'file %s %064d\n' "$n" 0 >>"$d/record" && printf 'x\n' >"$SYS_ROOT/usr/bin/$n" || return 1
     done
     printf '[main]\ngpgcheck=1\n' >"$SYS_ROOT/etc/dnf/dnf.conf"
+}
+
+# ^ invariant SYS_CFG_OWNER is set only on macOS (#189 design §6); this Linux run sets it by hand => the restore logic runs on every platform's CI
+test_the_planned_config_owner_is_given_back_after_each_write_to_the_live_target_only() {
+    local owner copy="$SANDBOX/copy.cfg" log="$SANDBOX/chown.log"
+    sys_begin || return 1
+    owner="$(id -u):$(id -g)"
+    rm -f -- "$SYS_BIN/chown" "$log" "$SANDBOX/chown.fail" || return 1
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\n[ ! -e "%s" ]\n' "$log" "$SANDBOX/chown.fail" >"$SYS_BIN/chown" && chmod 755 -- "$SYS_BIN/chown" || return 1
+    printf '[core]\n\tautocrlf = false\n' >"$SYS_TARGET" || return 1
+    # shellcheck disable=SC2016 # expanded by the child bash
+    local body='SYS_TARGET="$2" SYS_CFG_OWNER="$1"; sys_cfg_step "$2" command /c "" && sys_cfg_step "$2" undo-command /c "" &&
+        cp -- "$2" "$3" && sys_cfg_step "$3" command /c ""'
+    sys_lib_bash "$body" "$owner" "$SYS_TARGET" "$copy"
+    assert_rc 0 "both steps pass"
+    assert_eq "$(cat -- "$log")" "$owner $SYS_TARGET"$'\n'"$owner $SYS_TARGET" "one chown after each write to the target, none on a copy"
+    : >"$SANDBOX/chown.fail" || return 1
+    # shellcheck disable=SC2016 # expanded by the child bash
+    sys_lib_bash 'SYS_TARGET="$2" SYS_CFG_OWNER="$1"; sys_cfg_step "$2" command /c ""' "$owner" "$SYS_TARGET"
+    assert_rc 1 "a failed chown fails the step"
+    assert_contains "$ERR" "cannot give $SYS_TARGET back to $owner" "names the file and the owner"
+    rm -f -- "$SANDBOX/chown.fail" "$log" || return 1
+    # shellcheck disable=SC2016 # expanded by the child bash
+    sys_lib_bash 'SYS_TARGET="$1" SYS_CFG_OWNER=""; sys_cfg_step "$1" undo-command /c ""' "$SYS_TARGET"
+    assert_rc 0 "Linux: no owner planned"
+    assert_no_file "$log" "Linux: no chown runs"
 }
 
 test_uninstall_keeps_every_byte_of_an_existing_config_and_a_takeover_refuses_first() {

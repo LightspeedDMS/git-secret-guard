@@ -448,6 +448,43 @@ and not part of `tests.yml`. It runs only by `workflow_dispatch`.
   Job logs are readable through the API only when the whole run has ended; every job uploads its log as an artifact (`gh run download RUN -n NAME`).
 - **The runner.** `ubuntu-24.04`, 4 vCPUs, 16 GB, rootless podman 4.9.3 with crun 1.14.1 and cgroups v2, `/dev/kvm` present (`crw-rw---- root kvm`; a udev rule makes it usable), qemu from apt.
   `windows-2025` is elevated and has winget 1.11 with `Git.Git`.
+- **The macOS system job (#189).** `macos-system` runs on `macos-15` (arm64) and starts `tests/platform/macos-system-e2e.sh` as
+  root, after installing the formulae of [system-install-macos.md#requirements](system-install-macos.md#requirements). A branch dispatch
+  proves the LaunchDaemon from enrolment to teardown, the same way #188 proved the Linux timer: sandbox keys and a machine-local HTTPS
+  origin, never the project key.
+  - **Sandbox release.**
+    - The checkout's files (tracked and untracked, never its `.git`) go into a throwaway repository under `/private/var/tmp`.
+    - Its `lib/install/allowed_signers` holds a key made on the runner; the checkout's own file is never edited.
+    - The tag `v<VERSION>` is signed with that key on `main`, with the helpers of `tests/support/release_key.sh`.
+  - **Local origin.**
+    - A bare copy is served read-only by `python3`'s `http.server` over TLS on `127.0.0.1`, as `https://localhost:<port>/gsg.git`.
+    - Its throwaway CA is appended to the CA file Homebrew git reads. The script reads that file's name from
+      `GIT_CURL_VERBOSE` (`/etc/ssl/cert.pem` on macOS 12: Homebrew git links the system libcurl), prints it, and puts the
+      original bytes back.
+  - **The run:**
+    1. clone the source root-owned from that origin;
+    2. `install --system --trust-homebrew-owner <owner> --auto-update`, then check the gitconfig keeps its owner from before
+       install (the Homebrew owner for a new file; the arm64 image's file is root-owned, from its `sudo git lfs install --system`);
+    3. two throwaway accounts: blocked commits, `status --system`, and `doctor --system --with-repos` (each account has a
+       repository whose `commit-msg` event is off, and the audit must name it);
+    4. publish `v<x.y.z+1>` with a marker file, `launchctl kickstart`, and wait (bounded) until the job has run and
+       `launchctl print` says `state = not running` (right after the kickstart it says `xpcproxy`, a job still being spawned), then
+       check it exited 0;
+    5. `status --system` names the new generation, the update record says `updated`, and a hand `update --system` says
+       current;
+    6. `uninstall --system`.
+  - **Teardown checks:**
+    - the plist and machine folders are gone and `launchctl print` fails;
+    - the Homebrew gitconfig and the CA file are byte-identical to before;
+    - the server has stopped and the other LaunchDaemons are unchanged.
+
+    The EXIT trap undoes every step after a failure too.
+
+  The same script serves the manual root run on the Intel Mac (prefix `/usr/local`). It refuses an account that already exists and
+  touches nothing else of the machine. Read the `macos-system` artifact: `launcher.log` (every PASS and FAIL line), `summary.txt`,
+  `facts.txt` (prefix, owner, the gitconfig's owner before install, origin, the CA file), `exit-codes.txt`, `ld-update.log` (the
+  LaunchDaemon's own log, copied before the uninstall removes it) and each step's output. The job fails on any FAIL. Pinned by
+  `test_the_macos_system_job_runs_the_e2e_as_root_on_arm64_and_uploads_its_logs`.
 
 ### What had to change for the runner (and what did not)
 

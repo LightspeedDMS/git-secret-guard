@@ -298,12 +298,16 @@ This file is an index: each topic states what must not break and links the doc h
   only files of ours are rewritten or removed; the chain skips the scan on git 2.54+; no `environment.d`. A plain install links (`--dont-link-desktop-git`
   off for one run); an automatic refusal is a notice, never a failed install:
   [install.md](docs/install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git), [platforms.md](docs/platforms.md#github-desktop-on-linux).
-- **System install** (`--system`, #87, Linux; `lib/install/install_system*.sh`, `lib/cli/system_cli.sh`, `lib/inspect/system_*.sh`;
+- **System install** (`--system`, #87, Linux; macOS #189; `lib/install/install_system*.sh`, `lib/cli/system_cli.sh`, `lib/inspect/system_*.sh`;
   machine auto-update #188: `lib/autoupdate/sysupdate*.sh`, [system-install.md#auto-update](docs/system-install.md#auto-update---auto-update-and-update---system);
   guide [system-install.md](docs/system-install.md)), each rule in [system-install.md#maintainer-notes](docs/system-install.md#maintainer-notes):
   - **clean start:** only an exact `--system` argument as root enters it; one `env -i` re-exec, then the source tree is judged before any
     library loads; without `--system` every command stays byte for byte as before.
   - **seams non-root only:** `GSG_SYSTEM_TEST_*` (and the seam's `GIT_CONFIG_SYSTEM`) refused as root, exit 2, announced `TEST OVERRIDE`.
+  - **macOS** (Homebrew Git, [system-install-macos.md](docs/system-install-macos.md)): stage 1 under `/bin/bash` 3.2
+    (`lib/platform/brew_system.sh`, 3.2 syntax only) judges the Homebrew chain and the `brew-owner` record before any Homebrew program
+    runs; `sys_is_darwin` reads `BASH_VERSINFO`, so units call the macOS functions directly; the LaunchDaemon
+    (`lib/autoupdate/sysupdate_launchd.sh`) sits behind the `sys_job_*` dispatch; `chown` gives the Homebrew gitconfig back after each write.
   - **machine state is not the user state format:** `state` and `pending` use `sys_record_read`/`sys_record_write`, never `lib/core/state.sh`.
   - **rollback-only recovery:** a pending install is rolled back from the live values under the lock (finished forward only when the
     state names it); one config key per write, checked before and after.

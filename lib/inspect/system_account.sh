@@ -157,9 +157,19 @@ acct_git_list() {
 
 # ^ invariant ACCT_HOME_SKIP = why the account's own folders are out of scope ("" = searched); a home of / or one it does not own (MT-F2, MT-F6)
 # ^ why skipped, not walked; a service account's home / => the whole disk as unreadable rows past the 64 KiB frame, /bin/git as its own git
+# ^ external a macOS home under /Network or /net is an automount => judged by its name before any stat (#189 design §7.3)
 acct_home_scope() {
     local real
     ACCT_HOME_SKIP=""
+    if brew_is_macos; then
+        case "$HOME" in
+            /Network/* | /net/*)
+                ACCT_HOME_SKIP="a network home"
+                acct_row scope-skipped - - "the account's own folders and repositories: $ACCT_HOME_SKIP" -
+                return 0
+                ;;
+        esac
+    fi
     if [ ! -d "$HOME" ]; then return 0; fi
     real="$(CDPATH='' cd -P -- "$HOME" 2>/dev/null && pwd -P)" || real=""
     if [ "$real" = / ]; then
@@ -196,6 +206,21 @@ acct_repo_dir() {
     acct_config_rows . " local worktree " "$dir"
 }
 
+# ^ external a root process entering these folders raises privacy prompts or fails (#189 Q6); Library/Mobile Documents lies below Library
+ACCT_TCC_DIRS=(Desktop Documents Downloads Library Movies Music Pictures)
+
+# ^ invariant acct_tcc_scope sets DR_TCC_SKIP (lib/inspect/doctor_repos.sh:doctor_prune_args) and one scope-skipped row per existing folder; macOS only
+# shellcheck disable=SC2034 # DR_TCC_SKIP is read by lib/inspect/doctor_repos.sh:doctor_prune_args
+acct_tcc_scope() {
+    local d
+    DR_TCC_SKIP=()
+    if ! brew_is_macos; then return 0; fi
+    DR_TCC_SKIP=("${ACCT_TCC_DIRS[@]}")
+    for d in "${ACCT_TCC_DIRS[@]}"; do
+        if [ -d "$HOME/$d" ]; then acct_row scope-skipped - - "$HOME/$d (macOS privacy protection)" -; fi
+    done
+}
+
 # ^ invariant the repositories under HOME (doctor_discover, its depth and entry caps) with each linked worktree; a cap or read failure = incomplete
 # ^ security every git here runs through doctor_bound_git (timeout, no configured command; doctor_start pinned fsmonitor off)
 acct_repo_rows() {
@@ -211,6 +236,7 @@ acct_repo_rows() {
     TIMEOUT_BIN="" DR_TIMEOUT_OK=0 DR_LIMIT="$GSG_DOCTOR_TIMEOUT_DEFAULT"
     # shellcheck disable=SC2034 # read by lib/inspect/doctor_repos.sh:doctor_bound_git
     if install_find_bin timeout; then TIMEOUT_BIN="$REPLY" DR_TIMEOUT_OK=1; fi
+    acct_tcc_scope
     if ! doctor_resolve_roots 2>/dev/null || ! doctor_bound_git "" 2>/dev/null; then acct_row incomplete - - "the repository search could not start" -; return 0; fi
     if ! doctor_discover 2>/dev/null; then acct_row incomplete - - "the repository search hit a limit or a read failure" -; return 0; fi
     for tree in "${DR_UNREADABLE[@]}"; do acct_row unreadable - - "$tree" -; done

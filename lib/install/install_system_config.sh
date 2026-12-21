@@ -83,6 +83,40 @@ sys_cfg_meta_kept() {
     sys_cfg_meta "$1" && sys_cfg_meta_verdict "$2" "$REPLY"
 }
 
+# ^ invariant sys_cfg_owner_plan sets SYS_CFG_OWNER = uid:gid of an existing target, or the Homebrew owner and its folder's group; "" off macOS
+# ^ see lib/platform/brew_system.sh:brew_system_dirs; coreutils gnubin leads PATH on macOS => stat is GNU stat, as in sys_cfg_meta
+sys_cfg_owner_plan() {
+    local f="$SYS_TARGET" g
+    SYS_CFG_OWNER=""
+    if ! sys_is_darwin; then return 0; fi
+    if [ -e "$f" ]; then
+        SYS_CFG_OWNER="$(stat -c '%u:%g' -- "$f")" || { sys_say "cannot read the owner of $f"; return 1; }
+        return 0
+    fi
+    g="$(stat -c '%g' -- "${f%/*}")" || { sys_say "cannot read the group of ${f%/*}"; return 1; }
+    SYS_CFG_OWNER="$SYS_BREW_UID:$g"
+}
+
+# ^ invariant sys_cfg_chown FILE gives the live target back to SYS_CFG_OWNER (uid:gid, macOS only, #189 design §6); a copy or "" = no action; rc 1 = said
+# ^ why after every write, not once at the end; git's rename leaves a root-owned file => Homebrew's own git upgrade fails until fixed
+sys_cfg_chown() {
+    local bin=/usr/sbin/chown
+    if [ -z "${SYS_CFG_OWNER:-}" ] || [ "$1" != "$SYS_TARGET" ] || [ ! -e "$1" ]; then return 0; fi
+    # ^ external BSD chown reads a -- after the owner as a file (exit 1, #189 D5); an absolute FILE starts with / => never an option, no -- needed
+    case "$1" in
+        /*) ;;
+        *) sys_say "cannot give $1 back to $SYS_CFG_OWNER: not an absolute path"; return 1 ;;
+    esac
+    if sys_test_mode; then
+        sys_find_tool chown || { sys_say "chown: $REPLY"; return 1; }
+        bin="$REPLY"
+    elif ! sys_path_protected "$bin" exec; then
+        sys_say "$bin is not protected: $REPLY"
+        return 1
+    fi
+    "$bin" "$SYS_CFG_OWNER" "$1" || { sys_say "cannot give $1 back to $SYS_CFG_OWNER"; return 1; }
+}
+
 # ^ invariant sys_cfg_step FILE STEP OURS PREVIOUS; one git config call, the managed values checked before and after, metadata kept; rc 1 = said
 sys_cfg_step() {
     local f="$1" step="$2" ours="$3" prev="$4" before="" existed=0
@@ -109,6 +143,9 @@ sys_cfg_step() {
         sys_say "git config could not remove the empty section from $f"
         return 1
     fi
+    sys_cfg_chown "$f" || return 1
+    # ^ invariant meta text = mode:uid:gid:context; a planned owner replaces uid:gid => a root-owned file a killed run left is expected back as planned
+    if [ "$existed" -eq 1 ] && [ -n "${SYS_CFG_OWNER:-}" ] && [ "$f" = "$SYS_TARGET" ]; then before="${before%%:*}:$SYS_CFG_OWNER:${before#*:*:*:}"; fi
     sys_cfg_values "$f" || return 1
     if ! sys_cfg_is "${post[@]}"; then sys_say "foreign drift or Git did not write the step $step to $f as expected"; return 1; fi
     if [ "$existed" -eq 1 ] && ! sys_cfg_meta_kept "$f" "$before"; then
@@ -171,7 +208,7 @@ sys_rollback_pending() {
     local ours prev proposed ident step live_gen=""
     # ^ hazard SYS_ST_* of the pre-lock read => a run finished meanwhile is rolled back, its generation deleted (review R2-F9)
     sys_state_load || return 1
-    sys_record_read "$SYS_PENDING" "$SYS_PENDING_MAGIC" "${SYS_PENDING_KEYS[@]}" || { sys_say "the pending record cannot be used: $REPLY; nothing changed"; return 1; }
+    sys_pending_load || { sys_say "the pending record cannot be used: $REPLY; nothing changed"; return 1; }
     if [ "${SR[op]}" = uninstall ]; then sys_say "finish the pending uninstall first: run uninstall --system"; return 1; fi
     if [ "${SR[target]}" != "$SYS_TARGET" ]; then sys_say "the pending record names the system config ${SR[target]}, the selected git reads $SYS_TARGET"; return 1; fi
     ours="${SR[command]}" prev="${SR[previous_command]}" proposed="${SR[proposed]}" ident="${SR[target_identity]}"

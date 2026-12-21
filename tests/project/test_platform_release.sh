@@ -136,6 +136,21 @@ test_the_container_suite_job_checks_out_all_tags_and_the_workflow_runs_on_dispat
     assert_eq "$(awk '/^on:$/ { o = 1; next } /^[a-z]/ { o = 0 } o && /^  [a-z_]+:/' "$wf")" "  workflow_dispatch:" "the only trigger is workflow_dispatch"
 }
 
+# ^ invariant #189 O1; the real --system lifecycle on an arm64 Mac, as root, its logs uploaded even after a failure
+# ^ invariant one path; a branch dispatch enrols the LaunchDaemon from a sandbox release served on localhost (round 3), no tag ref needed
+test_the_macos_system_job_runs_the_e2e_as_root_on_arm64_and_uploads_its_logs() {
+    local wf="$GSG_PROJECT/.github/workflows/platforms.yml" job
+    job="$(awk '/^  macos-system:$/ { j = 1; print; next } /^  [a-z]/ { j = 0 } j' "$wf")"
+    assert_contains "$job" "    runs-on: macos-15" "an arm64 macOS runner"
+    assert_contains "$job" "    if: inputs.only != 'unit'" "skipped by the quick unit run"
+    assert_contains "$job" "sudo \"\$(brew --prefix)/bin/bash\" tests/platform/macos-system-e2e.sh --logs \"\$RUNNER_TEMP/logs\" 2>&1" "the e2e runs as root"
+    assert_not_contains "$job" "ref_type" "the same steps on a branch and a tag"
+    assert_contains "$job" "        if: always()" "the artifact is uploaded after a failure too"
+    run_cap env -i PATH="$TEST_BASE_PATH" bash "$GSG_PROJECT/tests/platform/macos-system-e2e.sh" --logs "$SANDBOX/mlogs"
+    assert_rc 2 "refused off macOS or without root"
+    if [ -e "$SANDBOX/mlogs" ]; then fail "a refused run made its log folder"; fi
+}
+
 # ^ hazard no ssh-keygen in the image => every test of test_signed_update.sh skips in the container, the v1.5.1 one too
 test_the_prepare_phase_installs_ssh_keygen_for_the_signed_release_tests() {
     local id

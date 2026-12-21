@@ -114,3 +114,9 @@ test_state::test_a_temp_folder_with_a_control_character_takes_the_announced_fall
 test_llm_run_process::test_a_wrapper_that_exits_early_leaves_no_child_behind | no process groups on Windows; a child left by a CLI wrapper that already exited is outside the launcher's process tree (docs/rarities.md)
 test_llm_run_process::test_a_failing_poll_sleep_stops_the_job_as_unavailable_local | no process groups on Windows; a stop within the job's first second misses processes forked after the tree walk (docs/rarities.md)
 test_release_key::test_without_a_timeout_binary_the_poll_ends_the_verifier_under_git_too | Windows install requires timeout (install_check_tools), so the poll never runs there; git exits 1 before the verifier on the windows-2025 CI image only
+test_system_macos_units::test_the_account_source_of_each_platform_lists_root | needs getent, a Linux tool; --system refuses on Windows (#190)
+test_system_macos_units::test_the_daemon_log_is_rotated_and_the_run_stamped_line_by_line | autoupdate_logged_child leaves the rotation to the Windows .cmd wrapper; the macOS daemon path never runs on Windows (--system refuses, #190)
+test_system_macos_units::test_the_directory_records_become_passwd_lines_with_nobody_mapped | the native jq.exe ends its lines with CRLF; the dscl reader runs on macOS only
+test_system_macos_units::test_the_macos_status_rows_name_the_owner_the_admin_group_and_apple_git | NTFS has no group-write bit for the admin-group row; --system refuses on Windows (#190)
+test_system_macos_units::test_the_owner_record_written_is_the_one_read_back_mode_600 | NTFS ignores chmod, so mode 600 cannot be checked
+test_system_macos_units::test_the_privilege_drop_prefix_of_each_platform | needs setpriv, a Linux tool; --system refuses on Windows (#190)

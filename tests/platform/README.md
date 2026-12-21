@@ -9,6 +9,10 @@ VM launchers that CI calls by path; `run.sh` does not run them ([platform-testin
 on a missing or unlistable folder (tested in `tests/project/test_platform_noexec.sh`).
 `release-fixture.sh` is sourced by `ubuntu.sh` and `mac-linux.sh`: it puts the `git archive` of the release tag the signed-update tests
 install into the container copy (tested in `tests/project/test_platform_release.sh`; rules in [platform-testing.md](../../docs/platform-testing.md)).
+`macos-system-e2e.sh` is the root E2E that the `macos-system` job of `platforms.yml` runs on a disposable arm64 Mac, never on a
+machine you keep. It uses the report and check helpers of `autoupdate-e2e-lib.sh` and the sandbox signing helpers of
+`tests/support/release_key.sh`
+([platform-testing.md#ci-on-real-platforms](../../docs/platform-testing.md#ci-on-real-platforms)).
 
 - **Covers:** `lib/platform/`.
 - **Helpers owned:** none for the tests. The launchers are not helpers of the tests.

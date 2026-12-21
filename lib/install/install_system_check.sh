@@ -10,6 +10,11 @@ esac
 # shellcheck source=lib/core/common.sh
 source "$SHARE/lib/core/common.sh" || { printf 'fail\t%s\t2\n' "$SHARE/lib/core/common.sh"; exit 1; }
 load_settings "$SHARE/settings" >/dev/null 2>&1 || { printf 'fail\t%s\t2\n' "$SHARE/settings"; exit 1; }
+# ^ coupled hooks/secret-scan; GNUBIN_DIR first, a bad one fails => the check runs the hook's tools (#189 D3, macOS 12 has no /usr/bin/sha256sum)
+if [ -n "${GNUBIN_DIR:-}" ]; then
+    if gnubin_dir_unusable; then printf 'fail\t%s\t2\n' "$SHARE/settings" && exit 1; fi
+    PATH="$GNUBIN_DIR:$PATH"
+fi
 bad=0
 for pair in "jq:${JQ_BIN:-}" "trufflehog:${TRUFFLEHOG_BIN:-}" "betterleaks:${BETTERLEAKS_BIN:-}" "setsid:${SETSID_BIN:-}" "timeout:${TIMEOUT_BIN:-}"; do
     label="${pair%%:*}" path="${pair#*:}"

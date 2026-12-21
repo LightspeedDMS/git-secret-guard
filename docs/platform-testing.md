@@ -463,10 +463,13 @@ and not part of `tests.yml`. It runs only by `workflow_dispatch`.
       original bytes back.
   - **The run:**
     1. clone the source root-owned from that origin;
-    2. `install --system --trust-homebrew-owner <owner> --auto-update`, then check the gitconfig owner is given back;
+    2. `install --system --trust-homebrew-owner <owner> --auto-update`, then check the gitconfig keeps its owner from before
+       install (the Homebrew owner for a new file; the arm64 image's file is root-owned, from its `sudo git lfs install --system`);
     3. two throwaway accounts: blocked commits, `status --system`, and `doctor --system --with-repos` (each account has a
        repository whose `commit-msg` event is off, and the audit must name it);
-    4. publish `v<x.y.z+1>` with a marker file, `launchctl kickstart`, and wait (bounded) until the job has run and exited 0;
+    4. publish `v<x.y.z+1>` with a marker file, `launchctl kickstart`, and wait (bounded) until the job has run and
+       `launchctl print` says `state = not running` (right after the kickstart it says `xpcproxy`, a job still being spawned), then
+       check it exited 0;
     5. `status --system` names the new generation, the update record says `updated`, and a hand `update --system` says
        current;
     6. `uninstall --system`.
@@ -479,7 +482,8 @@ and not part of `tests.yml`. It runs only by `workflow_dispatch`.
 
   The same script serves the manual root run on the Intel Mac (prefix `/usr/local`). It refuses an account that already exists and
   touches nothing else of the machine. Read the `macos-system` artifact: `launcher.log` (every PASS and FAIL line), `summary.txt`,
-  `facts.txt` (prefix, owner, origin, the CA file), `exit-codes.txt` and each step's output. The job fails on any FAIL. Pinned by
+  `facts.txt` (prefix, owner, the gitconfig's owner before install, origin, the CA file), `exit-codes.txt`, `ld-update.log` (the
+  LaunchDaemon's own log, copied before the uninstall removes it) and each step's output. The job fails on any FAIL. Pinned by
   `test_the_macos_system_job_runs_the_e2e_as_root_on_arm64_and_uploads_its_logs`.
 
 ### What had to change for the runner (and what did not)

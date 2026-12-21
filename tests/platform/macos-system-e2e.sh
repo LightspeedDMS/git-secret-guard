@@ -21,7 +21,7 @@ SERVER_POLLS=25
 EXCERPT_MAX=300
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
 CHECKOUT="${HERE%/tests/platform}"
-LOGS="" PREFIX="" OWNER="" CFG="" CFG_KEPT="" INSTALLED=0 INSTALL_TRIED=0 REPLY_TAKEN="" MADE=() SRC_MADE=0
+LOGS="" PREFIX="" OWNER="" CFG="" CFG_OWNER="" CFG_KEPT="" INSTALLED=0 INSTALL_TRIED=0 REPLY_TAKEN="" MADE=() SRC_MADE=0
 WORK="" SERVER_PID="" CA_FILE="" CA_KEPT="" ORIGIN="" V1="" V2="" OPT_REF=""
 
 say() { printf 'macos-system-e2e.sh: %s\n' "$1" >&2; }
@@ -250,8 +250,11 @@ prepare() {
     CFG="$PREFIX/etc/gitconfig"
     CFG_KEPT="$LOGS/gitconfig.before"
     if [ -e "$CFG" ]; then cp -p -- "$CFG" "$CFG_KEPT" || return 1; fi
+    # ^ external macos-15-arm64 runs sudo git lfs install --system => a root-owned config before install; design §6 keeps the earlier owner (#189 round 9 E2)
+    CFG_OWNER="$OWNER"
+    if [ -e "$CFG" ]; then CFG_OWNER="$(stat -f %Su "$CFG")" || return 1; fi
     ls -1 /Library/LaunchDaemons >"$LOGS/launchdaemons.before" || return 1
-    printf 'prefix %s\nowner %s\nconfig %s\ngit %s\n' "$PREFIX" "$OWNER" "$(cfg_state)" "$("$PREFIX/bin/git" --version)" >"$LOGS/facts.txt" &&
+    printf 'prefix %s\nowner %s\nconfig %s\nconfig-owner %s\ngit %s\n' "$PREFIX" "$OWNER" "$(cfg_state)" "$CFG_OWNER" "$("$PREFIX/bin/git" --version)" >"$LOGS/facts.txt" &&
         sandbox_repo && certs && serve && trust_ca || return 1
     printf 'origin %s\nreleases v%s then v%s\n' "$ORIGIN" "$V1" "$V2" >>"$LOGS/facts.txt"
     OPT_REF="$WORK/opt-ref" && touch -r /opt "$OPT_REF" || return 1
@@ -341,10 +344,12 @@ daemon() {
         if [ "$state" = running ] && [ ! -e "$LOGS/ld-running-ps.txt" ]; then
             /bin/ps -A -o pid,ppid,pgid,stat,command | awk 'NR == 1 || /git-secret-guard/' >"$LOGS/ld-running-ps.txt" 2>&1
         fi
-        if [[ $runs =~ ^[0-9]+$ ]] && [ "$runs" -gt "$before" ] && [ "$state" != running ]; then break; fi
+        # ^ external right after kickstart launchd says state = xpcproxy, runs = 1 (spawning, macOS 15) => only "not running" ends a run (#189 round 9 E1)
+        if [[ $runs =~ ^[0-9]+$ ]] && [ "$runs" -gt "$before" ] && [ "$state" = "not running" ]; then break; fi
         sleep 2
     done
     launchctl print "system/$LABEL" >"$LOGS/ld-after-kick.txt" 2>&1
+    cp -- "$SYS_VAR/update.log" "$LOGS/ld-update.log" 2>/dev/null || printf 'no %s\n' "$SYS_VAR/update.log" >"$LOGS/ld-update.log"
     check_eq "$(ld_field 'last exit code')" 0 "the LaunchDaemon run exited 0"
     check_ok "the update record says updated" grep -qx 'result=updated' "$SYS_VAR/update"
     run status-after cli status --system
@@ -379,7 +384,7 @@ main() {
     check_rc 0 "install --system --trust-homebrew-owner $OWNER --auto-update"
     if [ "$RC" -ne 0 ]; then return; fi
     INSTALLED=1
-    check_eq "$(stat -f %Su "$CFG" 2>/dev/null)" "$OWNER" "the Homebrew gitconfig is given back to $OWNER"
+    check_eq "$(stat -f %Su "$CFG" 2>/dev/null)" "$CFG_OWNER" "the Homebrew gitconfig keeps its owner from before install ($CFG_OWNER)"
     commits
     inspect
     accounts_view

@@ -386,10 +386,12 @@ test_the_macos_status_rows_name_the_owner_the_admin_group_and_apple_git() {
     assert_not_contains "$OUT" "admin group" "no group write, no row"
     local own='GSG_SYSTEM_TEST_ROOT="$1" HB="$2" TGT="$3" OWN="$4"; shift 4; sys_paths_init "$@" || exit 7
         SYS_BREW_PREFIX="$HB" SYS_BREW_NAME=alice SYS_BREW_UID="$OWN" SYS_BREW_ACK=record SYS_TARGET="$TGT" STATUS_SECTION="" STATUS_PROBLEMS=0 STATUS_WARNINGS=0
-        sys_status_mac_rows' cfg="$SANDBOX/cfg-owned"
+        sys_status_mac_rows' cfg="$SANDBOX/cfg-owned" other=501
+    # ^ hazard a CI Mac runner is uid 501 => the file owner = the Homebrew owner and no row (#189 round 9 E3)
+    if [ "$(id -u)" = 501 ]; then other=502; fi
     : >"$cfg" || return 1
-    status_bash "$own" "$SANDBOX/machine" "$hb" "$cfg" 501 "${SEAM_ARGS[@]}"
-    assert_contains "$OUT" "  WARNING  config owner: $cfg is owned by uid $(id -u), not the Homebrew owner (uid 501); Homebrew cannot update it: sudo chown 501 $cfg" \
+    status_bash "$own" "$SANDBOX/machine" "$hb" "$cfg" "$other" "${SEAM_ARGS[@]}"
+    assert_contains "$OUT" "  WARNING  config owner: $cfg is owned by uid $(id -u), not the Homebrew owner (uid $other); Homebrew cannot update it: sudo chown $other $cfg" \
         "a config the Homebrew owner does not own is named with the fix"
     status_bash "$own" "$SANDBOX/machine" "$hb" "$cfg" "$(id -u)" "${SEAM_ARGS[@]}"
     assert_not_contains "$OUT" "config owner" "the Homebrew owner's config, no row"

@@ -67,6 +67,8 @@ and shown as an info row, because members of `admin` can already use `sudo`.
 install gives the file back to its planned owner and group with `/usr/sbin/chown`. That is the file's earlier owner, or the
 Homebrew owner for a new file. `status --system` warns when the file is owned by someone else:
 `<target> is owned by uid U, not the Homebrew owner (uid N); Homebrew cannot update it: sudo chown N <target>`.
+A file root rewrote before the install (`sudo git lfs install --system` does, as GitHub's macOS images run it) is already
+root-owned. Install keeps that owner, and the warning shows the fix.
 
 ## The execution check
 

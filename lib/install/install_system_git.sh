@@ -19,10 +19,38 @@ sys_git_candidate() {
 }
 
 # ^ invariant sets SYS_GIT and GSG_GIT to the first passing candidate; rc 1 = none, each candidate named with its reason
+# ^ invariant sys_git_dirs sets SYS_GIT_DIRS = the folders a managed git comes from; macOS = the Homebrew bin alone (design §4)
+# ^ security /usr/bin/git on macOS is the xcrun shim => never run as root (the CLT install prompt), never a candidate
+sys_git_dirs() {
+    SYS_GIT_DIRS=("${SYS_TRUSTED_DIRS[@]}")
+    if sys_is_darwin; then SYS_GIT_DIRS=("$SYS_BREW_PREFIX/bin"); fi
+}
+
+# ^ invariant sys_apple_git_row sets SYS_APPLE_LEVEL (ok, info or WARNING) and REPLY = the text of the row labelled Apple Git; never runs the shim
+# shellcheck disable=SC2034 # SYS_APPLE_LEVEL is read by lib/inspect/system_status.sh:sys_status_mac_rows
+sys_apple_git_row() {
+    local root="" dir g ver cfg
+    if sys_test_mode; then root="$GSG_SYSTEM_TEST_ROOT"; fi
+    dir="$root/Library/Developer/CommandLineTools"
+    if [ -L "$root/var/db/xcode_select_link" ]; then dir="$("$SYS_READLINK" -- "$root/var/db/xcode_select_link" 2>/dev/null)" || dir=""; fi
+    g="$dir/usr/bin/git" SYS_APPLE_LEVEL=WARNING
+    if [ -z "$dir" ] || [ ! -e "$g" ]; then SYS_APPLE_LEVEL=info REPLY="not installed (only the /usr/bin/git shim)" && return 0; fi
+    if ! sys_path_protected "$g" exec; then REPLY="cannot be judged: $REPLY; its commits may not be scanned" && return 0; fi
+    if ! ver="$(install_git_version "$g")"; then REPLY="$g does not report a version; its commits may not be scanned" && return 0; fi
+    if ! install_git_is_new_enough "$g"; then
+        REPLY="$ver (/usr/bin/git, Xcode and tools that call it) ignores config hooks: its commits are not scanned; use $SYS_BREW_PREFIX/bin/git"
+        return 0
+    fi
+    cfg="$(GIT_CONFIG_GLOBAL=/dev/null "$g" var GIT_CONFIG_SYSTEM 2>/dev/null)" || cfg="?"
+    if [ "$cfg" = "$SYS_TARGET" ]; then SYS_APPLE_LEVEL=ok REPLY="$ver: scanned through the same system config" && return 0; fi
+    REPLY="$ver reads $cfg, which this install does not manage"
+}
+
 sys_git_select() {
     local d c real seen=" " why=""
     SYS_GIT=""
-    for d in "${SYS_TRUSTED_DIRS[@]}"; do
+    sys_git_dirs
+    for d in "${SYS_GIT_DIRS[@]}"; do
         c="$d/git"
         if [ ! -e "$c" ]; then continue; fi
         real="$c"
@@ -41,6 +69,7 @@ sys_git_select() {
     done
     if [ -z "$SYS_GIT" ]; then
         sys_say "no trusted git $GSG_MIN_GIT_MAJOR.$GSG_MIN_GIT_MINOR or newer: ${why#; }${why:+; }searched ${SYS_TRUSTED_DIRS[*]}"
+        if sys_is_darwin; then sys_say "Homebrew Git is needed at $SYS_BREW_PREFIX/bin/git; as $SYS_BREW_NAME: brew upgrade git; nothing changed"; fi
         return 1
     fi
     # shellcheck disable=SC2034 # read by lib/install/install_release_key.sh and lib/install/hookspath.sh:hp_records

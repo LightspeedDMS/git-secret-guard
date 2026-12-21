@@ -18,7 +18,7 @@ SYS_DONE="git-secret-guard: installed generation "
 SYS_STOP_PLANNED="git-secret-guard: TEST OVERRIDE: stopped after phase planned"
 
 # ^ invariant skips the test off Linux; called first by a test driving a Linux-only primitive (GNU ls at /usr/bin/ls) without sys_begin
-sys_require_linux() { [ "$TEST_OS" = Linux ] || skip_test "--system is Linux only (#189, #190)"; }
+sys_require_linux() { [ "$TEST_OS" = Linux ] || skip_test "the --system sandbox needs Linux paths and GNU ls (macOS: test_system_macos_units)"; }
 
 # ^ invariant sys_begin [BASE] sets SYS_SRC, SYS_ROOT, SYS_TARGET, SYS_BIN, SYS_GITBIN, SYS_OPT, SYS_VAR and SYS_ENV below BASE (SANDBOX); skips off Linux
 # ^ security the tool fixtures of lifecycle.sh (binary column on) come with every run => no system run downloads from the network

@@ -17,7 +17,7 @@ as false from the global config and the repositories doctor knows (reusing docto
 `<state dir>/reenabled`, and holds its reader for `status` and `doctor` and `uninstall_reenable_record`
 ([install.md](../../docs/install.md#what-install-does), Re-enable).
 
-The machine-wide install of #87 (`install --system`, Linux, as root): `install_system_paths.sh` (the machine paths and the
+The machine-wide install of #87 (`install --system`, Linux and, since #189, macOS with Homebrew Git, as root): `install_system_paths.sh` (the machine paths and the
 non-root test seam, the protected-path check by `ls -ln` with links resolved, the whole source tree check, the trusted folders and
 the tool lookup in them, `sys_close_fds` closing every descriptor above 2 before the audit workers and the `nobody` check),
 `install_system_start.sh` (`system_start_verify`, run by the clean start of `bin/git-secret-guard`: platform,

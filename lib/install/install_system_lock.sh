@@ -28,11 +28,61 @@ SYS_SEAM_ORIGIN_RE='^file:///[A-Za-z0-9._/~-]+$'
 # ^ external /proc/PID/stat has 52 fields (proc(5)); a field index above this is refused
 SYS_PROC_STAT_MAX_FIELD=60
 
+SYS_PS=/bin/ps
+SYS_MONTHS=" Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec "
+SYS_LSTART_RE='^[A-Z][a-z]{2} +([A-Z][a-z]{2}) +([0-9]{1,2}) +([0-9]{2}):([0-9]{2}):([0-9]{2}) +([0-9]{4})$'
+# ^ invariant sys_civil_epoch Y M D HH MM SS (decimal numbers, a checked date) sets REPLY = its UTC Unix time; days from civil
+# ^ why bash arithmetic, not date -d; one program less to judge, and the same on both platforms
+sys_civil_epoch() {
+    local y="$1" m="$2" era yoe doy
+    if [ "$m" -le 2 ]; then y=$((y - 1)); fi
+    era=$((y / 400)) yoe=$((y % 400))
+    if [ "$m" -gt 2 ]; then doy=$(((153 * (m - 3) + 2) / 5 + $3 - 1)); else doy=$(((153 * (m + 9) + 2) / 5 + $3 - 1)); fi
+    REPLY=$(((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) * 86400 + $4 * 3600 + $5 * 60 + $6))
+}
+
+# ^ invariant sys_lstart_epoch TEXT sets REPLY = the UTC epoch of a ps lstart text ("Fri Dec 18 10:00:00 2026"); rc 1 = any other text
+sys_lstart_epoch() {
+    local mon pre y m d hh mm ss
+    gsg_re "$1" "$SYS_LSTART_RE" SYS_LSTART_RE || return 1
+    mon="${BASH_REMATCH[1]}" d=$((10#${BASH_REMATCH[2]})) hh=$((10#${BASH_REMATCH[3]})) mm=$((10#${BASH_REMATCH[4]}))
+    ss=$((10#${BASH_REMATCH[5]})) y=$((10#${BASH_REMATCH[6]}))
+    pre="${SYS_MONTHS%% "$mon" *}"
+    if [ "$pre" = "$SYS_MONTHS" ]; then return 1; fi
+    m=$((${#pre} / 4 + 1))
+    if [ "$d" -lt 1 ] || [ "$d" -gt 31 ] || [ "$hh" -gt 23 ] || [ "$mm" -gt 59 ] || [ "$ss" -gt 60 ]; then return 1; fi
+    sys_civil_epoch "$y" "$m" "$d" "$hh" "$mm" "$ss"
+}
+
+# ^ invariant sys_proc_ps PID sets SYS_PS_PPID and REPLY = the start epoch of PID from one /bin/ps read; rc 1 = no such process or an unjudged ps
+# ^ external macOS ps prints lstart in TZ to the second (no /proc) => a pid reused within one second keeps its identity (rarities)
+sys_proc_ps() {
+    local line
+    [[ $1 =~ ^[0-9]{1,10}$ ]] || return 1
+    sys_path_protected "$SYS_PS" exec || return 1
+    line="$(TZ=UTC0 LC_ALL=C "$SYS_PS" -o ppid=,lstart= -p "$1" 2>/dev/null)" || return 1
+    [[ $line =~ ^\ *([0-9]+)\ +(.*[^ ])\ *$ ]] || return 1
+    SYS_PS_PPID="${BASH_REMATCH[1]}"
+    sys_lstart_epoch "${BASH_REMATCH[2]}"
+}
+
+# ^ invariant sys_proc_alive PID; rc 0 = the process exists
+sys_proc_alive() {
+    if sys_is_darwin; then sys_proc_ps "$1" >/dev/null; return; fi
+    [ -e "/proc/$1" ]
+}
+
 # ^ invariant sys_proc_stat PID N sets REPLY = the Nth field after the comm of /proc/PID/stat (1 = ppid, 19 = start time); rc 1 = none or not a number
-# ^ external the comm field may hold spaces and parentheses => the fields are read after the last ")"
+# ^ external the comm field may hold spaces and parentheses => the fields are read after the last ")"; macOS reads fields 1 and 19 from ps
 sys_proc_stat() {
     local stat="" rest i
     if [[ ! $2 =~ ^[0-9]{1,2}$ ]] || [ "$2" -lt 1 ] || [ "$2" -gt "$SYS_PROC_STAT_MAX_FIELD" ]; then return 1; fi
+    if sys_is_darwin; then
+        case "$2" in 1 | 19) ;; *) return 1 ;; esac
+        sys_proc_ps "$1" || return 1
+        if [ "$2" = 1 ]; then REPLY="$SYS_PS_PPID"; fi
+        return 0
+    fi
     { IFS= read -r stat <"/proc/$1/stat"; } 2>/dev/null || return 1
     rest="${stat##*) }"
     for ((i = 0; i < $2; i++)); do
@@ -129,6 +179,7 @@ sys_record_value_ok() {
         result) [[ " current updated skipped failed " == *" $v "* ]] && [ -n "$v" ] ;;
         reason) [ -z "$v" ] || [[ $SYS_UPDATE_REASONS == *" $v "* ]] ;;
         pending_seen) gsg_re "$v" '^[0-9]{1,9}$' SYS_COUNT_RE ;;
+        cfg_owner) gsg_re "$v" '^[0-9]{1,10}:[0-9]{1,10}$' SYS_OWNER_RE ;;
         op) [ "$v" = install ] || [ "$v" = uninstall ] ;;
         phases)
             for w in $v; do [[ $SYS_PHASES == *" $w "* ]] || return 1; done
@@ -174,9 +225,20 @@ sys_record_write() {
 
 # ^ invariant writes the pending record from the SYS_PEND_* globals
 sys_pending_save() {
+    local -a extra=()
+    if sys_is_darwin; then extra=("cfg_owner=$SYS_CFG_OWNER"); fi
     sys_record_write "$SYS_PENDING" "$SYS_PENDING_MAGIC" "op=$SYS_PEND_OP" "target=$SYS_TARGET" "target_existed=$SYS_PEND_EXISTED" \
         "target_identity=$SYS_PEND_IDENTITY" "previous=$SYS_PEND_PREVIOUS" "proposed=$SYS_PEND_PROPOSED" "command=$SYS_PEND_COMMAND" \
-        "previous_command=$SYS_PEND_PREVIOUS_COMMAND" "phases=$SYS_PEND_PHASES"
+        "previous_command=$SYS_PEND_PREVIOUS_COMMAND" "phases=$SYS_PEND_PHASES" "${extra[@]}"
+}
+
+# ^ invariant sys_pending_load reads the pending record into SR; macOS adds cfg_owner and sets SYS_CFG_OWNER from it (#189 design §6); rc 1 = REPLY says why
+sys_pending_load() {
+    local -a keys=("${SYS_PENDING_KEYS[@]}")
+    SYS_CFG_OWNER=""
+    if sys_is_darwin; then keys+=(cfg_owner); fi
+    sys_record_read "$SYS_PENDING" "$SYS_PENDING_MAGIC" "${keys[@]}" || return 1
+    if sys_is_darwin; then SYS_CFG_OWNER="${SR[cfg_owner]}"; fi
 }
 
 # ^ order the phase is recorded after its change and before the next one; the seam's injected stop comes right after the record
@@ -225,7 +287,7 @@ sys_stage_prune() {
     fi
     # ^ invariant a handover aside of a dead child (lib/install/install_system_update.sh:sys_update_letin) goes; a live child's stays
     for d in "$SYS_LOCK".handover.*; do
-        if [ ! -L "$d" ] || ! gsg_re "${d##*.handover.}" '^[0-9]{1,9}$' SYS_HANDOVER_RE || [ -e "/proc/${d##*.handover.}" ]; then continue; fi
+        if [ ! -L "$d" ] || ! gsg_re "${d##*.handover.}" '^[0-9]{1,9}$' SYS_HANDOVER_RE || sys_proc_alive "${d##*.handover.}"; then continue; fi
         if rm -f -- "$d"; then
             printf '%s: removed the leftover lock handover %s\n' "$GSG_NAME" "$d"
         else

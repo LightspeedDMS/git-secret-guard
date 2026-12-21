@@ -80,25 +80,25 @@ sys_passwd_read() {
     done
 }
 
-# ^ security the worker runs as the account; setpriv drops to its uid, gid and groups, no capability, no_new_privs; env -i, no PAM, no login shell
+# ^ security the worker runs as the account (sys_drop_cmd); Linux setpriv = no capability, no_new_privs; macOS sudo -n; env -i, no login shell
 # ^ invariant sys_audit_launch I starts the worker of account I in the background (SYS_AUDIT_PIDS[I]); rc 1 sets REPLY = why it did not start
 # ^ invariant under the seam the worker runs as the caller without setpriv (design §7.5); its seam variables pass, nothing else does
 sys_audit_launch() {
-    local i="$1" line gids
-    local -a pre=() seam=() repos=()
+    local i="$1" line gids=""
+    local -a seam=() repos=()
     if [ "$SYS_AUDIT_REPOS" -eq 1 ]; then repos=(--with-repos); fi
     if sys_test_mode; then
         seam=("GSG_SYSTEM_TEST_ROOT=$GSG_SYSTEM_TEST_ROOT" "TMPDIR=${TMPDIR:-/tmp}")
         if [ -n "${GIT_CONFIG_SYSTEM:-}" ]; then seam+=("GIT_CONFIG_SYSTEM=$GIT_CONFIG_SYSTEM"); fi
-    else
+    elif ! sys_is_darwin; then
         line="$("$SYS_AUDIT_TIMEOUT" "$SYS_AUDIT_ID_SECONDS" "$SYS_AUDIT_ID" -G -- "${SYS_ACCT_NAME[i]}" 2>/dev/null)" ||
             { REPLY="the groups of the account cannot be read" && return 1; }
         gids="${line// /,}"
         if [[ ! $gids =~ ^[0-9]{1,10}(,[0-9]{1,10})*$ ]]; then REPLY="the groups of the account cannot be read" && return 1; fi
-        pre=("$SYS_AUDIT_SETPRIV" "--reuid=${SYS_ACCT_UID[i]}" "--regid=${SYS_ACCT_GID[i]}" "--groups=$gids" --inh-caps=-all --bounding-set=-all --no-new-privs --)
     fi
+    sys_drop_cmd "$SYS_EXEC_SETSID" "$SYS_AUDIT_TIMEOUT" "$SYS_AUDIT_SECONDS" "${SYS_ACCT_UID[i]}" "${SYS_ACCT_GID[i]}" "$gids" || return 1
     # ^ security F1 of review E, G1 of E2; fds > 2 closed before setsid => no root descriptor, no controlling terminal; no fork => PIDS = the worker
-    (cd / && sys_close_fds && exec "$SYS_EXEC_SETSID" "$SYS_AUDIT_TIMEOUT" -k 5 "$SYS_AUDIT_SECONDS" "${pre[@]}" "$SYS_EXEC_ENV" -i "HOME=${SYS_ACCT_HOME[i]}" "PATH=$PATH" LC_ALL=C "${seam[@]}" \
+    (cd / && sys_close_fds && exec "${SYS_DROP[@]}" "$SYS_EXEC_ENV" -i "HOME=${SYS_ACCT_HOME[i]}" "PATH=$PATH" LC_ALL=C "${seam[@]}" \
         "$SYS_BASH" --norc --noprofile "$SYS_AUDIT_CLI" doctor --account-report --frame "${repos[@]}" </dev/null >"$SYS_AUDIT_WORK/acct.$i" 2>/dev/null) &
     SYS_AUDIT_PIDS[i]=$!
 }
@@ -146,7 +146,8 @@ sys_audit_accounts() {
 sys_audit_baseline() {
     local d g real seen=" " out probe class rest pre msg cmd lvl
     SYS_BASE_ROWS=() SYS_BASE_RESULT=0
-    for d in "${SYS_TRUSTED_DIRS[@]}"; do
+    sys_git_dirs
+    for d in "${SYS_GIT_DIRS[@]}"; do
         g="$d/git"
         if [ ! -f "$g" ] || [ ! -x "$g" ]; then continue; fi
         real="$(CDPATH='' cd -P -- "$d" 2>/dev/null && pwd -P)" || real="$d"
@@ -216,7 +217,7 @@ sys_audit_print() {
 sys_audit_tools() {
     local t bad=0
     local -a want=(timeout env setsid sha256sum readlink sleep)
-    if ! sys_test_mode; then want+=(setpriv id getent); fi
+    if ! sys_test_mode && ! sys_is_darwin; then want+=(setpriv id getent); fi
     for t in "${want[@]}"; do
         if ! sys_find_tool "$t"; then sys_say "$t was not found as a protected program in ${SYS_TRUSTED_DIRS[*]}" && bad=1 && continue; fi
         # shellcheck disable=SC2034 # read by lib/install/install_system_lock.sh and lib/install/install_system_gen.sh:sys_gen_exec_check
@@ -227,7 +228,6 @@ sys_audit_tools() {
             sha256sum) SYS_AUDIT_SHA="$REPLY" ;;
             readlink) SYS_LOCK_READLINK="$REPLY" ;;
             sleep) SYS_LOCK_SLEEP="$REPLY" ;;
-            setpriv) SYS_AUDIT_SETPRIV="$REPLY" ;;
             id) SYS_AUDIT_ID="$REPLY" ;;
             getent) SYS_AUDIT_GETENT="$REPLY" ;;
         esac
@@ -298,6 +298,12 @@ sys_audit_target_ids() {
 # ^ invariant REPLY = the passwd lines to read; the seam's etc/passwd, else getent passwd (LDAP and SSSD accounts too) bounded by timeout
 sys_audit_passwd_source() {
     if sys_test_mode; then REPLY="$GSG_SYSTEM_TEST_ROOT/etc/passwd" && return 0; fi
+    if sys_is_darwin; then
+        sys_passwd_text || return 1
+        printf '%s\n' "$REPLY" >"$SYS_AUDIT_WORK/passwd" || return 1
+        REPLY="$SYS_AUDIT_WORK/passwd"
+        return 0
+    fi
     REPLY="$SYS_AUDIT_WORK/passwd"
     "$SYS_AUDIT_TIMEOUT" "$SYS_GETENT_SECONDS" "$SYS_AUDIT_GETENT" passwd >"$REPLY" 2>/dev/null
 }
@@ -337,6 +343,13 @@ system_audit_run() {
     if [ "$inc" -gt 0 ] || [ "$SYS_ACCT_CAPPED" -eq 1 ] || [ "$SYS_ACCT_BAD" -gt 0 ]; then rc=2; fi
     if [ "$SYS_ACCT_CAPPED" -eq 1 ]; then printf 'incomplete: more than %s accounts; the rest were not audited\n' "$SYS_AUDIT_MAX_ACCOUNTS"; fi
     if [ "$SYS_ACCT_BAD" -gt 0 ]; then printf 'incomplete: %s passwd lines could not be read as an account\n' "$SYS_ACCT_BAD"; fi
+    if sys_is_darwin && ! sys_test_mode; then
+        sys_dscl_extra_nodes "$SYS_AUDIT_TIMEOUT"
+        case "$?" in
+            0) printf 'incomplete: accounts from directory services (%s) are not audited\n' "$REPLY" && rc=2 ;;
+            2) printf 'incomplete: the directory search policy cannot be read\n' && rc=2 ;;
+        esac
+    fi
     word=complete
     if [ "$rc" -eq 1 ]; then word=gap; elif [ "$rc" -eq 2 ]; then word=incomplete; fi
     printf -v now '%(%s)T' -1
@@ -357,11 +370,17 @@ sys_time_text() {
 
 # ^ invariant sys_snapshot_unknown WHEN SEEN; a WARNING row per account of the local passwd file whose "uid:name" is not in SEEN
 # ^ why the local passwd file, not getent; status runs no account lookup, an LDAP account missing here is listed by doctor --system
+# ^ why macOS reads the local directory node (sys_passwd_text), not /etc/passwd; the macOS file lists no account a person uses (#189)
 sys_snapshot_unknown() {
     local when="$1" seen="$2" root="" i name
     local -x LC_ALL=C
-    if sys_test_mode; then root="$GSG_SYSTEM_TEST_ROOT"; fi
-    sys_passwd_read "$root/etc/passwd" || return 0
+    if sys_is_darwin; then
+        sys_passwd_text || return 0
+        sys_passwd_read <(printf '%s\n' "$REPLY") || return 0
+    else
+        if sys_test_mode; then root="$GSG_SYSTEM_TEST_ROOT"; fi
+        sys_passwd_read "$root/etc/passwd" || return 0
+    fi
     for i in "${!SYS_ACCT_NAME[@]}"; do
         name="${SYS_ACCT_NAME[i]//[^[:print:]]/?}"
         if [[ $seen == *" ${SYS_ACCT_UID[i]}:$name "* ]]; then continue; fi

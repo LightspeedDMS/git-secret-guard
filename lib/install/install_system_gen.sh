@@ -111,10 +111,14 @@ sys_tools_stage() {
 }
 
 # ^ invariant sys_gen_write_settings ID FILE; the unchanged install_write_settings with the generation's libexec and the judged tools
+# ^ invariant GNUBIN_DIR = sys_gnubin_dir (macOS, #189 item R) => the hook and the generation check find sha256sum under a GUI PATH
 # shellcheck disable=SC2030,SC2034 # the subshell scopes the globals install_write_settings reads
 sys_gen_write_settings() {
+    local gnubin
+    sys_gnubin_dir || { sys_say "the coreutils folder for the hook is not protected: $REPLY"; return 1; }
+    gnubin="$REPLY"
     (
-        GSG_BIN_DIR="$SYS_RELEASES/$1/libexec" INSTALL_JQ_WRAPPER="" INSTALL_TASKKILL_BIN="" INSTALL_BASH_BIN="$SYS_BASH" INSTALL_GNUBIN_DIR="" INSTALL_TIMER_BIN=""
+        GSG_BIN_DIR="$SYS_RELEASES/$1/libexec" INSTALL_JQ_WRAPPER="" INSTALL_TASKKILL_BIN="" INSTALL_BASH_BIN="$SYS_BASH" INSTALL_GNUBIN_DIR="$gnubin" INSTALL_TIMER_BIN=""
         unset GIT_CONFIG_GLOBAL
         install_write_settings "$2"
     )
@@ -170,6 +174,11 @@ sys_gen_build() {
 # ^ invariant sets SYS_CHECK_UID and SYS_CHECK_GID = nobody from the passwd database, else 65534 (the documented fallback)
 sys_nobody() {
     local line uid gid
+    if sys_is_darwin; then
+        SYS_CHECK_UID="$DSCL_NOBODY_ID" SYS_CHECK_GID="$DSCL_NOBODY_ID"
+        if sys_dscl_ids "$INSTALL_TIMEOUT_BIN" nobody && [ "${REPLY%% *}" != 0 ]; then SYS_CHECK_UID="${REPLY%% *}" SYS_CHECK_GID="${REPLY#* }"; fi
+        return 0
+    fi
     SYS_CHECK_UID="$SYS_NOBODY_ID" SYS_CHECK_GID="$SYS_NOBODY_ID"
     sys_find_tool getent || return 0
     # ^ invariant REPLY = the protected getent path sys_find_tool just set; timeout bounds a slow passwd source (review R4)
@@ -183,6 +192,7 @@ sys_nobody() {
 sys_exec_cause() {
     local gen="$1" best="" opts="" line rest mp f i
     local -a lines=()
+    if sys_is_darwin; then sys_say "blocked: an ordinary account could not run the generation (a noexec volume or a security product)"; return 0; fi
     mapfile -t -n "$SYS_MAX_MOUNTS" lines </proc/self/mountinfo 2>/dev/null || lines=()
     for line in "${lines[@]}"; do
         rest="$line"
@@ -208,26 +218,32 @@ sys_exec_cause() {
 # ^ invariant sys_gen_exec_check ID runs lib/install/install_system_check.sh of the generation as an ordinary account (under the seam the current user)
 # ^ security setpriv drops every capability and group and sets no_new_privs; no PAM session, no login shell
 sys_gen_exec_check() {
-    local id="$1" share="$SYS_RELEASES/$1/share" out="$GSG_STAGE/exec-check.out" rc=0 line named=0
-    local -a pre=() lines=()
-    if ! sys_test_mode; then
-        sys_nobody
-        sys_find_tool setpriv || { sys_say "setpriv: $REPLY"; return 1; }
-        pre=("$REPLY" --reuid="$SYS_CHECK_UID" --regid="$SYS_CHECK_GID" --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs --)
-    fi
+    local id="$1" share="$SYS_RELEASES/$1/share" out="$GSG_STAGE/exec-check.out" rc=0 line named=0 prog=0
+    local rule="$SYS_RELEASES/$1/share/lib/scan/betterleaks-rule.toml"
+    local -a lines=()
+    sys_test_mode || sys_nobody
+    sys_drop_cmd "$SYS_EXEC_SETSID" "$INSTALL_TIMEOUT_BIN" "$SYS_CHECK_SECONDS" "${SYS_CHECK_UID:-}" "${SYS_CHECK_GID:-}" "" || { sys_say "$REPLY"; return 1; }
     # ^ security G2 of review E2, #196; sys_close_fds before setsid => no root descriptor, no controlling terminal of root; a failed close fails the check
-    (cd / && sys_close_fds && exec "$SYS_EXEC_SETSID" "$INSTALL_TIMEOUT_BIN" -k 5 "$SYS_CHECK_SECONDS" "${pre[@]}" "$SYS_EXEC_ENV" -i PATH=/usr/bin:/bin HOME=/ LC_ALL=C \
+    (cd / && sys_close_fds && exec "${SYS_DROP[@]}" "$SYS_EXEC_ENV" -i PATH=/usr/bin:/bin HOME=/ LC_ALL=C \
         "$SYS_BASH" --norc --noprofile "$share/lib/install/install_system_check.sh" "$share") </dev/null >"$out" 2>/dev/null || rc=$?
     mapfile -t -n "$((SYS_CHECK_MAX_LINES + 1))" lines <"$out" || lines=()
     if [ "$rc" -eq 0 ] && [ "${#lines[@]}" -eq 1 ] && [ "${lines[0]}" = ok ]; then return 0; fi
+    # ^ invariant only a program or an unnamed failure gets sys_exec_cause; a hash or settings failure is no exec block (#189 D3 printed a wrong cause)
     for line in "${lines[@]:0:SYS_CHECK_MAX_LINES}"; do
         if gsg_re "$line" "$SYS_CHECK_FAIL_RE" SYS_CHECK_FAIL_RE; then
-            sys_say "generation $id does not run as an ordinary account: ${BASH_REMATCH[1]} (status ${BASH_REMATCH[2]})"
             named=1
+            if [ "${BASH_REMATCH[1]}" = "$rule" ]; then
+                sys_say "generation $id: an ordinary account cannot hash its rule file $rule (status ${BASH_REMATCH[2]}); GNUBIN_DIR of its settings names no working sha256sum"
+            elif [ "${BASH_REMATCH[1]}" = "$share/settings" ]; then
+                sys_say "generation $id: an ordinary account cannot load its settings $share/settings or their GNUBIN_DIR (status ${BASH_REMATCH[2]})"
+            else
+                sys_say "generation $id does not run as an ordinary account: ${BASH_REMATCH[1]} (status ${BASH_REMATCH[2]})"
+                prog=1
+            fi
         fi
     done
-    if [ "$named" -eq 0 ]; then sys_say "the execution check of generation $id failed (status $rc)"; fi
-    sys_exec_cause "$SYS_RELEASES/$id"
+    if [ "$named" -eq 0 ]; then sys_say "the execution check of generation $id failed (status $rc)" && prog=1; fi
+    if [ "$prog" -eq 1 ]; then sys_exec_cause "$SYS_RELEASES/$id"; fi
     return 1
 }
 

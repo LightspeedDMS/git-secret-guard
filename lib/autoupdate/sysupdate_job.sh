@@ -21,19 +21,27 @@ SYS_JOB_SYSTEMCTL="" SYS_JOB_SHA256="" SYS_JOB_TIMEOUT="" SYS_JOB_PAUSED=0 SYS_U
 SYS_JOB_PATHS=() SYS_JOB_TEXTS=() SYS_JOB_SHAS=()
 SYS_JOB_MODES=(755 644 644)
 
-# ^ invariant rc 0 sets SYS_JOB_SYSTEMCTL, SYS_JOB_SHA256 and SYS_JOB_TIMEOUT to protected programs of the trusted folders; rc 1 = each missing one said
-sys_job_tools() {
+# ^ invariant sys_job_find_tools MANAGER sets SYS_JOB_SYSTEMCTL (MANAGER), SYS_JOB_SHA256, SYS_JOB_TIMEOUT to protected programs; rc 1 = each missing one said
+sys_job_find_tools() {
     local t bad=0
-    for t in systemctl sha256sum timeout; do
+    for t in "$1" sha256sum timeout; do
         if ! sys_find_tool "$t"; then sys_say "$t was not found as a protected program in ${SYS_TRUSTED_DIRS[*]}; nothing changed"; bad=1; continue; fi
         case "$t" in
-            systemctl) SYS_JOB_SYSTEMCTL="$REPLY" ;;
+            "$1") SYS_JOB_SYSTEMCTL="$REPLY" ;;
             sha256sum) SYS_JOB_SHA256="$REPLY" ;;
             timeout) SYS_JOB_TIMEOUT="$REPLY" ;;
         esac
     done
-    SYS_JOB_PATHS=("$SYS_OPT/update-action" "$SYS_UNIT_DIR/$SYS_JOB_SERVICE" "$SYS_UNIT_DIR/$SYS_JOB_TIMER")
     return "$bad"
+}
+
+# ^ invariant sys_job_tools sets the tools and SYS_JOB_PATHS (action, service, timer); macOS = lib/autoupdate/sysupdate_launchd.sh (#189)
+sys_job_tools() {
+    local rc=0
+    if sys_is_darwin; then sys_ld_tools; return; fi
+    sys_job_find_tools systemctl || rc=1
+    SYS_JOB_PATHS=("$SYS_OPT/update-action" "$SYS_UNIT_DIR/$SYS_JOB_SERVICE" "$SYS_UNIT_DIR/$SYS_JOB_TIMER")
+    return "$rc"
 }
 
 # ^ invariant every systemctl call is bounded; --foreground keeps Ctrl-C reaching it, as install_manager_reachable does
@@ -43,6 +51,7 @@ sys_job_call() {
 
 # ^ invariant rc 0 = the system manager answered a read-only query within SYS_JOB_PROBE_SECONDS (design §3.7); rc 1 = refused, said
 sys_manager_reachable() {
+    if sys_is_darwin; then sys_ld_reachable; return; fi
     local rc=0 why
     "$SYS_JOB_TIMEOUT" --foreground -k "$SYS_JOB_KILL_SECONDS" "$SYS_JOB_PROBE_SECONDS" "$SYS_JOB_SYSTEMCTL" show --property=Version >/dev/null 2>&1 || rc=$?
     if [ "$rc" -eq 0 ]; then return 0; fi
@@ -70,6 +79,7 @@ sys_job_sha_file() {
 # ^ invariant sys_job_texts DIR sets SYS_JOB_TEXTS and SYS_JOB_SHAS (action, service, timer) from SYS_BASH, the machine paths and DIR, the config folder
 # ^ invariant the action = bash builtins only; reads at most SYS_RECORD_MAX_LINES lines of the state, magic first, execs the active generation's CLI from /
 sys_job_texts() {
+    if sys_is_darwin; then sys_ld_texts; return; fi
     local dir="$1" p i
     local -a action
     for p in "$SYS_BASH" "$SYS_OPT" "$SYS_VAR" "$SYS_RELEASES" "$dir"; do
@@ -113,10 +123,17 @@ sys_job_texts() {
 # ^ invariant sys_job_file_owned I MODE; rc 0 = file I absent, or our marker with the recorded hash (or, MODE write, exactly its text); rc 1 sets REPLY
 sys_job_file_owned() {
     local p="${SYS_JOB_PATHS[$1]}" first=""
+    if sys_is_darwin && [ "$1" -gt 0 ]; then sys_ld_plist_owned "$@"; return; fi
     if [ ! -e "$p" ] && [ ! -L "$p" ]; then return 0; fi
     if [ -L "$p" ] || [ ! -f "$p" ]; then REPLY="$p exists and was not written by git-secret-guard (not a regular file)"; return 1; fi
     { IFS= read -r first <"$p"; } 2>/dev/null || first=""
     if [ "$first" != "$SYS_JOB_MARKER" ]; then REPLY="$p exists and was not written by git-secret-guard"; return 1; fi
+    sys_job_hash_owned "$1" "$2"
+}
+
+# ^ invariant sys_job_hash_owned I MODE; rc 0 = file I has the recorded hash, or (MODE write) exactly its text's; rc 1 sets REPLY
+sys_job_hash_owned() {
+    local p="${SYS_JOB_PATHS[$1]}"
     if ! sys_job_sha_file "$p"; then REPLY="cannot read $p"; return 1; fi
     if [ "$REPLY" = "${SYS_AU_SHAS[$1]:-}" ]; then return 0; fi
     if [ "$2" = write ] && [ "$REPLY" = "${SYS_JOB_SHAS[$1]:-}" ]; then return 0; fi
@@ -149,6 +166,7 @@ sys_job_show() {
 # ^ invariant sys_job_owned MODE; rc 0 = action and units absent or ours, no drop-in folder, each unit loaded from our file or not at all; rc 1 sets REPLY
 # ^ security a drop-in anywhere (DropInPaths) or a unit of the same name elsewhere changes what root runs => refused, never guessed
 sys_job_owned() {
+    if sys_is_darwin; then sys_ld_owned "$@"; return; fi
     local i u
     for i in 0 1 2; do sys_job_file_owned "$i" "$1" || return 1; done
     for u in "$SYS_JOB_SERVICE" "$SYS_JOB_TIMER"; do
@@ -182,6 +200,7 @@ sys_job_write() {
 
 # ^ invariant rc 0 = both units load from our files with no drop-in and the timer is enabled (design §3.7 3.5); rc 1 sets REPLY = the difference
 sys_job_identity() {
+    if sys_is_darwin; then sys_ld_identity; return; fi
     local u
     for u in "$SYS_JOB_SERVICE" "$SYS_JOB_TIMER"; do
         sys_job_show "$u" || return 1
@@ -193,6 +212,7 @@ sys_job_identity() {
 
 # ^ order daemon-reload before enable --now of the timer before the identity check (design §3.7 3.3-3.5); rc 1 sets REPLY = the failed step
 sys_job_enable() {
+    if sys_is_darwin; then sys_ld_enable; return; fi
     sys_job_call daemon-reload || { REPLY="systemctl daemon-reload failed"; return 1; }
     sys_job_call enable --now "$SYS_JOB_TIMER" || { REPLY="systemctl enable --now $SYS_JOB_TIMER failed"; return 1; }
     sys_job_identity
@@ -231,8 +251,10 @@ sys_job_phase() {
         "$GSG_NAME" "$SYS_JOB_TIMER" "$(install_release_key_join "${fprs[@]}")" "$SYS_AU_CHECKOUT"
 }
 
-# ^ invariant before the lock of uninstall and --no-auto-update, after every refusable check; disable --now of an owned timer waits for no run (design §7)
+# ^ invariant before the lock of uninstall and --no-auto-update, after every refusable check; Linux disable --now waits for no run (design §7)
+# ^ see sysupdate_launchd.sh:sys_ld_idle; the macOS pause waits for a running update, bounded
 sys_job_pause() {
+    if sys_is_darwin; then sys_ld_pause; return; fi
     SYS_JOB_PAUSED=0
     if [ ! -e "${SYS_JOB_PATHS[2]}" ]; then return 0; fi
     if ! sys_job_call disable --now "$SYS_JOB_TIMER"; then sys_say "systemctl disable --now $SYS_JOB_TIMER failed; nothing changed"; return 1; fi
@@ -241,6 +263,7 @@ sys_job_pause() {
 
 # ^ invariant sys_job_lock_note COMMAND; after a lock refusal, said only when sys_job_pause stopped the timer (design §7)
 sys_job_lock_note() {
+    if sys_is_darwin; then sys_ld_lock_note "$@"; return; fi
     if [ "$SYS_JOB_PAUSED" -ne 1 ]; then return 0; fi
     sys_say "the auto-update timer is stopped; run $1 again, or turn the timer back on with systemctl enable --now $SYS_JOB_TIMER"
 }
@@ -267,6 +290,7 @@ sys_job_checkout_remove() {
 # ^ order service stop before units and daemon-reload before action before checkout (design §7, under the lock); each a pending phase when PEND = 1
 # ^ invariant a missing owned file counts as removed; a file not ours or a service still running stops it, kept for a retry; rc 1 sets REPLY
 sys_job_remove() {
+    if sys_is_darwin; then sys_ld_remove "$@"; return; fi
     local pend="$1" i
     sys_job_show "$SYS_JOB_SERVICE" || return 1
     case "$SYS_JOB_ACTIVE" in

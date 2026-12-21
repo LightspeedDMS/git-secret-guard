@@ -87,14 +87,28 @@ test_the_platform_verdict_names_the_follow_up_story_of_each_platform() {
         done' _ "$GSG_PROJECT")"
     assert_eq "$out" "rc=0
 rc=0
-git-secret-guard: --system is not supported on macOS yet (#189)
-rc=2
+rc=0
 git-secret-guard: --system is not supported on Windows yet (#190)
 rc=2
 git-secret-guard: --system is not supported on Windows yet (#190)
 rc=2
 git-secret-guard: --system is not supported on this platform
 rc=2" "each platform string"
+}
+
+# ^ invariant a second source of install_system_paths.sh reset SYS_LS of sys_paths_init => every macOS install --system refused its git (review D1)
+test_a_system_run_sources_each_library_once() {
+    local trace="$SANDBOX/load.trace" dup
+    sys_begin || return 1
+    mkdir -p -- "$SYS_SRC/tests" && cp -- "$GSG_PROJECT/tests/coverage-env.sh" "$SYS_SRC/tests/" && chmod -R go-w -- "$SYS_SRC/tests" || return 1
+    : >"$trace" || return 1
+    EXTRA_ENV=(GSG_SYSTEM_TEST_FAIL_AT=planned BASH_ENV="$SYS_SRC/tests/coverage-env.sh" GSG_TRACE_FILE="$trace")
+    gsgsys install --system --no-auto-update
+    assert_contains "$ERR" "$SYS_STOP_PLANNED"
+    assert_contains "$(<"$trace")" "lib/install/install_system_paths.sh" "the clean-started CLI was traced"
+    dup="$(awk -v cli="$SYS_SRC/bin/git-secret-guard:" 'index($0, cli) && match($0, /source [^ ]*\/lib\/[^ ]*\.sh$/) {
+        n[substr($0, RSTART + 7)]++ } END { for (f in n) if (n[f] > 1) print n[f] " " f }' "$trace" | sort)"
+    assert_eq "$dup" "" "no library sourced twice by the CLI"
 }
 
 run_file_tests

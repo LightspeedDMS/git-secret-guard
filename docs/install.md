@@ -2,7 +2,7 @@
 
 This page covers the commands that change or report the machine setup: `install` and its flags, `uninstall`,
 `restore-system-git`, `restore-smartgit`, `unlink-desktop-git`, `update`, `status`, `version` and `help`. `doctor` has its own page,
-[doctor.md](doctor.md). The machine-wide install (`--system`, Linux, as root) has its own page too, [system-install.md](system-install.md);
+[doctor.md](doctor.md). The machine-wide install (`--system`, Linux and macOS with Homebrew Git, as root) has its own page too, [system-install.md](system-install.md);
 a per-user `install` on a machine that has one says so in one line. `git-secret-guard help` prints the same commands in short (`lib/cli/usage.md`). A missing or unknown command, an
 unknown option, or an argument a command does not take, prints that text on stderr and exits 2, changing nothing.
 
@@ -377,14 +377,14 @@ hardened machines, sudo, migration both ways, recovery). The flags with `--syste
 | Flag | With `--system` |
 |---|---|
 | `--tools-from DIR`, `--signing-key-fingerprint SHA256:...` | work (`--tools-from` needs `--system`) |
-| `--auto-update`, `--no-auto-update` | `--auto-update` sets up the machine's auto-update, an hourly systemd timer of root that runs `update --system` (one cycle; [system-install.md](system-install.md#auto-update---auto-update-and-update---system)); `--no-auto-update` removes the job, the checkout and its records, and the generation keeps scanning |
+| `--auto-update`, `--no-auto-update` | `--auto-update` sets up the machine's auto-update, an hourly job of root (a systemd timer on Linux, a LaunchDaemon on macOS) that runs `update --system` (one cycle; [system-install.md](system-install.md#auto-update---auto-update-and-update---system)); `--no-auto-update` removes the job, the checkout and its records, and the generation keeps scanning |
 | `--with-timer`, `--upgrade-git`, `--take-over-system-git`, `--replace-hooks-path`, `--configure-smartgit`, `--allow-smartgit-sandbox-removal`, `--link-desktop-git` | refused, exit 2, each with its reason |
 | `--dont-configure-smartgit`, `--dont-link-desktop-git`, `--dont-change-path` | no effect (said in one line each) |
 | `uninstall --system --remove-tools` | `--remove-tools` is implied |
 
 Root audits every account with `doctor --system [--with-repos]` ([the account audit](system-install.md#the-account-audit-doctor---system);
-a plain `doctor --with-repos` says it requires `--system`). macOS (#189) and Windows
-(#190) refuse `--system`. Without `--system` every command behaves as described on this page.
+a plain `doctor --with-repos` says it requires `--system`). Windows (#190)
+refuses `--system`; macOS needs Homebrew Git ([system-install-macos.md](system-install-macos.md)). Without `--system` every command behaves as described on this page.
 
 ## Uninstall
 

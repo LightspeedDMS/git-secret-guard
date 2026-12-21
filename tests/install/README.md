@@ -16,7 +16,10 @@ without the record, a lock lost after the child and the levels of the auto-updat
 (`test_system_update_checks.sh`), and the machine
 updater end to end on one enrolled machine per file: the job's units and action, update, current and its `status --system` rows,
 an unsigned tag, key rotation, a failed child, pending and drift with the restore lines `doctor --system` prints, a failed enable, `--no-auto-update` and `uninstall --system` with the job and its
-refusals (`test_system_update.sh`). Both use the recording `systemctl` stand-in `sys_job_standin` of `tests/support/system.sh`.
+refusals (`test_system_update.sh`). The macOS form of #189 has its units in `test_system_macos_units.sh` (run on Linux and on a Mac;
+the stage-1 tests need the real `/bin/bash` 3.2 and skip elsewhere): the owner flag and record, the BSD and GNU `ls` judges, the
+`dscl` accounts, the config owner, the LaunchDaemon against a recording `launchctl` stand-in, the macOS status rows and the audit's
+network-home and privacy-folder scope. Both update files use the recording `systemctl` stand-in `sys_job_standin` of `tests/support/system.sh`.
 
 - **Covers:** `lib/install/`.
 - **Helpers owned:** none. The tests load `tests/support/lib.sh` and `tests/support/lifecycle.sh`; `test_ui_restore.sh` also loads the gitup, smartgit and Windows helpers of `tests/support/`, and the two files above load `gitup.sh` and `product_call.sh`; the `test_system_*.sh` files load `tests/support/system.sh`.

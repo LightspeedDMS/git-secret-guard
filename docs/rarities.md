@@ -663,7 +663,7 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **What.** A `doctor --system` ended by SIGKILL, the OOM killer, a power loss or a second Ctrl-C during its own cleanup can leave
   its work folder `/var/lib/git-secret-guard/audit.XXXXXX` (the passwd copy and the workers' reports, root, mode 700) or a snapshot
   temp file `accounts.tmp.XXXXXX`. Later audits do not remove them, and `uninstall --system` then keeps `/var/lib/git-secret-guard`
-  as a folder holding files it did not make. Workers still running end within their 120-second bound.
+  (`it holds files uninstall --system does not remove`). Workers still running end within their 120-second bound.
 - **Why rare.** It needs an untrappable stop in the seconds an audit runs; Ctrl-C and TERM are trapped and clean up. Nothing leaks
   (root only) and no verdict changes; the kept folder fails safe.
 - **If hit.** As root, remove the `audit.*` and `accounts.tmp.*` entries of `/var/lib/git-secret-guard`, then the folder if it is
@@ -775,3 +775,50 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **Why rare.** The window is a few milliseconds per write, and the stop must land in it.
 - **If hit.** Run the command again, or first run `restorecon /etc/gitconfig` as root.
 - **Possible fix.** Accept a step whose before type is the one `restorecon` gives anyway (compare against `matchpathcon`).
+
+## System install on macOS: a disabled-services entry stays after uninstall
+
+- **What.** `uninstall --system` and `--no-auto-update` clear the LaunchDaemon's disabled override with `launchctl enable`.
+  launchd then lists `"com.lightspeeddms.git-secret-guard.system-update" => false` in `launchctl print-disabled system` forever.
+- **Why rare.** Only someone reading that list sees it, and it has no effect: no plist of that label remains.
+- **If hit.** Nothing to do; a later `install --system --auto-update` reuses the entry.
+- **Possible fix.** None; launchd offers no command to forget an entry.
+
+## System install on macOS: a lock holder's pid reused within the same second
+
+- **What.** On macOS the machine lock knows its holder by pid and `ps -o lstart` (start time to the second; there is no `/proc`).
+  If the holder dies and a new process gets the same pid within that second, the lock reads that process as its holder.
+  The next `--system` command waits for it at most 30 seconds, then refuses with nothing written.
+- **Why rare.** It needs a pid reused inside one second of the holder's start, for a holder that died without releasing.
+- **If hit.** Run the command again once that process has ended; the lock is then taken as a dead holder's.
+- **Possible fix.** A finer start time (`proc_pidinfo` through a helper program), not available to bash.
+
+## System install: a refused fresh install leaves the empty machine folders
+
+- **What.** `install --system` creates the machine folders (`sys_machine_dirs`) after every check it can make without them,
+  but a few refusals still come later (the machine lock, a pending record, the generation check). A first install refused there
+  prints `nothing changed` and leaves the folders empty: `releases/` under the generation root (`/opt/git-secret-guard` on
+  macOS) and `generations/` under the machine state (`/private/var/db/git-secret-guard` on macOS). Linux behaves the same.
+- **Why rare.** It needs a first install that fails after its checks passed. The folders are root's, empty, and hold no
+  record, so `status --system` still reports no system install.
+- **If hit.** `uninstall --system` removes them (it says `nothing to do: no system install found`), or the next install uses them.
+- **Possible fix.** Remove each folder the run created, only when it is still empty, in the exit path of a refused fresh install.
+
+## System install on macOS: a failed `launchctl enable` after a refused pause
+
+- **What.** `--no-auto-update` and `uninstall --system` disable the LaunchDaemon before they stop it. If the stop is refused (an
+  update still running, or a bootout without effect), the job is enabled again. If that `launchctl enable` fails too, the
+  message still ends in `nothing changed`, but the job stays disabled.
+- **Why rare.** It needs launchd to refuse `enable` right after it accepted `disable` for the same label, within one command.
+- **If hit.** The hourly update does not run. `status --system` reports `the identity check: <label> is disabled (launchctl
+  print-disabled system)`; `install --system --auto-update` enables it again.
+- **Possible fix.** Name the failed `enable` in the refusal message instead of `nothing changed`.
+
+## System install on macOS: a bootout that lands after the quiesce window
+
+- **What.** When `launchctl bootout` takes longer than the quiesce window (20 polls, 0.5 s apart), the pause is refused and the
+  job is enabled again. If the bootout completes after that, the job is enabled but no longer loaded until the next boot.
+- **Why rare.** launchd normally unloads an idle job within a second; the pause has already waited for a running update to end.
+- **If hit.** No hourly update until the machine restarts. `status --system` reports `the identity check: <label> is not
+  loaded`; `install --system --auto-update` loads it again.
+- **Possible fix.** Load the job again after a refused pause when it was loaded before.

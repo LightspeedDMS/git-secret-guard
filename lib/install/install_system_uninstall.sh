@@ -50,6 +50,7 @@ sys_uninstall_plan() {
     # shellcheck disable=SC2034 # read by lib/install/install_system_lock.sh:sys_pending_save
     SYS_PEND_OP=uninstall SYS_PEND_EXISTED="$existed" SYS_PEND_IDENTITY="$SYS_ST_IDENTITY" SYS_PEND_PREVIOUS="$SYS_ST_GENERATION" \
         SYS_PEND_PROPOSED="" SYS_PEND_COMMAND="$SYS_ST_COMMAND" SYS_PEND_PREVIOUS_COMMAND="" SYS_PEND_PHASES=""
+    sys_cfg_owner_plan || return 1
     sys_pending_phase planned
 }
 
@@ -90,9 +91,9 @@ sys_uninstall_created() {
     sys_pending_phase config-deleted
 }
 
-# ^ invariant removes every generation and generation record of ours (valid ids, .<id>.build), the key records and the state; a foreign entry stays
+# ^ invariant removes our generations and their records (valid ids, .<id>.build), the key records, the state and the daemon logs; a foreign entry stays
 sys_uninstall_files() {
-    local name id dir
+    local name id dir f
     for dir in "$SYS_RELEASES" "$SYS_GENRECS"; do
         if [ ! -d "$dir" ]; then continue; fi
         sys_glob_names "$dir" || return 1
@@ -108,14 +109,18 @@ sys_uninstall_files() {
     # ^ order the autoupdate record after the job removal => an interrupted run still knows the job and the checkout it removes
     rm -f -- "$SYS_VAR/allowed_signers" "$SYS_VAR/accounts" "$SYS_STATE" "$SYS_VAR/update" "$SYS_VAR/update-auth" "$SYS_VAR/autoupdate" ||
         { sys_say "cannot remove the records in $SYS_VAR; kept the pending record"; return 1; }
+    # ^ invariant the LaunchDaemon's log and its rotation are ours (sysupdate_launchd.sh, #189 D8); only a regular file goes, a link stays with the folder
+    for f in "$SYS_VAR/update.log" "$SYS_VAR/update.log.1"; do
+        if [ -f "$f" ] && [ ! -L "$f" ]; then rm -f -- "$f" || { sys_say "cannot remove $f; kept the pending record"; return 1; }; fi
+    done
 }
 
-# ^ invariant removes each empty machine folder, deepest first; a folder holding foreign files is kept and named, the uninstall still complete
+# ^ invariant removes each empty machine folder, deepest first; a folder holding files uninstall does not remove is kept and named, the uninstall still complete
 sys_uninstall_dirs() {
     local d
     for d in "$SYS_RELEASES" "$SYS_OPT" "$SYS_GENRECS" "$SYS_HOME" "$SYS_VAR"; do
         if [ ! -d "$d" ]; then continue; fi
-        if ! rmdir -- "$d" 2>/dev/null; then printf '%s: kept %s: it holds files the system install did not make\n' "$GSG_NAME" "$d"; fi
+        if ! rmdir -- "$d" 2>/dev/null; then printf '%s: kept %s: it holds files uninstall --system does not remove\n' "$GSG_NAME" "$d"; fi
     done
 }
 
@@ -136,6 +141,11 @@ sys_uninstall_orphans() {
         return 1
     fi
     if sys_releases_used; then sys_uninstall_files || return 1; else printf '%s: nothing to do: no system install found\n' "$GSG_NAME"; fi
+    # ^ security a rolled-back first install leaves its Homebrew owner record => the next install would trust the owner without the flag (#189 D6)
+    if [ -e "$SYS_VAR/brew-owner" ] || [ -L "$SYS_VAR/brew-owner" ]; then
+        rm -f -- "$SYS_VAR/brew-owner" || { sys_say "cannot remove $SYS_VAR/brew-owner"; return 1; }
+        printf '%s: removed the Homebrew owner record %s\n' "$GSG_NAME" "$SYS_VAR/brew-owner"
+    fi
     sys_lock_release || return 1
     sys_uninstall_dirs
 }
@@ -168,13 +178,13 @@ system_uninstall_run() {
     # shellcheck disable=SC2034 # read by lib/install/install_release_key.sh:install_release_key_tidy in sys_rollback_pending
     GSG_STATE_DIR="$SYS_VAR"
     if [ -e "$SYS_PENDING" ] || [ -L "$SYS_PENDING" ]; then
-        sys_record_read "$SYS_PENDING" "$SYS_PENDING_MAGIC" "${SYS_PENDING_KEYS[@]}" || { sys_say "the pending record cannot be used: $REPLY; nothing changed"; return 1; }
+        sys_pending_load || { sys_say "the pending record cannot be used: $REPLY; nothing changed"; return 1; }
         if [ "${SR[op]}" = install ]; then sys_rollback_pending || return 1; fi
     fi
     sys_state_load || return 1
     if [ -e "$SYS_PENDING" ]; then
         # ^ hazard sys_state_load refills SR with the state => the pending record is read again here
-        sys_record_read "$SYS_PENDING" "$SYS_PENDING_MAGIC" "${SYS_PENDING_KEYS[@]}" || { sys_say "the pending record cannot be used: $REPLY; nothing changed"; return 1; }
+        sys_pending_load || { sys_say "the pending record cannot be used: $REPLY; nothing changed"; return 1; }
         if [ "${SR[target]}" != "$SYS_TARGET" ]; then sys_say "the pending record names the system config ${SR[target]}, the selected git reads $SYS_TARGET"; return 1; fi
         printf '%s: finishing the pending uninstall\n' "$GSG_NAME"
         sys_uninstall_resume
@@ -189,6 +199,8 @@ system_uninstall_run() {
     if [ "$SYS_AU_ENROLLED" -eq 1 ] && ! sys_job_remove 1; then sys_say "$REPLY; kept the pending record"; return 1; fi
     sys_uninstall_keys && sys_uninstall_created && sys_uninstall_files || return 1
     rm -f -- "$SYS_PENDING" || { sys_say "cannot remove $SYS_PENDING"; return 1; }
+    # ^ order the Homebrew owner record after the pending record => a stopped uninstall still passes the macOS stage 1 without the flag (#189)
+    rm -f -- "$SYS_VAR/brew-owner" || { sys_say "cannot remove $SYS_VAR/brew-owner"; return 1; }
     sys_lock_release || return 1
     printf '%s: removed the system install from %s\n' "$GSG_NAME" "$SYS_TARGET"
     sys_uninstall_dirs

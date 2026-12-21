@@ -868,18 +868,24 @@ autoupdate_stop() {
 # ^ why a fresh bash, not a subshell; the lock names $$ and autoupdate_is_ancestor lets the child install in only for its parent or grandparent
 # ^ invariant the child carries GSG_UPDATE_LOGGED_CHILD=1 for its own command; autoupdate_run unsets it and runs the plain update, one level always
 autoupdate_run_logged() {
-    local from rc=0
     autoupdate_installed_version
-    from="$REPLY"
+    # ^ invariant a prefix assignment on a function call is exported to its children for this one call (bash, not POSIX mode; probed)
+    GSG_UPDATE_LOGGED_CHILD=1 autoupdate_logged_child "$REPLY" "$BASH" "$GSG_ROOT/bin/$GSG_NAME" update
+}
+
+# ^ invariant autoupdate_logged_child FROM CMD... runs CMD with stdout and stderr through autoupdate_stamp FROM; rc = CMD's status
+# ^ coupled the per-user autoupdate_run_logged and the machine sysupdate_launchd.sh:sys_ld_update_logged (review R2-2)
+autoupdate_logged_child() {
+    local from="$1"
+    shift
     # ^ invariant bash runs a trap after its foreground child returns => the exit with the signal's code follows the child's own cleanup
     trap 'autoupdate_stop HUP "$GSG_UPDATE_EXIT_HUP"' HUP
     trap 'autoupdate_stop INT "$GSG_UPDATE_EXIT_INT"' INT
     trap 'autoupdate_stop TERM "$GSG_UPDATE_EXIT_TERM"' TERM
-    # ^ invariant a failed rotation is said by the function and never changes the run; the log just stays long
-    if ! tools_is_windows; then autoupdate_log_rotate || :; fi
-    GSG_UPDATE_LOGGED_CHILD=1 "$BASH" "$GSG_ROOT/bin/$GSG_NAME" update 2>&1 | autoupdate_stamp "$from"
-    rc="${PIPESTATUS[0]}"
-    return "$rc"
+    # ^ invariant a failed rotation is said by the function and never changes the run; the log just stays long; Windows rotates in the wrapper
+    if ! gsg_is_windows; then autoupdate_log_rotate || :; fi
+    "$@" 2>&1 | autoupdate_stamp "$from"
+    return "${PIPESTATUS[0]}"
 }
 
 # ^ invariant the entry point of "git-secret-guard update"; with auto_update not yes it prints one line, takes no lock and writes nothing

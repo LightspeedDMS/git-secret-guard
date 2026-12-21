@@ -50,7 +50,7 @@ sys_update_pending() {
     SU_PEND=none
     if [ ! -e "$SYS_PENDING" ] && [ ! -L "$SYS_PENDING" ]; then return 0; fi
     SU_PEND=install
-    if ! sys_record_read "$SYS_PENDING" "$SYS_PENDING_MAGIC" "${SYS_PENDING_KEYS[@]}"; then
+    if ! sys_pending_load; then
         autoupdate_outcome skipped pending "the pending record cannot be used: $REPLY; run install --system"
         return 1
     fi
@@ -276,6 +276,12 @@ system_update_run() {
         ui_prefix 1 ok
         printf '%s%s: auto-update is off (install --system --auto-update turns it on)\n' "$REPLY" "$GSG_NAME"
         return 0
+    fi
+    # ^ invariant on macOS a run whose stdout and stderr are both update.log (the LaunchDaemon) rotates and stamps it; Linux logs to the journal
+    if sys_is_darwin; then
+        # shellcheck disable=SC2034 # read by lib/autoupdate/autoupdate.sh:autoupdate_log_target and autoupdate_log_rotate
+        GSG_UPDATE_LOG="$SYS_VAR/update.log"
+        if autoupdate_log_target; then sys_ld_update_logged; return; fi
     fi
     # shellcheck disable=SC2034 # read by lib/autoupdate/autoupdate.sh and lib/install/install_release_key.sh
     GSG_STATE_DIR="$SYS_VAR"

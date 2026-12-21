@@ -14,6 +14,11 @@ sys_install_tools_check() {
     for p in "$INSTALL_JQ_BIN" "$INSTALL_SETSID_BIN" "$INSTALL_TIMEOUT_BIN"; do
         if ! sys_path_protected "$p" exec; then sys_say "a tool the hook runs is not protected: $REPLY"; bad=1; fi
     done
+    if sys_is_darwin; then
+        want=()
+        for t in "${SYS_REQUIRED_TOOLS[@]}"; do if [ "$t" != setpriv ]; then want+=("$t"); fi; done
+        if ! sys_path_protected "$SYS_SUDO" exec; then sys_say "sudo: $REPLY"; bad=1; fi
+    fi
     if sys_find_tool selinuxenabled && "$REPLY" >/dev/null 2>&1; then want+=(restorecon); fi
     for t in "${want[@]}"; do
         if ! sys_find_tool "$t"; then
@@ -156,6 +161,16 @@ sys_summary() {
     printf '%s\n' "${SYS_REPORT//auto-update checks every release against the recorded key/$checker against the recorded key}"
 }
 
+# ^ invariant sys_brew_record_save writes SYS_VAR/brew-owner when this run's flag acknowledged the Homebrew owner (macOS); rc 1 = said
+# ^ order under the lock and before the config writes (design §9); a record never names an owner no flag gave
+sys_brew_record_save() {
+    local stamp f="$SYS_VAR/brew-owner"
+    local -x TZ=UTC0
+    if ! sys_is_darwin || [ "${SYS_BREW_ACK:-}" != flag ]; then return 0; fi
+    printf -v stamp '%(%Y-%m-%dT%H:%M:%SZ)T' -1
+    brew_system_record_write "$f" "$SYS_BREW_UID" "$SYS_BREW_NAME" "$SYS_BREW_PREFIX" "$stamp" || { sys_say "cannot record the Homebrew owner in $f"; return 1; }
+}
+
 # ^ order refusable checks and the tools plan before the lock; rollback, classify, stage, publish, check, config, probe after it, records last (design §4.4)
 # ^ invariant nothing below the machine root changes before sys_machine_dirs; a refusal after it leaves no generation, config or pending
 system_install_run() {
@@ -164,6 +179,7 @@ system_install_run() {
     install_check_platform || return 1
     sys_git_select || return 1
     sys_target_resolve || return 1
+    if sys_is_darwin; then sys_apple_git_row && printf '%s: note: Apple Git: %s\n' "$GSG_NAME" "$REPLY"; fi
     # ^ order machine folders judged before the live command and any record below them is read (review R2-N4, manual test M2)
     sys_machine_dirs_check || return 1
     sys_includes_check || return 1
@@ -195,7 +211,7 @@ system_install_run() {
     sys_signal_traps || return 1
     trap sys_install_exit EXIT
     sys_machine_dirs || return 1
-    # ^ order design §7; the timer is stopped after every refusable check and before the lock => a running update is refused, never waited on
+    # ^ order design §7; the job is stopped after every refusable check and before the lock => Linux refuses a running update, macOS waits (sys_ld_idle)
     if [ "$SYS_UNENROL" -eq 1 ] && [ "$SYS_AU_ENROLLED" -eq 1 ]; then sys_job_pause || return 1; fi
     sys_update_letin || sys_lock_take || { sys_job_lock_note "install --system --no-auto-update"; return 1; }
     sys_stage_prune || return 1
@@ -210,6 +226,7 @@ system_install_run() {
     if [ "$SYS_ENROL" -eq 1 ]; then sys_enrol_build || return 1; fi
     if [ "$SYS_KIND" = upgrade ] && sys_gen_healthy "$SYS_ST_GENERATION"; then
         printf '%s: already installed: generation %s unchanged\n' "$GSG_NAME" "$SYS_ST_GENERATION"
+        sys_brew_record_save || return 1
         sys_job_finish "$SYS_ST_GENERATION"
         return
     fi
@@ -222,6 +239,7 @@ system_install_run() {
     SYS_PEND_PREVIOUS_COMMAND="$SYS_ST_COMMAND" SYS_PEND_PHASES=""
     SYS_PEND_COMMAND="$(hook_command_text "$SYS_RELEASES/$id/share" "$SYS_BASH")" || return 1
     if [ -e "$SYS_TARGET" ]; then SYS_PEND_EXISTED=yes && sys_target_identity "$SYS_TARGET" && SYS_PEND_IDENTITY="$REPLY"; fi
+    sys_cfg_owner_plan || return 1
     sys_cfg_preview "$GSG_STAGE" "$SYS_KIND" "$SYS_PEND_COMMAND" "$SYS_PEND_PREVIOUS_COMMAND" || return 1
     sys_pending_phase planned || return 1
     sys_gen_build "$id" || { sys_rollback_pending || :; return 1; }
@@ -229,6 +247,7 @@ system_install_run() {
     sys_gen_exec_check "$id" || { sys_rollback_pending || :; return 1; }
     sys_pending_phase checked || return 1
     install_release_key_stage || { sys_rollback_pending || :; return 1; }
+    sys_brew_record_save || { sys_rollback_pending || :; return 1; }
     sys_config_writes || { sys_rollback_pending || :; return 1; }
     sys_cfg_probe "$GSG_STAGE/probe" "$SYS_PEND_COMMAND" || { sys_rollback_pending || :; return 1; }
     sys_pending_phase probed || return 1

@@ -13,12 +13,15 @@ SYS_CHECKOUT_FETCH='+refs/heads/main:refs/remotes/origin/main'
 
 # ^ invariant sys_checkout_config_ok CO URL; rc 0 = .git/config holds exactly the allowlisted keys, each once with its value; rc 1 sets REPLY, never a value
 # ^ coupled the enrolment writes these keys through git config (#188 step A2); git init adds the four core keys (probe P8, byte-identical)
+# ^ external Homebrew git init on macOS adds ignorecase (a case-insensitive volume) and precomposeunicode = true (#189 D2); optional, never required
 sys_checkout_config_ok() {
     local f="$1/.git/config" url="$2" size text="" rest line sect="" key n=0
     local LC_ALL=C
     local -A want=([core.repositoryformatversion]=0 [core.filemode]=true [core.bare]=false [core.logallrefupdates]=true
         [remote.origin.url]="$url" [remote.origin.fetch]="$SYS_CHECKOUT_FETCH" [branch.main.remote]=origin [branch.main.merge]=refs/heads/main)
-    local -A seen=()
+    local -A may=() seen=()
+    # ^ security neither key names a program, path, URL, ref or hook => what git runs or fetches is unchanged; only git's own value passes
+    if sys_is_darwin; then may=([core.ignorecase]=true [core.precomposeunicode]=true); fi
     if ! size="$(stat -c %s -- "$f")" || [ "$size" -gt "$SYS_CHECKOUT_CONFIG_MAX_BYTES" ]; then
         REPLY="$f is larger than $SYS_CHECKOUT_CONFIG_MAX_BYTES bytes or cannot be read"
         return 1
@@ -39,7 +42,8 @@ sys_checkout_config_ok() {
             esac
         elif [[ $line =~ ^[[:blank:]]*([A-Za-z][A-Za-z0-9-]*)\ =\ (.*)$ ]]; then
             key="$sect.${BASH_REMATCH[1],,}"
-            if [ -n "$sect" ] && [ -n "${want[$key]+set}" ] && [ -z "${seen[$key]+set}" ] && [ "${want[$key]}" = "${BASH_REMATCH[2]}" ]; then
+            if [ -n "$sect" ] && [ -z "${seen[$key]+set}" ] && { { [ -n "${want[$key]+set}" ] && [ "${want[$key]}" = "${BASH_REMATCH[2]}" ]; } ||
+                { [ -n "${may[$key]+set}" ] && [ "${may[$key]}" = "${BASH_REMATCH[2]}" ]; }; }; then
                 seen[$key]=1
                 continue
             fi

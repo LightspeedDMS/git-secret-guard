@@ -129,14 +129,14 @@ sys_view_coexist() {
     # shellcheck disable=SC2016 # $* belongs to the wrapper
     printf '#!/bin/sh\ncase "$*" in *--get-regexp*) echo x >>"%s" ;; esac\nexec "%s" "$@"\n' "$SANDBOX/gitcount.log" "$GIT" >"$SANDBOX/gitcount" &&
         chmod +x "$SANDBOX/gitcount" || return 1
-    # ^ invariant W1; the caller's sv_detect feeds sv_coexist_lines (doctor = sv_adopt_share) => no second listing; none off Linux (#189, #190)
+    # ^ invariant W1; the caller's sv_detect feeds sv_coexist_lines (doctor = sv_adopt_share) => no second listing; none off Linux and macOS (#190)
     # shellcheck disable=SC2016 # expanded by the child bash
     sys_inspect_bash 'GSG_SHARE="$1"; want="$(hook_command_text "$1" "$(share_recorded_bash "$1")")" || exit 8
         "$GSG_GIT" config --global hook.git-secret-guard.command "$want" || exit 8
         sv_detect; real="$GSG_GIT"; GSG_GIT="$2"; sv_coexist_lines status_line; GSG_GIT="$real"; system_coexist_note
         "$GSG_GIT" config --global --unset hook.git-secret-guard.command || exit 8
         GSG_GIT="$2"; sv_coexist_lines status_line
-        GSG_UNAME_S=Darwin; sv_detect; echo "off-linux found=$SV_FOUND ok=$SV_OK"
+        GSG_UNAME_S=MINGW64_NT-10.0-17763; sv_detect; echo "off-linux found=$SV_FOUND ok=$SV_OK"
         GSG_GIT=""; sv_adopt_share; echo "off-linux adopt rc=$? git=[$GSG_GIT]"' "$SANDBOX/usershare" "$SANDBOX/gitcount"
     assert_rc 0 "D4: the coexistence lines"
     assert_no_file "$SANDBOX/gitcount.log" "W1: sv_coexist_lines reuses the caller's listing; off Linux sv_detect runs no git"

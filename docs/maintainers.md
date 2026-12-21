@@ -96,19 +96,30 @@ or with an AI agent. This section is the one full text; [CLAUDE.md](../CLAUDE.md
   - `lib/install/install_release_record.sh`, all of it (who may write the `verified by=update` verdict);
   - `lib/autoupdate/sysupdate*.sh` and `lib/install/install_system_update.sh`, all of them (#188: the machine updater's checkout
     check, its isolated git, the let-in that makes an install the update's child, `SYS_UPDATE_CHILD`, and the systemd job of
-    `sysupdate_job.sh`, which decides what root runs every hour);
+    `sysupdate_job.sh`, which decides what root runs every hour; on macOS (#189) its `sys_job_*` functions call the LaunchDaemon
+    of `sysupdate_launchd.sh`: `sys_ld_tools`, `sys_ld_reachable`, `sys_ld_texts`, `sys_ld_plist_owned`, `sys_ld_owned`,
+    `sys_ld_identity`, `sys_ld_enable`, `sys_ld_pause`, `sys_ld_idle`, `sys_ld_quiesce`, `sys_ld_lock_note`, `sys_ld_remove`,
+    `sys_ld_call`, `sys_ld_file_owned`, `sys_ld_print`, `sys_ld_disabled`, `sys_ld_update_logged` and `sys_ld_daemon_child`, with `SYS_LD_ENV`; and the
+    functions of `lib/autoupdate/autoupdate.sh` root reaches through them on macOS: `autoupdate_logged_child`, `autoupdate_log_target`,
+    `autoupdate_log_rotate`, `autoupdate_stamp`, `autoupdate_stop` and `autoupdate_first_line`);
   - the system functions the let-in and that checkout check rest on: in `lib/install/install_system_lock.sh` `sys_proc_stat`,
-    `sys_proc_identity`, `sys_record_read`, `sys_record_value_ok` and `SYS_UPDATE_AUTH_MAGIC`; in
-    `lib/install/install_system_paths.sh` `sys_path_protected`, `sys_items_protected`, `sys_entry_ok` and `sys_ls_line_ok`; in
+    `sys_proc_identity`, `sys_lstart_epoch`, `sys_civil_epoch`, `sys_proc_ps`, `sys_proc_alive`, `sys_record_read`,
+    `sys_record_value_ok`, `sys_pending_load`, `sys_pending_save`, `sys_stage_prune` and `SYS_UPDATE_AUTH_MAGIC`; in
+    `lib/install/install_system_paths.sh` `sys_path_protected`, `sys_items_protected`, `sys_entry_ok`, `sys_ls_line_ok`,
+    `sys_is_darwin`, `sys_in_brew_prefix`, `sys_brew_init`, `sys_close_fds` and `sys_drop_cmd` (with its callers
+    `sys_gen_exec_check` of `install_system_gen.sh` and `sys_audit_launch` of `lib/inspect/system_audit.sh`); in
     `lib/install/install_system_gen.sh` `sys_tree_digest`; in `lib/install/install_system.sh` the `sys_update_letin` call and its
-    place before `sys_lock_take`, and the enrolment calls and their places (`sys_autoupdate_load` before the key precheck,
+    place before `sys_lock_take`, the `sys_brew_record_save` calls (between `install_release_key_stage` and `sys_config_writes`,
+    and before `sys_job_finish` on the already-installed path), and the enrolment calls and their places (`sys_autoupdate_load` before the key precheck,
     `sys_enrol_check` and `sys_job_probe` before the lock, `sys_job_pause` after them and before `sys_update_letin ||
     sys_lock_take`, `sys_enrol_build` under the lock, `sys_job_finish` after `sys_finalize` on both success paths: it returns at
     once in the update child and calls `sys_enrol_place` then `sys_job_phase`); in `lib/install/install_system_uninstall.sh`
     `sys_job_probe remove` and `sys_job_pause` before `sys_lock_take`, `sys_job_remove 1` before the keys are removed;
   - in `lib/install/install.sh`: the calls to `install_release_key_*` and their order;
   - `GSG_RELEASE_KEY_RECORD` in `lib/core/state.sh` (the record's path) and the `--signing-key-fingerprint` parsing in
-    `bin/git-secret-guard`.
+    `bin/git-secret-guard`; on macOS (#189) also the stage-1 start `bin/git-secret-guard` runs before any library loads:
+    `brew_system_reexec` of `lib/platform/brew_system.sh` and the chain checks it runs (`brew_system_prefix`,
+    `brew_system_missing`, `brew_system_owner_check`, `brew_system_chain_ok`).
 - The one-line installers `bootstrap/install.sh` (`gsg_bs_pick_tag`) and `bootstrap/install.ps1` (`Select-GsgTag`): they
   pick the release tag of a first install and run that checkout's `install`.
 - `.github/workflows/release.yml` and the `.github/scripts/release-notes.sh` it runs (it builds the installer assets).

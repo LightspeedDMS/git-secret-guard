@@ -12,10 +12,28 @@ system_wants() {
     return 1
 }
 
-# ^ invariant usage errors (exit 2) come before the privilege check and before any check of the machine
+# ^ invariant sys_cli_owner_strip CMD ARGS sets SYS_CLI_ARGS = ARGS without --trust-homebrew-owner and its value; rc 2 = the flag off macOS
+# ^ see lib/platform/brew_system.sh:brew_system_flag; stage 1 judged the value before this process started; update keeps it and refuses
+sys_cli_owner_strip() {
+    local cmd="$1" a skip=0 seen=0
+    shift
+    SYS_CLI_ARGS=()
+    for a in "$@"; do if [ "$a" = --trust-homebrew-owner ]; then seen=1; fi; done
+    if [ "$seen" -eq 0 ] || { sys_is_darwin && [ "$cmd" = update ]; }; then SYS_CLI_ARGS=("$@") && return 0; fi
+    if ! sys_is_darwin; then usage_error "--trust-homebrew-owner is for macOS"; return; fi
+    for a in "$@"; do
+        if [ "$skip" -eq 1 ]; then skip=0 && continue; fi
+        if [ "$a" = --trust-homebrew-owner ]; then skip=1 && continue; fi
+        SYS_CLI_ARGS+=("$a")
+    done
+}
+
+# ^ invariant usage errors (exit 2) come before the privilege check and before any check of the machine (macOS = after the stage-1 owner check)
 system_main() {
     local cmd="$1"
     shift
+    sys_cli_owner_strip "$cmd" "$@" || return
+    set -- "${SYS_CLI_ARGS[@]}"
     case "$cmd" in
         install) sys_cli_install "$@" ;;
         uninstall) sys_cli_uninstall "$@" ;;

@@ -6,11 +6,10 @@ SYS_ENV_SEAM=" GSG_SYSTEM_TEST_ROOT GSG_SYSTEM_TEST_PATH GIT_CONFIG_SYSTEM GSG_S
 SYS_MIN_BASH_MAJOR=4
 SYS_MIN_BASH_MINOR=4
 
-# ^ invariant sys_platform_verdict HOSTTYPE-STRING; rc 0 = Linux, rc 2 = the refusal printed; a pure function (BASH_VERSINFO is read-only)
+# ^ invariant sys_platform_verdict HOSTTYPE-STRING; rc 0 = Linux or macOS, rc 2 = the refusal printed; a pure function (BASH_VERSINFO is read-only)
 sys_platform_verdict() {
     case "$1" in
-        *-linux*) return 0 ;;
-        *darwin*) sys_say "--system is not supported on macOS yet (#189)" ;;
+        *-linux* | *-apple-darwin*) return 0 ;;
         *msys* | *cygwin* | *mingw*) sys_say "--system is not supported on Windows yet (#190)" ;;
         *) sys_say "--system is not supported on this platform" ;;
     esac
@@ -75,14 +74,28 @@ sys_home_holding() {
     return 1
 }
 
-# ^ security production only; under the seam the sandbox lies in the tester's home by design
-sys_outside_homes() {
-    local out getent rc=0
+# ^ invariant sys_passwd_text sets REPLY = passwd lines; getent passwd on Linux, the local directory node on macOS (lib/platform/dscl.sh); rc 1 printed
+sys_passwd_text() {
+    local getent timeout
+    if sys_is_darwin; then
+        sys_find_tool timeout || { sys_say "timeout: $REPLY"; return 1; }
+        timeout="$REPLY"
+        sys_find_tool jq || { sys_say "jq: $REPLY"; return 1; }
+        REPLY="$(sys_accounts_read "$timeout" "$REPLY")" || { sys_say "the local accounts (dscl) cannot be read or took longer than $DSCL_SECONDS s"; return 1; }
+        return 0
+    fi
     sys_find_tool getent || { sys_say "getent: $REPLY"; return 1; }
     getent="$REPLY"
     sys_find_tool timeout || { sys_say "timeout: $REPLY"; return 1; }
     # ^ invariant a hanging passwd source (an unreachable directory server) ends after SYS_GETENT_SECONDS => refused (review R4)
-    out="$("$REPLY" "$SYS_GETENT_SECONDS" "$getent" passwd)" || { sys_say "getent passwd failed or took longer than $SYS_GETENT_SECONDS s"; return 1; }
+    REPLY="$("$REPLY" "$SYS_GETENT_SECONDS" "$getent" passwd)" || { sys_say "getent passwd failed or took longer than $SYS_GETENT_SECONDS s"; return 1; }
+}
+
+# ^ security production only; under the seam the sandbox lies in the tester's home by design
+sys_outside_homes() {
+    local out rc=0
+    sys_passwd_text || return 1
+    out="$REPLY"
     sys_home_holding "$1" "$out" || rc=$?
     case "$rc" in
         0) sys_say "the source $1 lies in the home $REPLY; copy it to a root-owned folder outside account homes"; return 1 ;;
@@ -94,7 +107,7 @@ sys_outside_homes() {
 system_start_verify() {
     local src="$1"
     sys_platform_verdict "${BASH_VERSINFO[5]}" || return 2
-    sys_paths_init || return 1
+    sys_paths_init "${@:2}" || return "$?"
     sys_env_verdict || return 1
     sys_bash_verdict || return 1
     sys_trusted_dirs_filter

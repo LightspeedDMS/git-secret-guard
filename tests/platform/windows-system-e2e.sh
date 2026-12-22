@@ -147,8 +147,9 @@ ps() {
 }
 
 # ^ invariant gitx = the machine Git for the sandbox repositories; no system config => the installed hook never scans the sandbox's own commits
+# ^ external git.exe writes the ssh signing buffer under TMPDIR, default /tmp => tag -s fails; WORK/tmp in its C:/ form serves git.exe and ssh-keygen
 gitx() {
-    env -i HOME="$WORK/home" PATH=/usr/bin GIT_CONFIG_NOSYSTEM=1 "$GIT_ROOT/cmd/git.exe" -c user.name=gsg-ci -c user.email=gsg-ci@example.invalid \
+    env -i HOME="$WORK/home" PATH=/usr/bin TMPDIR="$(mix "$WORK/tmp")" GIT_CONFIG_NOSYSTEM=1 "$GIT_ROOT/cmd/git.exe" -c user.name=gsg-ci -c user.email=gsg-ci@example.invalid \
         -c "safe.directory=*" "$@"
 }
 
@@ -282,11 +283,14 @@ release() {
 
 # ^ security the tree is the checkout's files (tracked and untracked, ignored left out), never its .git; allowed_signers holds the sandbox key alone
 sandbox_repo() {
+    local -a skip=()
     SANDBOX="$WORK/keys"
-    mkdir -p -- "$WORK/src" "$WORK/srv" "$WORK/home" "$WORK/pub" "$WORK/sec" "$SANDBOX" && cp -- "${BASH_SOURCE[0]}" "$WORK/pub/e2e.sh" || return 1
+    mkdir -p -- "$WORK/src" "$WORK/srv" "$WORK/home" "$WORK/tmp" "$WORK/pub" "$WORK/sec" "$SANDBOX" && cp -- "${BASH_SOURCE[0]}" "$WORK/pub/e2e.sh" || return 1
     # ^ coupled acct_main wait writes its ready file in pub as a standard account
     MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$(win "$WORK/pub")" /grant '*S-1-5-32-545:(OI)(CI)M' /Q >/dev/null || return 1
-    gitx -C "$(mix "$CHECKOUT")" ls-files -z -co --exclude-standard | tar -C "$CHECKOUT" --null -T - -cf - | tar -C "$WORK/src" -xf - || return 1
+    # ^ why LOGS left out of the copy, not copied; the runner's --logs is ci-logs inside the checkout => its files reached the release tree
+    case "$LOGS" in "$CHECKOUT"/?*) skip=(":(exclude,top)${LOGS#"$CHECKOUT"/}") ;; esac
+    gitx -C "$(mix "$CHECKOUT")" ls-files -z -co --exclude-standard -- "${skip[@]}" | tar -C "$CHECKOUT" --null -T - -cf - | tar -C "$WORK/src" -xf - || return 1
     rk_put "$WORK/src" sandbox || return 1
     V1="$(tr -d '\r\n' <"$WORK/src/VERSION")" && V2="$(bump "$V1")" || return 1
     gitx init -q -b main "$(mix "$WORK/src")" && gitx init -q --bare -b main "$(mix "$WORK/srv/gsg.git")" && release "$V1"

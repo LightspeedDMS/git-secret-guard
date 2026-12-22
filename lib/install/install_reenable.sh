@@ -6,6 +6,9 @@ GSG_REEN_MAX_LINES=2000
 GSG_REEN_TEXT_MAX=600
 # ^ coupled tests/install/test_install_reenable.sh:REEN_KEYS; git matches the canonical lower-case key, the subsection keeps its case
 GSG_REEN_KEYS_RE='^(hook\.(git-secret-guard|pre-commit|commit-msg)\.enabled|gsg\.llmscan)$'
+# ^ invariant the pass's own time limit, well below the update child's GSG_UPDATE_INSTALL_SECONDS => a slow search never kills the install (#207)
+GSG_REEN_SECONDS=600
+REEN_BUDGET="$GSG_REEN_SECONDS"
 
 REEN_LINES=()
 REEN_TMP=""
@@ -35,12 +38,29 @@ install_reenable() {
     return 0
 }
 
+# ^ invariant sets REEN_BUDGET = GSG_REEN_SECONDS, or <n> from GSG_TEST_REENABLE_SECONDS (tests only, announced); a bad value is refused, never guessed
+reen_budget() {
+    local n="${GSG_TEST_REENABLE_SECONDS:-}"
+    REEN_BUDGET="$GSG_REEN_SECONDS"
+    if [ -z "$n" ]; then return 0; fi
+    if [[ ! $n =~ ^[1-9][0-9]{0,5}$ ]]; then
+        printf '%s: GSG_TEST_REENABLE_SECONDS must be a whole number from 1 to 999999; the limit stays %s s\n' "$GSG_NAME" "$GSG_REEN_SECONDS" >&2
+        return 0
+    fi
+    printf '%s: TEST OVERRIDE active (GSG_TEST_REENABLE_SECONDS=[%s]); the re-enable pass stops after that many seconds\n' "$GSG_NAME" "$n" >&2
+    REEN_BUDGET="$n"
+}
+
 reen_pass() {
     REEN_LINES=()
     trap reen_exit EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    reen_budget
+    # ^ invariant one deadline for discovery and the repository loop; each git call keeps its own DOCTOR_TIMEOUT_SECONDS on top
+    # shellcheck disable=SC2034 # read by lib/inspect/doctor_repos.sh
+    DR_DEADLINE=$((SECONDS + REEN_BUDGET)) DR_SKIP_ON=1
     REEN_DID="re-enabled by the $(<"$GSG_ROOT/VERSION") install:" || REEN_DID="re-enabled by this install:"
     REEN_NOT="not $REEN_DID"
     reen_llm
@@ -318,8 +338,9 @@ reen_global() {
 reen_known_add() { REEN_KNOWN[$1]=1; }
 
 # ^ invariant a recorded repository or worktree discovery did not find is classified once; a gone one is skipped (doctor drops it from the record)
+# ^ hazard a recorded repository on a skipped mount => doctor_rec_present would stat the mount; doctor_skip_covers compares strings first
 reen_classify_recorded() {
-    if [[ -n ${REEN_KNOWN[$1]:-} ]] || ! doctor_rec_present "$1"; then return 0; fi
+    if [[ -n ${REEN_KNOWN[$1]:-} ]] || doctor_skip_covers "$1" || ! doctor_rec_present "$1"; then return 0; fi
     REEN_KNOWN[$1]=1
     doctor_classify_dir "$1"
 }
@@ -387,24 +408,41 @@ reen_repo() {
     for tree in "${trees[@]}"; do reen_checkout "$tree" "$key"; done
 }
 
+# ^ invariant a mount the user did not list is a WARNING; a folder of the skip list was skipped on purpose and says nothing here
+reen_skip_line() {
+    if [ "$1" = WARNING ]; then reen_warn "$2"; fi
+}
+
 # ^ invariant known repositories = doctor's discovery under HOME (its bounds and skips) plus those of doctor's findings record
 # ^ invariant a failed or bounded discovery = one WARNING; the repositories found and the recorded ones are still scanned
+# ^ invariant a deadline reached = one WARNING with the count left; the record and the later install steps still run (#207)
 reen_repos() {
-    local dir show
+    local dir i
     if ! doctor_resolve_roots 2>"$DR_WORK/roots.err"; then
         first_message "$DR_WORK/roots.err"
         reen_warn "the repositories under your home were not searched: ${REPLY#"$GSG_NAME: "}"
         doctor_discover_reset
     elif ! doctor_discover 2>"$DR_WORK/discover.err"; then
-        first_message "$DR_WORK/discover.err"
-        reen_warn "not every repository under your home was checked: ${REPLY#"$GSG_NAME: "}"
+        if [ "$DR_TIMED_OUT" -eq 1 ]; then
+            reen_warn "not every repository under your home was checked: the search ran out of the pass's $REEN_BUDGET s; the repositories it found are still checked"
+        else
+            first_message "$DR_WORK/discover.err"
+            reen_warn "not every repository under your home was checked: ${REPLY#"$GSG_NAME: "}"
+        fi
     fi
+    doctor_skip_lines reen_skip_line
     for dir in "${DR_UNREADABLE[@]}"; do
         reen_warn "${dir//[[:cntrl:]]/?} cannot be read; repositories below it were not checked"
     done
     reen_recorded
     doctor_finish_discovery
-    for show in "${DR_SORTED[@]}"; do reen_repo "${DR_KEY_OF[$show]}" "$show"; done
+    for i in "${!DR_SORTED[@]}"; do
+        if [ "$SECONDS" -ge "$DR_DEADLINE" ]; then
+            reen_warn "$((${#DR_SORTED[@]} - i)) of ${#DR_SORTED[@]} repositories were not checked: the pass stops after $REEN_BUDGET s"
+            break
+        fi
+        reen_repo "${DR_KEY_OF[${DR_SORTED[i]}]}" "${DR_SORTED[i]}"
+    done
 }
 
 # ^ invariant the record is replaced by a rename in the state dir; an install with no change and no skip removes it

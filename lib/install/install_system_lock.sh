@@ -196,6 +196,8 @@ sys_record_value_ok() {
         reason) [ -z "$v" ] || [[ $SYS_UPDATE_REASONS == *" $v "* ]] ;;
         pending_seen) gsg_re "$v" '^[0-9]{1,9}$' SYS_COUNT_RE ;;
         cfg_owner) gsg_re "$v" '^[0-9]{1,10}:[0-9]{1,10}$' SYS_OWNER_RE ;;
+        # ^ security only these characters => lib/platform/win_system.sh:win_acl_restore_text prints it in a command line unchanged
+        target_acl) [ -z "$v" ] || gsg_re "$v" '^O:[A-Za-z0-9-]+G:[A-Za-z0-9-]+D:[A-Z]*(\([A-Za-z0-9;-]+\))*$' SYS_SDDL_RE ;;
         op) [ "$v" = install ] || [ "$v" = uninstall ] ;;
         phases)
             for w in $v; do [[ $SYS_PHASES == *" $w "* ]] || return 1; done
@@ -243,18 +245,21 @@ sys_record_write() {
 sys_pending_save() {
     local -a extra=()
     if sys_is_darwin; then extra=("cfg_owner=$SYS_CFG_OWNER"); fi
+    if sys_is_windows; then extra=("target_acl=$SYS_CFG_ACL"); fi
     sys_record_write "$SYS_PENDING" "$SYS_PENDING_MAGIC" "op=$SYS_PEND_OP" "target=$SYS_TARGET" "target_existed=$SYS_PEND_EXISTED" \
         "target_identity=$SYS_PEND_IDENTITY" "previous=$SYS_PEND_PREVIOUS" "proposed=$SYS_PEND_PROPOSED" "command=$SYS_PEND_COMMAND" \
         "previous_command=$SYS_PEND_PREVIOUS_COMMAND" "phases=$SYS_PEND_PHASES" "${extra[@]}"
 }
 
-# ^ invariant sys_pending_load reads the pending record into SR; macOS adds cfg_owner and sets SYS_CFG_OWNER from it (#189 design §6); rc 1 = REPLY says why
+# ^ invariant sys_pending_load reads the pending record into SR; macOS adds cfg_owner (SYS_CFG_OWNER, #189 design §6), Windows target_acl (SYS_CFG_ACL)
 sys_pending_load() {
     local -a keys=("${SYS_PENDING_KEYS[@]}")
-    SYS_CFG_OWNER=""
+    SYS_CFG_OWNER="" SYS_CFG_ACL=""
     if sys_is_darwin; then keys+=(cfg_owner); fi
+    if sys_is_windows; then keys+=(target_acl); fi
     sys_record_read "$SYS_PENDING" "$SYS_PENDING_MAGIC" "${keys[@]}" || return 1
     if sys_is_darwin; then SYS_CFG_OWNER="${SR[cfg_owner]}"; fi
+    if sys_is_windows; then SYS_CFG_ACL="${SR[target_acl]}"; fi
 }
 
 # ^ order the phase is recorded after its change and before the next one; the seam's injected stop comes right after the record

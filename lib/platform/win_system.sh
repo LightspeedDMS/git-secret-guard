@@ -262,7 +262,31 @@ win_acl_read() {
 
 # ^ invariant win_acl_keep FILE SDDL gives FILE the access list of SDDL and a trusted owner, both read back by the helper; rc 1 sets REPLY
 win_acl_keep() {
-    win_canon "$1" && win_helper acl-write "acl"$'\t'"$2"$'\t'"$REPLY"
+    local c k kind
+    win_canon "$1" || return 1
+    c="$REPLY"
+    # ^ invariant a protection verdict cached for c is stale once its access list is written => judged again (#190 r9b N21)
+    # ^ why an empty value, not unset; unset expands a path in its subscript again => $( runs, ] keeps the verdict (#190 r9c N28)
+    for kind in file exec; do k="$kind|$c" && WIN_JUDGED["$k"]=""; done
+    win_helper acl-write "acl"$'\t'"$2"$'\t'"$c"
+}
+
+# ^ invariant win_acl_restore_text FILE [SDDL] sets REPLY = a Command Prompt line an administrator runs to give FILE back its protection; rc 1 = unnamed
+# ^ invariant no SDDL => owner Administrators, icacls /reset to the list of its folder; SDDL => its DACL, owner Administrators (both probed, #190 r9)
+# ^ security a path with " or % or an SDDL outside [A-Za-z0-9:;()-] is refused => the printed line holds no text cmd or PowerShell reads as code
+win_acl_restore_text() {
+    local w q="'" d="${2:-}"
+    win_canon "$1" || return 1
+    w="${REPLY//\//\\}"
+    if [[ $w == *[\"%]* ]]; then REPLY="the path $w cannot be written into a command line"; return 1; fi
+    if [ -z "$d" ]; then
+        REPLY="icacls \"$w\" /setowner *S-1-5-32-544 && icacls \"$w\" /reset"
+        return 0
+    fi
+    d="D:${d#*D:}"
+    if [[ $d == *[!A-Za-z0-9:\;\(\)-]* ]]; then REPLY="the recorded access list cannot be written into a command line"; return 1; fi
+    w="${w//$q/$q$q}"
+    REPLY="powershell -NoProfile -Command \"\$a = Get-Acl -LiteralPath '$w'; \$a.SetSecurityDescriptorSddlForm('O:BA$d'); Set-Acl -LiteralPath '$w' -AclObject \$a\""
 }
 
 # ^ invariant win_git_root PATH sets REPLY = the canonical folder of a Git for Windows, from the folder or a git.exe in cmd, bin or its native half

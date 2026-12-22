@@ -96,10 +96,16 @@ sys_cfg_meta_kept() {
 }
 
 # ^ invariant sys_cfg_owner_plan sets SYS_CFG_OWNER = uid:gid of an existing target, or the Homebrew owner and its folder's group; "" off macOS
+# ^ invariant on Windows it sets SYS_CFG_ACL = the SDDL of an existing target instead ("" for none); the rollback gives it back (#190 r9 R2)
 # ^ see lib/platform/brew_system.sh:brew_system_dirs; coreutils gnubin leads PATH on macOS => stat is GNU stat, as in sys_cfg_meta
 sys_cfg_owner_plan() {
     local f="$SYS_TARGET" g
     SYS_CFG_OWNER=""
+    SYS_CFG_ACL=""
+    if sys_is_windows; then
+        if [ -e "$f" ]; then win_acl_read "$f" || { sys_say "$REPLY"; return 1; }; SYS_CFG_ACL="$REPLY"; fi
+        return 0
+    fi
     if ! sys_is_darwin; then return 0; fi
     if [ -e "$f" ]; then
         SYS_CFG_OWNER="$(stat -c '%u:%g' -- "$f")" || { sys_say "cannot read the owner of $f"; return 1; }
@@ -107,6 +113,26 @@ sys_cfg_owner_plan() {
     fi
     g="$(stat -c '%g' -- "${f%/*}")" || { sys_say "cannot read the group of ${f%/*}"; return 1; }
     SYS_CFG_OWNER="$SYS_BREW_UID:$g"
+}
+
+# ^ invariant sys_cfg_acl_restore [tell] gives the live target the access list SYS_CFG_ACL holds (Windows); rc 1 = said, with the line an administrator runs
+# ^ invariant tell writes nothing, names the line only => a run keeping its pending record changes nothing more (docs/system-install.md, #190 r9b N22)
+# ^ security the restored list is judged like the start judged the config; a recorded list the check refuses keeps the record, its line is never printed (N21)
+sys_cfg_acl_restore() {
+    if ! sys_is_windows || [ -z "${SYS_CFG_ACL:-}" ] || [ ! -e "$SYS_TARGET" ]; then return 0; fi
+    if [ "${1:-}" = tell ]; then
+        sys_say "kept the access list of $SYS_TARGET as it is"
+    elif ! win_acl_keep "$SYS_TARGET" "$SYS_CFG_ACL"; then
+        sys_say "the access list of $SYS_TARGET cannot be given back: $REPLY"
+    elif sys_path_protected "$SYS_TARGET" file; then
+        return 0
+    else
+        sys_say "the access list recorded for $SYS_TARGET leaves it unprotected: $REPLY; kept the pending record"
+        if win_acl_restore_text "$SYS_TARGET"; then sys_say "if it was protected before, an administrator's Command Prompt gives it the owner and access list of its folder back: $REPLY"; fi
+        return 1
+    fi
+    if win_acl_restore_text "$SYS_TARGET" "$SYS_CFG_ACL"; then sys_say "give it back as an administrator in a Command Prompt: $REPLY"; fi
+    return 1
 }
 
 # ^ invariant sys_cfg_chown FILE gives the live target back to SYS_CFG_OWNER (uid:gid, macOS only, #189 design §6); a copy or "" = no action; rc 1 = said
@@ -236,7 +262,7 @@ sys_rollback_pending() {
     printf '%s: rolling back the unfinished install of generation %s\n' "$GSG_NAME" "${proposed:-none}" >&2
     if [ -n "$ours" ] && sys_cfg_is "$ours" pre-commit commit-msg && [ -n "$prev" ]; then
         sys_cmd_generation "$prev" || { sys_say "kept $SYS_TARGET: the previous generation of $prev is gone"; return 1; }
-        sys_cfg_step "$SYS_TARGET" undo-switched "$ours" "$prev" || return 1
+        sys_cfg_step "$SYS_TARGET" undo-switched "$ours" "$prev" || { sys_cfg_acl_restore tell || :; return 1; }
     elif [ -n "$ours" ] && [ -z "$prev" ]; then
         for step in undo-commit-msg undo-pre-commit undo-command; do
             sys_cfg_values "$SYS_TARGET" || return 1
@@ -245,15 +271,18 @@ sys_rollback_pending() {
                 undo-pre-commit) sys_cfg_is "$ours" pre-commit || continue ;;
                 undo-command) sys_cfg_is "$ours" || continue ;;
             esac
-            sys_cfg_step "$SYS_TARGET" "$step" "$ours" "" || return 1
+            sys_cfg_step "$SYS_TARGET" "$step" "$ours" "" || { sys_cfg_acl_restore tell || :; return 1; }
             if [ -e "$SYS_TARGET" ]; then sys_target_identity "$SYS_TARGET" && ident="$REPLY"; fi
         done
     fi
     sys_cfg_values "$SYS_TARGET" || return 1
     if ! sys_cfg_is "" && ! { [ -n "$prev" ] && sys_cfg_is "$prev" pre-commit commit-msg; }; then
         sys_say "kept the pending record: the managed keys in $SYS_TARGET are neither this install's nor the previous ones"
+        sys_cfg_acl_restore tell || :
         return 1
     fi
+    # ^ hazard each undo step keeps the list it finds; a failed step left another one (#190 r9) => the recorded list, after the keys check
+    sys_cfg_acl_restore || return 1
     if [ "${SR[target_existed]}" = no ] && [ -n "$ident" ]; then sys_cfg_delete_created "$SYS_TARGET" "$ident" || :; fi
     if [ "${#SYS_LIVE_CMD[@]}" -eq 1 ] && sys_cmd_generation "${SYS_LIVE_CMD[0]}"; then live_gen="$REPLY"; fi
     if [ -n "$proposed" ] && ! sys_gen_named "$proposed" && [ "$proposed" != "$live_gen" ]; then

@@ -85,6 +85,25 @@ D/none does not exist or cannot be read" "the good tree and the cache"
 an item not named is not judged"
 }
 
+# ^ external Windows maps an inherited CREATOR OWNER entry to the owner the file has when its access list is written (#190 r9, measured)
+test_the_access_list_is_kept_on_a_config_git_rewrote_as_another_owner() {
+    local d="$SANDBOX/m/co"
+    mkdir -p -- "$d" || return 1
+    wsu_ps '$s = New-Object Security.AccessControl.DirectorySecurity
+        $s.SetSecurityDescriptorSddlForm("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;OICIIO;FA;;;CO)", "Access")
+        [IO.Directory]::SetAccessControl($args[0], $s)' "$(cygpath -w "$d")" || return 1
+    printf 'x\n' | tee "$d/orig" "$d/new" >/dev/null || return 1
+    wsu_icacls "$d/orig" /setowner '*S-1-5-32-544' && wsu_icacls "$d/orig" /reset && wsu_icacls "$d/new" /setowner "$WSU_USERS" && wsu_icacls "$d/new" /reset || return 1
+    wsu 'win_acl_read "$1" && want="$REPLY" || exit 1
+        win_acl_read "$2" && [[ $REPLY == *"(A;ID;FA;;;BU)"* ]] && echo "control: the inherited entry names the owner"
+        if win_acl_keep "$2" "$want"; then echo kept; else echo "$REPLY"; fi
+        win_acl_read "$2" && [ "${REPLY%%G:*}" = O:BA ] && [ "${REPLY#*D:}" = "${want#*D:}" ] && echo "owner Administrators, the access list of the original"' \
+        "$TEST_SANDBOX_MIXED/m/co/orig" "$TEST_SANDBOX_MIXED/m/co/new"
+    assert_eq "$OUT" "control: the inherited entry names the owner
+kept
+owner Administrators, the access list of the original" "the owner goes first, the access list follows it"
+}
+
 test_the_machine_folders_are_made_with_their_final_descriptor_and_a_foreign_one_is_refused() {
     local v="$SANDBOX/m/ProgramData/git-secret-guard"
     wsu 'sys_machine_dirs_check && sys_machine_dirs || exit 1
@@ -166,11 +185,15 @@ test_an_install_an_upgrade_and_an_uninstall_leave_the_foreign_config_bytes_and_a
     wsu "$WSU_LIFE"'GSG_SYSTEM_TEST_FAIL_AT=pre-commit; system_install_run'
     assert_rc 1 "stopped after the first event"
     assert_not_contains "$(<"$cfg")" "event = commit-msg"
+    # ^ hazard a failed step leaves another access list (#190 r9, the account's entry); a read entry stands in, a write entry fails the protection check
+    wsu_icacls "$cfg" /grant '*S-1-5-11:(RX)' || return 1
     wsu "$WSU_LIFE"'system_install_run'
     assert_rc 0 "the next install"
     assert_contains "$ERR" "rolling back the unfinished install of generation $v.1"
     assert_contains "$OUT" "installed generation $v.1"
     assert_contains "$OUT" 'share\bin\git-secret-guard.cmd'
+    wsu "$WSU_LIFE"'win_acl_read "$GIT_CONFIG_SYSTEM" && echo "$REPLY"'
+    assert_eq "$OUT" "$sddl" "the rollback gives back the access list recorded before the install"
     [ -f "$opt/releases/$v.1/libexec/jq.exe" ] && [ -f "$opt/releases/$v.1/share/jq" ] || fail "the generation holds its own jq and wrapper"
     assert_contains "$(<"$opt/releases/$v.1/share/settings")" "TASKKILL_BIN="
     assert_eq "$(git config --file "$cfg" --get-all hook.git-secret-guard.event | tr -d '\r' | paste -sd' ')" "pre-commit commit-msg" "both events"
@@ -200,6 +223,32 @@ no lock"
     wsu "$WSU_LIFE"'win_acl_read "$GIT_CONFIG_SYSTEM" && echo "$REPLY"; [ -e "$SYS_OPT" ] || [ -e "$SYS_VAR" ] || echo gone'
     assert_eq "$OUT" "$sddl
 gone" "the access list, the machine folders"
+}
+
+# ^ invariant a config found writable or not given back names the command restoring its access list (#190 r9; R3 refusal, R2 rollback)
+# ^ hazard a shared sandbox => only its own copy is weakened (#190 r9b B1); a ] in its folder name => a re-expanded path kept the verdict (r9c N28)
+# ^ why sys_target_resolve, not system_install_run; the refusal comes from it, no fixtures and no install (#190 r9c)
+test_a_weakened_system_config_names_the_command_that_gives_its_access_list_back() {
+    local cfg="$SANDBOX/m/we]ak/gitconfig" mixed="$TEST_SANDBOX_MIXED/m/we]ak/gitconfig" w
+    mkdir -p -- "$SANDBOX/m/we]ak" && printf '[core]\n\tautocrlf = true\n' >"$cfg" && w="$(cygpath -w "$cfg")" || return 1
+    wsu_icacls "$cfg" /grant "$WSU_USERS:(M)" || return 1
+    wsu 'export GIT_CONFIG_SYSTEM="$1"; SYS_GIT="$(command -v git)" && sys_target_resolve' "$mixed"
+    wsu_icacls "$cfg" /remove:g "$WSU_USERS" || return 1
+    assert_rc 1 "a writable config"
+    assert_contains "$ERR" "writable by S-1-5-32-545"
+    assert_contains "$ERR" "icacls \"$w\" /setowner *S-1-5-32-544 && icacls \"$w\" /reset"
+    wsu 'SYS_TARGET="$1" SYS_CFG_ACL="O:SYG:SYD:PAI(A;;FA;;;SY)"; win_acl_keep() { REPLY=no; return 1; }; sys_cfg_acl_restore' "$mixed"
+    assert_rc 1 "an access list the helper cannot give back"
+    assert_contains "$ERR" "cannot be given back: no"
+    assert_contains "$ERR" "powershell -NoProfile -Command \"\$a = Get-Acl -LiteralPath '$w'; \$a.SetSecurityDescriptorSddlForm('O:BAD:PAI(A;;FA;;;SY)'); Set-Acl -LiteralPath '$w' -AclObject \$a\""
+    # ^ invariant the start judged the config protected first (cached verdict); a recorded list granting Everyone write is judged again (#190 r9b N21)
+    wsu 'sys_path_protected "$1" file || exit 9; SYS_TARGET="$1" SYS_CFG_ACL="O:BAG:BAD:PAI(A;;FA;;;WD)(A;;FA;;;SY)(A;;FA;;;BA)"; sys_cfg_acl_restore' "$mixed"
+    wsu_icacls "$cfg" /reset || return 1
+    assert_rc 1 "a recorded list the protection check refuses"
+    assert_contains "$ERR" "leaves it unprotected"
+    assert_contains "$ERR" "writable by S-1-1-0"
+    assert_contains "$ERR" "icacls \"$w\" /setowner *S-1-5-32-544 && icacls \"$w\" /reset"
+    assert_not_contains "$ERR" "SetSecurityDescriptorSddlForm"
 }
 
 # ^ invariant the lock names a Windows pid and its creation time; a pid without a process or with another time is stale, a failed helper is a live holder

@@ -76,8 +76,23 @@ under `env -i`. From Git Bash, start it by its absolute path. A `GSG_SYSTEM_TEST
 | updater | the Task Scheduler task `git-secret-guard-system-update`, run by SYSTEM |
 
 The two folders come from Windows' own settings, not from the environment. **The access list of the system config is kept**: after each
-write, install compares it with the one from before and puts it back when Git changed it. An `include.path` in that file must have
-the form `C:/...`.
+write, install compares it with the one from before and puts it back when Git changed it. An install that fails half way gives the config
+back the access list it had before the install began, or says that it could not and prints the command that does. An `include.path` in
+that file must have the form `C:/...`.
+
+### When the system config is not protected
+
+Every `--system` command refuses a system config that another account may change: `the system config is not protected: <path> is writable
+by <SID>`. It never repairs it itself, since it cannot tell a weakening of its own from somebody else's. If the file was protected before,
+an administrator's Command Prompt gives it back the owner Administrators and the access list its folder hands down (as Git's Setup left
+it), and the refusal prints the line with its path:
+
+```bat
+icacls "C:\Program Files\Git\etc\gitconfig" /setowner *S-1-5-32-544 && icacls "C:\Program Files\Git\etc\gitconfig" /reset
+```
+
+`/reset` drops the entries somebody added to the file by hand. A failed install that cannot restore the list prints a PowerShell line
+instead, with the exact list it recorded before the install.
 
 The execution check of a new generation runs as `LOCAL SERVICE`, through a short-lived task. What a failed check says:
 [Hardened machines](system-install.md#hardened-machines).
@@ -158,6 +173,24 @@ changes no `PATH`, no SmartGit and no GitHub Desktop settings.
 - **Files an elevated process creates** belong to the Administrators group (measured: the default owner of an elevated token).
   The machine folders do not rely on it: they carry an `OWNER RIGHTS` entry with read control only, so another owner could not change the
   access list. Such an owner is accepted only below a folder with this entry.
+- **The system config's access list, owner first.** Git writes `etc/gitconfig` through a lock file and a rename, so the new file belongs to
+  whoever ran git. Run from Git Bash or by the built-in Administrator, that is the account itself, and the file inherits Program Files'
+  `CREATOR OWNER` entry as an entry for that account. Windows maps `CREATOR OWNER` to the owner the file has *when its access list is
+  written*, so `acl-write` (`Invoke-AclWrite`) sets an untrusted owner to Administrators first and writes the list after it. The other
+  order brought the account's entry back and failed the first runner install (#190 r9). It was measured on a file the account made under a
+  folder with Git's `etc` list: account-made fails, then holds; SYSTEM- and Administrators-owned files are unchanged. The unit
+  (`test_the_access_list_is_kept_on_a_config_git_rewrote_as_another_owner`) gives a file the owner Users with `icacls /setowner` plus `/reset`.
+  Only the runner shows it on the real Program Files file, written by an account whose token makes itself the owner. `win_seal` sets owner and list in one call,
+  which maps the entry to the new owner.
+- **The pending record keeps the config's access list.** On Windows it holds `target_acl=<SDDL>` (`sys_cfg_owner_plan`, read back through
+  `sys_pending_load`; letters, digits and `:;()-` only). Each undo step keeps the list it finds, which a failed step may already have changed,
+  so `sys_rollback_pending` ends with `sys_cfg_acl_restore`, after its keys check: a run that keeps its pending record (a failed undo step,
+  keys neither this install's nor the previous ones) writes no list, it only names the PowerShell line (`sys_cfg_acl_restore tell`). A restore
+  is judged again like the start judged the config (`win_acl_keep` drops the verdict `win_protected` cached for that path). A recorded list the
+  check refuses keeps the record, and its line is never printed; the `icacls /setowner` plus `/reset` line is printed instead, as in the
+  protection refusal, which has no record of the list. A failed restore keeps the record and prints `win_acl_restore_text`'s PowerShell
+  line. .NET writes an access list in canonical order (an Everyone entry first, measured), so a hand-written list in another order never
+  reads back as the same key; a recorded list comes from a read-back and is canonical already.
 - **The lock** names `<Windows pid>:<creation time>`. A holder the helper cannot read counts as alive.
 - **Temporary files.** `/tmp` of an elevated Git Bash is the person's own Temp, where that person's other programs can swap a file. The start of
   every privileged command therefore sets `TMPDIR` before the first program that needs one (`win_private_tmp`): to the private state folder,

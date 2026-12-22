@@ -277,8 +277,9 @@ function Invoke-AclWrite($Request) {
         $path = $r[2].Replace('/', '\')
         $want = New-Object Security.AccessControl.RawSecurityDescriptor($r[1])
         $key = Get-AclKey $want
-        if ((Get-AclKey (Get-Raw $path)) -ne $key) { Set-Descriptor $path $r[1] 'Access' }
+        # ^ order owner before the access list; Windows maps an inherited CREATOR OWNER entry to the owner at write time => the account came back (#190 r9)
         if (-not $Trusted.ContainsKey((Get-Raw $path).Owner.Value)) { Set-Descriptor $path 'O:BA' 'Owner' }
+        if ((Get-AclKey (Get-Raw $path)) -ne $key) { Set-Descriptor $path $r[1] 'Access' }
         $now = Get-Raw $path
         if ((Get-AclKey $now) -ne $key) { throw "the access list of $(Show $path) cannot be kept" }
         if (-not $Trusted.ContainsKey($now.Owner.Value)) { throw "the owner of $(Show $path) cannot be kept" }

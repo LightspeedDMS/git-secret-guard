@@ -514,7 +514,9 @@ phases), and every later lifecycle run reads it under the lock:
 - **An unfinished install is rolled back** (`rolling back the unfinished install of generation <id>`): the keys this run wrote are
   removed (an upgrade's command switched back), a system config it created is deleted while empty, and the new generation is removed.
   Each undo runs only while the live values are still the ones the run left; otherwise `kept the pending record: ...` and exit 1,
-  changing nothing more. `install --system` then installs again; `uninstall --system` goes on to remove.
+  changing nothing more. `install --system` then installs again; `uninstall --system` goes on to remove. On Windows the config also gets
+  back the access list recorded before the install, or the run keeps the pending record and prints the command that restores it
+  ([system-install-windows.md](system-install-windows.md#when-the-system-config-is-not-protected)).
 - **An install killed after its machine state was written** is finished, not undone: `finishing the install of generation <id> (its
   state was written); nothing to roll back`.
 - **An unfinished uninstall is finished** by `uninstall --system` (`finishing the pending uninstall`); `install --system` refuses until

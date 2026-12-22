@@ -43,7 +43,7 @@ sys_ld_reachable() {
 # ^ invariant sys_ld_texts sets SYS_JOB_TEXTS and SYS_JOB_SHAS (action, plist, plist); the action is bash 3.2 (/bin/bash), builtins only
 # ^ invariant the action reads at most SYS_RECORD_MAX_LINES lines of the state, magic first, execs the active generation's CLI from /
 sys_ld_texts() {
-    local p i action plist
+    local p action plist
     for p in "$SYS_OPT" "$SYS_VAR" "$SYS_RELEASES" "${SYS_JOB_PATHS[0]}"; do
         if ! gsg_re "$p" "$SYS_JOB_PATH_RE" SYS_JOB_PATH_RE; then
             sys_say "${p//[[:cntrl:]]/?} cannot be written into the auto-update job (a character outside [A-Za-z0-9._/+@-]); nothing changed"
@@ -79,11 +79,7 @@ sys_ld_texts() {
         printf '%s\n' '    <key>StandardErrorPath</key>'
         launchd_string 4 "$SYS_VAR/update.log"
         printf '%s\n' '    <key>ProcessType</key>' '    <string>Background</string>' '</dict>' '</plist>')" || return 1
-    SYS_JOB_TEXTS=("$action" "$plist" "$plist") SYS_JOB_SHAS=()
-    for i in 0 1 2; do
-        sys_job_sha_text "${SYS_JOB_TEXTS[$i]}" || { sys_say "cannot hash the text of ${SYS_JOB_PATHS[$i]}; nothing changed"; return 1; }
-        SYS_JOB_SHAS+=("$REPLY")
-    done
+    sys_job_set_texts "$action" "$plist" "$plist"
 }
 
 # ^ invariant sys_ld_plist_owned I MODE; rc 0 = no plist, or our line-3 marker plus the recorded hash (MODE write also its text); rc 1 sets REPLY
@@ -237,10 +233,7 @@ sys_ld_remove() {
     rm -f -- "${SYS_JOB_PATHS[1]}" || { REPLY="cannot remove ${SYS_JOB_PATHS[1]}"; return 1; }
     sys_ld_call enable "system/$SYS_LD_LABEL" || { REPLY="launchctl enable system/$SYS_LD_LABEL failed"; return 1; }
     sys_job_mark "$pend" job-gone || { REPLY="cannot record the phase job-gone"; return 1; }
-    rm -f -- "${SYS_JOB_PATHS[0]}" || { REPLY="cannot remove ${SYS_JOB_PATHS[0]}"; return 1; }
-    sys_job_mark "$pend" action-gone || { REPLY="cannot record the phase action-gone"; return 1; }
-    sys_job_checkout_remove || return 1
-    sys_job_mark "$pend" checkout-gone || { REPLY="cannot record the phase checkout-gone"; return 1; }
+    sys_job_remove_rest "$pend"
 }
 
 # ^ invariant the parent of a daemon run whose stdout and stderr are both update.log (design §9a log row); rc = the child's status

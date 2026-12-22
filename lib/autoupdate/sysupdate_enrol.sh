@@ -86,7 +86,7 @@ sys_enrol_git_failed() {
 sys_enrol_build() {
     local dir commit i
     # shellcheck disable=SC2034 # read by lib/autoupdate/autoupdate.sh:autoupdate_fetch and autoupdate_git_bounded through dynamic scope
-    local TIMEOUT_BIN="$INSTALL_TIMEOUT_BIN" SETSID_BIN="$SYS_EXEC_SETSID" AU_WORK="$GSG_STAGE"
+    local TIMEOUT_BIN="$INSTALL_TIMEOUT_BIN" SETSID_BIN="${SYS_EXEC_SETSID:-}" AU_WORK="$GSG_STAGE"
     local -a keys=(remote.origin.url remote.origin.fetch branch.main.remote branch.main.merge)
     local -a vals=("$SYS_ENROL_ORIGIN" "$SYS_CHECKOUT_FETCH" "origin" "refs/heads/main")
     if ! sys_autoupdate_load; then sys_say "the auto-update record $SYS_VAR/autoupdate cannot be used: $REPLY; remove it and run again; nothing changed"; return 1; fi
@@ -117,6 +117,8 @@ sys_enrol_build() {
         return 1
     fi
     autoupdate_git_bounded checkout -q -B main "$commit" || { sys_enrol_git_failed "git checkout"; return; }
+    # ^ external Git for Windows accepts a repository owned by Administrators for SYSTEM and every elevated administrator, not one owned by a person
+    if sys_is_windows && ! win_seal "$dir"; then sys_say "--auto-update: the access list of the new checkout cannot be set: $REPLY; nothing changed"; return 1; fi
     sys_target_identity "$dir" || return 1
     SYS_ENROL_ID="$REPLY"
     if ! sys_checkout_trusted "$dir" "$SYS_ENROL_ORIGIN" "$SYS_ENROL_ID"; then sys_say "--auto-update: the new checkout fails its check: $REPLY; nothing changed"; return 1; fi

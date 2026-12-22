@@ -2,8 +2,8 @@
 
 ACCT_MAGIC="gsg-account-report 1"
 # ^ coupled lib/inspect/system_audit.sh:sys_frame_validate reads ACCT_CLASSES; a class goes into acct_text too
-ACCT_CLASSES=" git git-old effective disabled event-disabled absent probe-failed origin origin-empty wins-per-user wins-system wins-unrecognised wins-none
- system-stanza system-unrecognised candidate repo repo-broken unreadable no-profile incomplete scope-skipped "
+ACCT_CLASSES=" git git-old effective disabled event-disabled absent probe-failed origin origin-empty wins-per-user wins-system wins-unrecognised wins-none "
+ACCT_CLASSES+="system-stanza system-unrecognised candidate repo repo-broken unreadable no-profile incomplete scope-skipped "
 ACCT_GAP_CLASSES=" git-old disabled event-disabled absent wins-unrecognised wins-none repo-broken unreadable "
 ACCT_INCOMPLETE_CLASSES=" probe-failed incomplete "
 ACCT_ORIGIN_RE='^hook\.(git-secret-guard|pre-commit|commit-msg)\.|^core\.hookspath$'
@@ -183,7 +183,7 @@ acct_home_scope() {
 # ^ security a git in the account's own folders is named, never run by the central audit (its PATH holds the trusted folders only)
 acct_candidates() {
     local f g
-    for f in "$HOME/.local/bin/git" "$HOME/bin/git"; do
+    for f in "$HOME/.local/bin/git" "$HOME/bin/git" "$HOME/AppData/Local/Programs/Git/cmd/git"; do
         if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
         for g in "${ACCT_GITS[@]}"; do if [ "$g" = "$f" ]; then continue 2; fi; done
         acct_row candidate - - "$f" -

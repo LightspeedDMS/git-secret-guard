@@ -487,6 +487,25 @@ and not part of `tests.yml`. It runs only by `workflow_dispatch`.
   `facts.txt` (prefix, owner, the gitconfig's owner before install, origin, the CA file), `exit-codes.txt`, `ld-update.log` (the
   LaunchDaemon's own log, copied before the uninstall removes it) and each step's output. The job fails on any FAIL. Pinned by
   `test_the_macos_system_job_runs_the_e2e_as_root_on_arm64_and_uploads_its_logs`.
+- **The Windows system job (#190).** `windows-system` runs on `windows-2025` (elevated) and starts `tests/platform/windows-system-e2e.sh`, whose
+  Windows half is `windows-system-e2e.ps1`. Both refuse outside GitHub Actions: they make accounts, change a user right and add a
+  root certificate. The release is a sandbox one, as in the macOS job, served from `https://localhost` with a throwaway CA.
+  - **The certificate.** Git for Windows checks revocation when it runs without a system config, so the CA also signs an empty revocation list,
+    served over plain HTTP. The CA goes into the machine's root store and is deleted at the end.
+  - **Two standard accounts**, one with the batch logon right given by the test, one without.
+  - **The run:** refusals (a source a person owns, a foreign task of our name, whose refusal must name the commands to look at it and delete
+    it, a changed `SYSTEMROOT`), `install --system --auto-update`, clean and blocked commits of both accounts and their attempts to write machine
+    files, `status --system`, `doctor --system --with-repos` with the profile loaded, then unloaded, and with the logon denied, an audit stopped
+    by TERM during its check task (started by its MSYS path with spaces; no task, folder or process of the account may be left), a release
+    installed through the task, an uninstall blocked by an open file and its retry, and an install where Git has no system config.
+  - **Compared before and after:** user rights, tasks outside `\Microsoft\`, group members, the machine `Path`, the bytes and access list of the
+    system config, and each account's `.gitconfig` and git-secret-guard state across the update and the uninstall.
+
+  A failed precondition is a `FAIL` and ends the run; every check prints `PASS` or `FAIL` with the measured value, and a `FAIL` the wanted one
+  too. The teardown is checked as well (each step, then no folder, task, account, CA or private temporary folder left) before the verdict.
+  Read `launcher.log` (every PASS and FAIL line), `summary.txt`, `facts.txt`, `update.log`, the task as XML (`task-installed.xml`, `task-updated.xml`), the access lists (`acl-*.txt`),
+  `gitconfig.before`, `.installed`, `.updated`, `.uninstalled` and `.after`, and each step's output in the `windows-system` artifact. Pinned by
+  `test_the_windows_system_job_runs_the_e2e_and_uploads_its_logs`.
 
 ### What had to change for the runner (and what did not)
 

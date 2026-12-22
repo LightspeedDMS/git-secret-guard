@@ -319,7 +319,7 @@ doctor_check_hook_config() {
         doctor_values_text "$cmd_n" "$cmd_ok" "$cmd_src" "the installed hook"
         msg="run git-secret-guard install"
         # ^ why the generation CLI, not install; a system-only account (share adopted by sv_adopt_share) needs no per-user install (review D-N3)
-        if [ "$SV_OK" -eq 1 ] && [ "$GSG_SHARE" = "$SV_SHARE" ]; then msg="remove the other value, then check with $SV_SHARE/bin/$GSG_NAME doctor"; fi
+        if [ "$SV_OK" -eq 1 ] && [ "$GSG_SHARE" = "$SV_SHARE" ]; then msg="remove the other value, then check with $SV_CLI doctor"; fi
         doctor_machine_line PROBLEM "hook: hook.git-secret-guard.command $REPLY, want exactly one, the installed hook [$want]; $msg"
         bad=1
     elif msg="$(tool_unusable "hook command" "$hookfile")"; then

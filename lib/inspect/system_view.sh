@@ -5,10 +5,19 @@ SV_OK=0
 SV_ID=""
 SV_SHARE=""
 SV_CMD=""
+SV_CLI=""
 SV_REASON=""
 
-# ^ why an early return off Linux and macOS (#189), not a git run; --system refuses there (#190) => no protected generation; a failed fill counts as Linux
-sv_platform_off() { gsg_os_fill && [ "$GSG_UNAME_S" != Linux ] && [ "$GSG_UNAME_S" != Darwin ]; }
+# ^ why an early return off Linux, macOS (#189) and Git for Windows (#190), not a git run; --system refuses elsewhere; a failed fill counts as Linux
+# ^ why sys_is_windows, not GSG_UNAME_S; the Windows bodies run only under a bash of Git for Windows, as every --system command
+sv_platform_off() { gsg_os_fill && [ "$GSG_UNAME_S" != Linux ] && [ "$GSG_UNAME_S" != Darwin ] && ! sys_is_windows; }
+
+# ^ invariant sv_releases ROOT sets SYS_OPT, SYS_VAR and SYS_RELEASES (locals of sv_detect); rc 1 = the machine folders are unknown
+sv_releases() {
+    SYS_OPT="$1/opt/git-secret-guard" SYS_VAR=""
+    if sys_is_windows && ! win_machine_paths "$1"; then return 1; fi
+    SYS_RELEASES="$SYS_OPT/releases"
+}
 
 # ^ invariant SV_FOUND=1 = git's scoped listing holds a system-scope hook.git-secret-guard key; SV_OK=1 = it is exactly a protected generation's stanza
 # ^ invariant the caller's env decides => GIT_CONFIG_NOSYSTEM=1 lists no system scope, SV_FOUND stays 0 and nothing new is printed (design §0.8)
@@ -17,7 +26,7 @@ sv_platform_off() { gsg_os_fill && [ "$GSG_UNAME_S" != Linux ] && [ "$GSG_UNAME_
 sv_detect() {
     local i root="" n_cmd=0 n_ev=0 pre=0 msg=0 cmd=""
     # shellcheck disable=SC2034 # SYS_DIRS_OK is read by lib/install/install_system_paths.sh:sys_entry_ok, called below
-    local SYS_RELEASES SYS_DIRS_OK=""
+    local SYS_OPT SYS_VAR SYS_RELEASES SYS_DIRS_OK=""
     local -a SYS_TRUSTED_UIDS=(0)
     SV_FOUND=0 SV_OK=0 SV_ID="" SV_SHARE="" SV_CMD="" SV_REASON=""
     if sv_platform_off; then return 0; fi
@@ -36,13 +45,14 @@ sv_detect() {
     done
     if [ "$SV_FOUND" -eq 0 ]; then return 0; fi
     if sys_test_mode; then root="$GSG_SYSTEM_TEST_ROOT" && SYS_TRUSTED_UIDS+=("$EUID") && sys_seam_announce; fi
-    SYS_RELEASES="$root/opt/git-secret-guard/releases"
+    if ! sv_releases "$root"; then SV_REASON="the machine folders are unknown: $REPLY" && return 0; fi
     if [ "$n_cmd" -ne 1 ]; then SV_REASON="the system config has $n_cmd hook commands, want one" && return 0; fi
     if [ "$n_ev" -ne 2 ] || [ "$pre" -ne 1 ] || [ "$msg" -ne 1 ]; then SV_REASON="the system config does not list exactly the events pre-commit and commit-msg" && return 0; fi
     if ! sys_cmd_generation "$cmd"; then SV_REASON="the system hook command names no protected generation in $SYS_RELEASES" && return 0; fi
     SV_ID="$REPLY" SV_SHARE="$SYS_RELEASES/$REPLY/share"
     if ! sys_gen_protected "${SV_SHARE%/share}"; then SV_REASON="generation $SV_ID is not protected: $REPLY" && return 0; fi
-    SV_CMD="$cmd" SV_OK=1
+    if ! sys_cli_name "$SV_ID"; then SV_REASON="the command of generation $SV_ID cannot be named" && return 0; fi
+    SV_CLI="$REPLY" SV_CMD="$cmd" SV_OK=1
 }
 
 # ^ invariant without a per-user state a recognised generation becomes GSG_SHARE => tools, settings, rule file and the wanted command are the generation's
@@ -86,7 +96,7 @@ system_coexist_note() {
     sv_detect
     if [ "$SV_OK" -eq 1 ]; then
         printf '%s: a system install (generation %s) also covers this account; the per-user command wins; to hand over: %s uninstall, then check with %s status\n' \
-            "$GSG_NAME" "$SV_ID" "$GSG_NAME" "$SV_SHARE/bin/$GSG_NAME"
+            "$GSG_NAME" "$SV_ID" "$GSG_NAME" "$SV_CLI"
     fi
     return 0
 }
@@ -97,7 +107,7 @@ sv_winner_line() {
     if sv_winner_cmd && [ "$REPLY" = "$SV_CMD" ]; then
         "$cb" ok command "the system command wins (generation $SV_ID)"
     else
-        "$cb" PROBLEM command "MISMATCH (another hook.git-secret-guard.command wins over the system generation $SV_ID; remove it, then check with $SV_SHARE/bin/$GSG_NAME status)"
+        "$cb" PROBLEM command "MISMATCH (another hook.git-secret-guard.command wins over the system generation $SV_ID; remove it, then check with $SV_CLI status)"
     fi
 }
 
@@ -109,7 +119,7 @@ sv_status_user() {
     status_section install
     status_line ok installed "system generation $SV_ID (no per-user install)"
     status_line info "share dir" "$GSG_SHARE"
-    status_line info CLI "$SV_SHARE/bin/$GSG_NAME"
+    status_line info CLI "$SV_CLI"
     status_hook_command
     status_hook_files
     sv_winner_line status_line

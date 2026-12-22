@@ -88,10 +88,8 @@ test_the_platform_verdict_names_the_follow_up_story_of_each_platform() {
     assert_eq "$out" "rc=0
 rc=0
 rc=0
-git-secret-guard: --system is not supported on Windows yet (#190)
-rc=2
-git-secret-guard: --system is not supported on Windows yet (#190)
-rc=2
+rc=0
+rc=0
 git-secret-guard: --system is not supported on this platform
 rc=2" "each platform string"
 }
@@ -109,6 +107,18 @@ test_a_system_run_sources_each_library_once() {
     dup="$(awk -v cli="$SYS_SRC/bin/git-secret-guard:" 'index($0, cli) && match($0, /source [^ ]*\/lib\/[^ ]*\.sh$/) {
         n[substr($0, RSTART + 7)]++ } END { for (f in n) if (n[f] > 1) print n[f] " " f }' "$trace" | sort)"
     assert_eq "$dup" "" "no library sourced twice by the CLI"
+}
+
+# ^ invariant a gsg_loaded word off the main loop and off every case "$gsg_loaded" guard (two names run together) => the library sourced twice
+test_every_word_of_gsg_loaded_is_a_library_of_the_main_loop() {
+    local out
+    out="$(awk '/^for lib in / { sub(/^for lib in /, ""); sub(/; do$/, ""); n = split($0, w, " "); for (i = 1; i <= n; i++) lib[w[i]] = 1; found = 1 }
+        /case "\$gsg_loaded" in \*" [^ ]+ "\*/ { g = $0; sub(/.*in \*" /, "", g); sub(/ "\*.*/, "", g); lib[g] = 1 }
+        match($0, /gsg_loaded="[^"]*"/) { s[++k] = substr($0, RSTART + 12, RLENGTH - 13); at[k] = NR }
+        END { if (!found) { print "no main loop"; exit }
+              for (j = 1; j <= k; j++) { n = split(s[j], w, " "); for (i = 1; i <= n; i++) if (w[i] !~ /^\$/ && !(w[i] in lib)) print at[j] ": " w[i] } }' \
+        "$GSG_PROJECT/bin/git-secret-guard")"
+    assert_eq "$out" "" "every gsg_loaded word names a library of the main loop or of a gsg_loaded guard"
 }
 
 run_file_tests

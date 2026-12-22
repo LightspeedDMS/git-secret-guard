@@ -318,4 +318,14 @@ test_status_system_and_the_plain_views_of_a_system_install() {
     sys_view_hangup
 }
 
+# ^ invariant the match of acct_verdict (*" class "*) finds every gap and incomplete class; a line break in ACCT_CLASSES hid wins-none (#208)
+test_every_gap_and_incomplete_class_is_a_class_of_the_account_report() {
+    local out rc=0 c
+    # shellcheck source=lib/inspect/system_account.sh
+    out="$(source "$GSG_PROJECT/lib/inspect/system_account.sh" || exit 9
+        for c in $ACCT_GAP_CLASSES $ACCT_INCOMPLETE_CLASSES; do [[ $ACCT_CLASSES == *" $c "* ]] || echo "$c"; done)" || rc=$?
+    assert_eq "$rc" 0 "the library loads"
+    assert_eq "$out" "" "no gap or incomplete class is missing from ACCT_CLASSES"
+}
+
 run_file_tests "$@"

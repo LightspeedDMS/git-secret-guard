@@ -6,10 +6,11 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 # ^ invariant #189 helpers of the macOS --system start; the pure ones run on any platform, the BSD judge test on macOS alone
 
 # ^ invariant lib_bash LIBS BODY ARGS... runs BODY in a clean bash after lib/<name>.sh of each LIBS word; $1.. = ARGS; rc 9 = a source failed
+# ^ why sys_is_windows answers no, not the real platform; these units test the shared Linux and macOS bodies on Git for Windows too (#190)
 lib_bash() {
     local libs="$1" body="$2" script
     shift 2
-    script='p="$1" && shift && for l in '"$libs"'; do source "$p/lib/$l.sh" || exit 9; done'
+    script='p="$1" && shift && for l in '"$libs"'; do source "$p/lib/$l.sh" || exit 9; done; sys_is_windows() { return 1; }'
     run_cap env -i PATH="$TEST_BASE_PATH" LC_ALL=C bash -c "$script"$'\n'"$body" lib_bash "$GSG_PROJECT" "$@"
 }
 
@@ -789,12 +790,12 @@ test_the_generation_check_puts_gnubin_dir_first_as_the_hook_does() {
     rm -rf -- "$s" && mkdir -p -- "$s/lib/core" "$s/lib/install" "$s/lib/scan" "$s/bin" "$s/gnu" || return 1
     cp -- "$GSG_PROJECT/lib/core/common.sh" "$s/lib/core/" && cp -- "$GSG_PROJECT/lib/install/install_system_check.sh" "$s/lib/install/" || return 1
     printf 'rule\n' >"$s/lib/scan/betterleaks-rule.toml" && sum="$(printf 'rule\n' | sha256sum)" || return 1
-    for t in jq trufflehog betterleaks setsid timeout; do printf '#!/bin/sh\nexit 0\n' >"$s/bin/$t" && chmod 755 "$s/bin/$t" || return 1; done
+    for t in jq trufflehog betterleaks setsid taskkill timeout; do printf '#!/bin/sh\nexit 0\n' >"$s/bin/$t" && chmod 755 "$s/bin/$t" || return 1; done
     printf '#!/bin/sh\n: >"%s/used"\necho "%s  -"\n' "$s" "${sum%% *}" >"$s/gnu/sha256sum" && chmod 755 "$s/gnu/sha256sum" || return 1
     for t in gnu "$s/gnu"; do
         rm -f -- "$s/used"
-        printf 'JQ_BIN=%q\nTRUFFLEHOG_BIN=%q\nBETTERLEAKS_BIN=%q\nSETSID_BIN=%q\nTIMEOUT_BIN=%q\nBETTERLEAKS_RULE_SHA256=%q\nGNUBIN_DIR=%q\n' "$s/bin/jq" \
-            "$s/bin/trufflehog" "$s/bin/betterleaks" "$s/bin/setsid" "$s/bin/timeout" "${sum%% *}" "$t" >"$s/settings" || return 1
+        printf 'JQ_BIN=%q\nTRUFFLEHOG_BIN=%q\nBETTERLEAKS_BIN=%q\nSETSID_BIN=%q\nTASKKILL_BIN=%q\nTIMEOUT_BIN=%q\nBETTERLEAKS_RULE_SHA256=%q\nGNUBIN_DIR=%q\n' "$s/bin/jq" \
+            "$s/bin/trufflehog" "$s/bin/betterleaks" "$s/bin/setsid" "$s/bin/taskkill" "$s/bin/timeout" "${sum%% *}" "$t" >"$s/settings" || return 1
         run_cap env -i PATH=/usr/bin:/bin HOME=/ LC_ALL=C "$BASH" --norc --noprofile "$s/lib/install/install_system_check.sh" "$s"
         if [ "$t" = gnu ]; then
             assert_rc 1 "a relative GNUBIN_DIR fails the check"
@@ -834,6 +835,32 @@ test_a_rule_file_the_generation_cannot_hash_is_named_as_such_not_as_an_exec_bloc
     assert_contains "$ERR" "an ordinary account cannot hash its rule file $SANDBOX/rel/g/share/lib/scan/betterleaks-rule.toml" "names the rule file"
     assert_contains "$ERR" "GNUBIN_DIR" "names the sha256sum folder of the settings"
     assert_not_contains "$ERR" "blocked:" "no exec-block cause"
+}
+
+# ^ invariant #190 r7; a dying check prints its own error (stderr joins stdout) => the refusal shows it; only silence gets the exec-block hint
+test_an_unnamed_check_failure_shows_its_own_line_and_only_silence_gets_the_exec_block_hint() {
+    local ss=/usr/bin/setsid to=/usr/bin/timeout c="$SANDBOX/rel/g/share/lib"
+    if [ "$TEST_OS" = Darwin ]; then brew_facts "no Homebrew" && ss="$BREW_PREFIX/opt/util-linux/bin/setsid" to="$BREW_PREFIX/opt/coreutils/libexec/gnubin/timeout"; fi
+    [ -x "$ss" ] && [ -x "$to" ] || skip_test "no setsid or timeout"
+    mkdir -p -- "$c/install" "$c/core" "$SANDBOX/machine" && cp -- "$GSG_PROJECT/lib/install/install_system_check.sh" "$c/install/" || return 1
+    # shellcheck disable=SC2016 # expanded by the check script under set -u
+    printf '%s\n' ': "$GSG_R7_UNSET"' >"$c/core/common.sh" || return 1
+    # shellcheck disable=SC2016 # expanded by the child bash
+    local body='GSG_SYSTEM_TEST_ROOT="$1/machine" SYS_RELEASES="$1/rel" GSG_STAGE="$1"
+        SYS_EXEC_SETSID="$2" INSTALL_TIMEOUT_BIN="$3" SYS_EXEC_ENV=/usr/bin/env SYS_BASH="$BASH"; sys_gen_exec_check g'
+    lib_bash "core/common install/install_system_paths install/install_system_gen" "$body" "$SANDBOX" "$ss" "$to"
+    assert_rc 1 "a check that dies fails"
+    assert_contains "$ERR" "the execution check of generation g failed (status 1)" "names the status"
+    assert_contains "$ERR" "GSG_R7_UNSET: unbound variable" "shows the check's own error"
+    assert_not_contains "$ERR" "blocked:" "no exec-block cause for an error the check printed"
+    printf 'exit 1\n' >"$c/install/install_system_check.sh" || return 1
+    lib_bash "core/common install/install_system_paths install/install_system_gen" "$body" "$SANDBOX" "$ss" "$to"
+    assert_rc 1 "a silent check fails"
+    assert_contains "$ERR" "the execution check of generation g failed (status 1) and printed nothing" "says it printed nothing"
+    assert_contains "$ERR" "blocked:" "silence keeps the exec-block cause"
+    printf '%s\n' "printf 'fail\\tsetsid\\t127\\n'; printf 'a\\aB\\n'; exit 1" >"$c/install/install_system_check.sh" || return 1
+    lib_bash "core/common install/install_system_paths install/install_system_gen" "$body" "$SANDBOX" "$ss" "$to"
+    assert_contains "$ERR" "failed (status 1): fail setsid 127; a?B" "a TAB reads as a space, another control character as ?"
 }
 
 # ^ invariant #189 D5; the test PATH puts the platform's own chown first (BSD /usr/sbin/chown on macOS, the one a root install runs)

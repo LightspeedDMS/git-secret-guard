@@ -10,7 +10,8 @@ base folder of `sys_begin` (default `SANDBOX`; it sets umask 022 for the test, s
 make the sandbox group-writable; `gsgsys_umask` tests other masks), `gsgsys`, `gsgsys_umask`,
 `sys_lib_bash` (one install or uninstall --system step in one shell, no CLI start), `sys_machine_untouched`, `sys_reset_machine`,
 `sys_cfg`, `sys_state_value` and the end markers `SYS_DONE` and `SYS_STOP_PLANNED`; for `tests/install/` and
-`tests/inspect/`) and `noexec.sh` (a folder where no program can run, for the noexec `TMPDIR` tests, and `noexec_left`, a checked count of
+`tests/inspect/`), `windows_system.sh` (the same install on Windows, #190: scratch machine folders and the libraries in one shell; for
+`tests/install/` and `tests/inspect/`) and `noexec.sh` (a folder where no program can run, for the noexec `TMPDIR` tests, and `noexec_left`, a checked count of
 what a run left in a folder, #101).
 
 - **Rule:** a test file or helper loads test helpers only from this folder and from its own folder

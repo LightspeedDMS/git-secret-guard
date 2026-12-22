@@ -13,14 +13,42 @@ SYS_MAX_LINKS=40
 SYS_MAX_PATH_STEPS=4096
 SYS_MAX_TRUSTED_DIRS=32
 
+# ^ external Git for Windows bash says *-pc-cygwin from 2.56 on, *-pc-msys before; BASH_VERSINFO is read-only => no environment value decides it
+sys_is_windows() { [[ ${BASH_VERSINFO[5]} == *-cygwin || ${BASH_VERSINFO[5]} == *-msys ]]; }
+
+# ^ invariant sys_privileged; rc 0 = root, on Windows an elevated administrator or SYSTEM; rc 1 = neither; rc 2 = Windows gave no answer
+sys_privileged() {
+    if ! sys_is_windows; then [ "$EUID" -eq 0 ]; return; fi
+    win_identity || return 2
+    [ "$WIN_PRIVILEGED" = 1 ]
+}
+
 # ^ security the seam needs both a non-root uid and the variable; root refused it at the start (bin/git-secret-guard)
-sys_test_mode() { [ "$EUID" -ne 0 ] && [ -n "${GSG_SYSTEM_TEST_ROOT:-}" ]; }
+# ^ security on Windows an unknown privilege (rc 2) is no seam; there the CLI refuses the variable for every account
+sys_test_mode() {
+    local rc=0
+    [ -n "${GSG_SYSTEM_TEST_ROOT:-}" ] || return 1
+    sys_privileged || rc=$?
+    [ "$rc" -eq 1 ]
+}
+
+# ^ invariant sys_abs_path PATH; rc 0 = PATH is absolute; /x everywhere, on Windows also C:/x
+sys_abs_path() { [[ $1 == /* ]] || { sys_is_windows && [[ $1 == [A-Za-z]:/* ]]; }; }
+
+# ^ external MSYS mkdir -m makes the folder and returns 1 (measured); on Windows a new folder takes the access list of its private parent
+sys_mkdir_private() { if sys_is_windows; then mkdir -- "$1"; else mkdir -m 0700 -- "$1"; fi; }
 
 # ^ invariant sys_above_seam PATH; rc 0 = PATH lies above the seam's sandbox (the folder of GSG_SYSTEM_TEST_ROOT) => a host folder, not judged
 # ^ security only under sys_test_mode; root refused the seam => a real run trusts nothing new and judges every component from /
 sys_above_seam() { sys_test_mode && [[ ${GSG_SYSTEM_TEST_ROOT%/*} == "${1%/}"/* ]]; }
 
 sys_say() { printf '%s: %s\n' "$GSG_NAME" "$1" >&2; }
+
+# ^ invariant sys_admin_word sets REPLY = the account a --system command needs, for the texts of status
+sys_admin_word() {
+    REPLY=root
+    if sys_is_windows; then REPLY="an administrator"; fi
+}
 
 SYS_SUDO=/usr/bin/sudo
 SYS_DROP_GRACE=10
@@ -114,10 +142,7 @@ sys_paths_init() {
     SYS_BASH_CANDS=(/usr/bin/bash /bin/bash)
     if sys_test_mode; then
         root="$GSG_SYSTEM_TEST_ROOT"
-        case "$root" in
-            /*) ;;
-            *) sys_say "GSG_SYSTEM_TEST_ROOT must be an absolute path"; return 1 ;;
-        esac
+        if ! sys_abs_path "$root"; then sys_say "GSG_SYSTEM_TEST_ROOT must be an absolute path"; return 1; fi
         SYS_TRUSTED_UIDS+=("$EUID")
     fi
     if sys_is_darwin; then
@@ -128,6 +153,8 @@ sys_paths_init() {
         SYS_LS="$SYS_BREW_PREFIX/opt/coreutils/libexec/gnubin/ls" SYS_READLINK="$SYS_BREW_PREFIX/opt/coreutils/libexec/gnubin/readlink"
         var=/private/var/db/git-secret-guard units=/Library/LaunchDaemons fifo=""
     fi
+    SYS_VAR="$root$var" SYS_OPT="$root/opt/git-secret-guard"
+    if sys_is_windows; then win_paths "$root" || return 1; fi
     if sys_test_mode && [ -n "${GSG_SYSTEM_TEST_PATH:-}" ]; then
         sys_split_colon "$GSG_SYSTEM_TEST_PATH" || { sys_say "GSG_SYSTEM_TEST_PATH has more than $SYS_MAX_TRUSTED_DIRS folders"; return 1; }
         SYS_TRUSTED_DIRS=("${SYS_SPLIT[@]}") SYS_BASH_CANDS=()
@@ -137,8 +164,6 @@ sys_paths_init() {
     if sys_is_darwin; then SYS_BASH_CANDS=("$SYS_BREW_PREFIX/bin/bash"); fi
     # shellcheck disable=SC2034 # read by lib/install/install_system_start.sh:sys_env_verdict
     SYS_START_PATH="$(IFS=: && printf '%s' "${SYS_TRUSTED_DIRS[*]}")"
-    SYS_VAR="$root$var"
-    SYS_OPT="$root/opt/git-secret-guard"
     SYS_DIRS_OK=$'\n'
     # shellcheck disable=SC2034 # read by lib/install/install_system*.sh (design §2.1)
     SYS_RELEASES="$SYS_OPT/releases" SYS_STATE="$SYS_VAR/state" SYS_PENDING="$SYS_VAR/pending" SYS_LOCK="$SYS_VAR/lock" \
@@ -220,6 +245,7 @@ sys_path_protected() {
         exec) want=x ;;
         *) REPLY="unknown kind $kind"; return 1 ;;
     esac
+    if sys_is_windows; then win_protected "$kind" "$path"; return; fi
     case "$path" in
         /*) ;;
         *) REPLY="[$path] is not an absolute path"; return 1 ;;
@@ -261,6 +287,7 @@ sys_tree_protected() { sys_items_protected "$1" "${SYS_SHARE_ITEMS[@]}"; }
 sys_items_protected() {
     local root="$1" out line item dir="" n=0
     local -a lines=()
+    if sys_is_windows; then win_protected tree "$@"; return; fi
     shift
     sys_path_protected "$root" dir || return 1
     for item in "$@"; do sys_entry_ok "$root/$item" t || return 1; done
@@ -290,6 +317,7 @@ sys_items_protected() {
 # ^ invariant rc 1 sets REPLY = the reason; at most SYS_MAX_TREE_ENTRIES libexec entries
 sys_gen_protected() {
     local f n=0
+    if sys_is_windows; then win_protected tree "$1" share libexec; return; fi
     sys_tree_protected "$1/share" || return 1
     sys_entry_ok "$1/libexec" d || return 1
     for f in "$1/libexec"/* "$1/libexec"/.[!.]*; do

@@ -22,6 +22,8 @@ sys_checkout_config_ok() {
     local -A may=() seen=()
     # ^ security neither key names a program, path, URL, ref or hook => what git runs or fetches is unchanged; only git's own value passes
     if sys_is_darwin; then may=([core.ignorecase]=true [core.precomposeunicode]=true); fi
+    # ^ external git init of Git for Windows writes filemode = false, symlinks = false and ignorecase = true (measured, 2.56; #190)
+    if sys_is_windows; then want[core.filemode]=false may=([core.symlinks]=false [core.ignorecase]=true); fi
     if ! size="$(stat -c %s -- "$f")" || [ "$size" -gt "$SYS_CHECKOUT_CONFIG_MAX_BYTES" ]; then
         REPLY="$f is larger than $SYS_CHECKOUT_CONFIG_MAX_BYTES bytes or cannot be read"
         return 1
@@ -99,9 +101,16 @@ sys_checkout_trusted() {
         if [ "$n" -gt "$SYS_MAX_TREE_ENTRIES" ]; then REPLY="$co holds more than $SYS_MAX_TREE_ENTRIES entries"; return 1; fi
         items+=("$name")
     done
-    sys_entry_ok "$co/.git" d && sys_entry_ok "$co/.git/objects" d || return 1
-    sys_items_protected "$co" "${items[@]}" || return 1
-    sys_checkout_objects_ok "$co" || return 1
+    if sys_is_windows; then
+        # ^ perf one walk of the whole checkout; the packs stay few (SYS_CHECKOUT_MAX_PACKS), far below the entry bound of the helper
+        local -a top=(.git)
+        for name in "${items[@]}"; do if [ "${name#.git/}" = "$name" ]; then top+=("$name"); fi; done
+        win_protected tree "$co" "${top[@]}" || return 1
+    else
+        sys_entry_ok "$co/.git" d && sys_entry_ok "$co/.git/objects" d || return 1
+        sys_items_protected "$co" "${items[@]}" || return 1
+        sys_checkout_objects_ok "$co" || return 1
+    fi
     sys_checkout_config_ok "$co" "$url" || return 1
     REPLY=""
 }

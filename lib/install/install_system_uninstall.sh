@@ -101,7 +101,7 @@ sys_uninstall_files() {
             id="$name"
             if [[ $name == .*.build ]]; then id="${name#.}" id="${id%.build}"; fi
             sys_gen_id_valid "$id" || continue
-            rm -rf -- "${dir:?}/$name" || { sys_say "cannot remove $dir/$name; kept the pending record"; return 1; }
+            sys_gen_drop "$dir" "$name" || { sys_say "cannot remove $dir/$name; kept the pending record"; return 1; }
             if [ "$dir" = "$SYS_RELEASES" ] && [ "$id" = "$name" ]; then printf '%s: removed generation %s\n' "$GSG_NAME" "$id"; fi
         done
     done

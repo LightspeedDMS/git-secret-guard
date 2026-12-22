@@ -60,6 +60,15 @@ winpath_powershell() {
     REPLY="$sys/$GSG_WINPATH_POWERSHELL"
 }
 
+# ^ invariant win_powershell TIMEOUT SECONDS EXE SCRIPT ARGS... one bounded start for SCRIPT (a Windows path); streams are the caller's; rc 124 = the limit
+# ^ why the caller's environment, not an empty one; gsg-path.ps1 expands the user's %NAME% entries, --system empties its own at the clean start
+# ^ coupled bin/git-secret-guard starts gsg-system.ps1 once itself, before any library, with the same flags
+win_powershell() {
+    local timeout="$1" seconds="$2" exe="$3" script="$4"
+    shift 4
+    MSYS2_ARG_CONV_EXCL='*' "$timeout" -k 5 "$seconds" "$exe" -NoProfile -ExecutionPolicy Bypass -File "$script" "$@"
+}
+
 # ^ invariant winpath_run VERB ARGS... runs bin/gsg-path.ps1, sets WINPATH_OUT = its last line (one ASCII status word); rc 1 with WINPATH_WHY otherwise
 # ^ why both streams are read and only the last line is used, not stdout alone; a failure prints its one-line reason on stderr and noise before it is ignored
 # ^ security MSYS2_ARG_CONV_EXCL keeps the Windows path arguments as they are; stdin is /dev/null and the run is bounded by timeout
@@ -83,7 +92,7 @@ winpath_run() {
         fi
         INSTALL_TIMEOUT_BIN="$REPLY"
     fi
-    out="$(MSYS2_ARG_CONV_EXCL='*' "$INSTALL_TIMEOUT_BIN" "$GSG_WINPATH_SECONDS" "$ps" -NoProfile -ExecutionPolicy Bypass -File "$script" "$@" 2>&1 </dev/null)"
+    out="$(win_powershell "$INSTALL_TIMEOUT_BIN" "$GSG_WINPATH_SECONDS" "$ps" "$script" "$@" 2>&1 </dev/null)"
     rc=$?
     out="${out%"${out##*[![:space:]]}"}"
     out="${out##*$'\n'}"

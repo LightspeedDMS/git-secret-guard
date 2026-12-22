@@ -822,3 +822,78 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **If hit.** No hourly update until the machine restarts. `status --system` reports `the identity check: <label> is not
   loaded`; `install --system --auto-update` loads it again.
 - **Possible fix.** Load the job again after a refused pause when it was loaded before.
+
+## System install on Windows: Git for Windows reinstalled into another folder
+
+- **What.** The machine state names the system config of the Git it was made for. When that Git is removed and installed again in another
+  folder, the new Git reads another `etc\gitconfig`, and `install --system` and `uninstall --system` refuse:
+  `the machine state names the system config ..., the selected git reads ...; nothing changed`. `--git ROOT` accepts a changed Git in the
+  same folder only. Commits made with the new Git are not scanned; `status --system` shows the missing keys.
+- **Why rare.** Setup keeps its folder on every upgrade. A change of folder needs an uninstall or another choice in Setup.
+- **If hit.** Install Git for Windows into the earlier folder again, run `uninstall --system`, then move Git and install again.
+- **Possible fix.** Let `uninstall --system` finish when the recorded system config no longer exists.
+
+## System install on Windows: a profile folder with characters outside ASCII
+
+- **What.** `doctor --system` reports an account whose profile path holds a character outside ASCII as `incomplete`
+  (`a path holds characters outside ASCII`). The commits of that account are scanned like any other.
+- **Why rare.** Windows names the profile folder after the account when it is created; most account names are plain ASCII.
+- **If hit.** The person runs `doctor --account-report` for the account.
+- **Possible fix.** Carry the paths as UTF-8 between bash and `bin/gsg-system.ps1`.
+
+## System install on Windows: a check task left by a power loss
+
+- **What.** The execution check and the account audit start one-time tasks named `git-secret-guard-run-*`, each with a folder of the
+  same name in `C:\ProgramData\git-secret-guard`. If the machine stops while one exists, both stay.
+- **Why rare.** A task lives a few seconds, at most two minutes, and only during these two commands.
+- **If hit.** Nothing runs: the task has no trigger. The next command that starts such a task removes the ones older than an hour.
+- **Possible fix.** Give each task an expiry date, so that Windows deletes it.
+
+## System install on Windows: a task of the updater's name made by another account first
+
+- **What.** Any account may register a task in the root folder of Task Scheduler. One named `git-secret-guard-system-update`, made before
+  `install --system --auto-update`, is not ours, so the install refuses and changes nothing: `the task ... exists and was not created by
+  git-secret-guard` or `... is not protected: ...`, followed by the two commands to look at it and to delete it.
+- **Why rare.** It needs an account that knows the name and makes the task on purpose before the administrator turns auto-update on.
+- **If hit.** No auto-update until an administrator looks at the task (`schtasks /Query /TN git-secret-guard-system-update /V /FO LIST`),
+  deletes it (`schtasks /Delete /TN git-secret-guard-system-update`) and runs the install again. Scanning is not affected.
+- **Possible fix.** Register the task in a folder of Task Scheduler that only administrators can write.
+
+## System install on Windows: a profile record with an empty path
+
+- **What.** `doctor --system` joins the accounts to the profile records of the registry. A record whose `ProfileImagePath` is empty is
+  read as an account without a profile, which has no config of its own and is reported `complete [no-profile]`.
+- **Why rare.** Windows writes the path when it creates the profile; an empty one comes from a damaged or hand-edited registry.
+- **If hit.** The account is reported complete, but it may still have a folder with a git config. Its commits are scanned like any other.
+- **Possible fix.** Report such a record as `incomplete`.
+
+## System install on Windows: a percent sign in a profile path
+
+- **What.** The audit worker of an account runs as a one-time task, and Task Scheduler expands `%NAME%` in its arguments. A profile path
+  holding `%` is therefore refused before any task exists, and the account is `incomplete`.
+- **Why rare.** Windows names the profile folder after the account; account names with `%` are unusual.
+- **If hit.** `doctor --system` ends with exit 2. The person runs `doctor --account-report` for the account.
+- **Possible fix.** Hand the path to the worker in a file instead of an argument.
+
+## System install on Windows: a killed first install leaves its temporary folder
+
+- **What.** Before the state folder exists, a privileged command keeps its temporary files in a private
+  `C:\ProgramData\git-secret-guard-tmp.<numbers>` and removes it when it ends. A command ended by Task Manager or a power loss leaves it.
+- **Why rare.** It needs a hard stop in the seconds before the first install made its folders; Ctrl-C and a closed window still remove it.
+- **If hit.** An empty or half-filled folder that only SYSTEM and administrators can open. Nothing reads it again; delete it by hand.
+- **Possible fix.** Remove such folders older than an hour at the next start.
+
+## System install on Windows: a state folder made by a standard account first
+
+- **What.** Any account may create folders in `C:\ProgramData`. A `C:\ProgramData\git-secret-guard` made by a standard account before the first
+  `install --system` is owned by or open to that account, so every `--system` command refuses before it writes a file:
+  `no private folder for temporary files: ... is owned by / open to ...; look at it with: icacls "..."; if no install --system made it, delete it with:
+  rmdir /S /Q "..."; nothing changed`.
+- **Why rare.** It needs a folder of exactly that name before the first install, made by hand or by another program; an install makes it
+  private itself.
+- **If hit.** An administrator looks at the folder with the `icacls` command the message names. If no `install --system` made it (no `releases`
+  below `C:\Program Files\git-secret-guard`), they delete it with the `rmdir` command and start the install again. When an install did make
+  it, the folder holds the machine state and is not deleted: no `--system` command runs while it is open, so an administrator gives it back to
+  SYSTEM and Administrators only ([machine paths](system-install-windows.md#machine-paths), protected as in
+  [what protected means](system-install-windows.md#what-protected-means)) and runs `status --system` again.
+- **Possible fix.** Let the first install take such a folder over when it is empty.

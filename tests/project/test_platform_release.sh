@@ -172,6 +172,20 @@ test_the_macos_system_job_runs_the_e2e_as_root_on_arm64_and_uploads_its_logs() {
     if [ -e "$SANDBOX/mlogs" ]; then fail "a refused run made its log folder"; fi
 }
 
+# ^ invariant #190; the real --system lifecycle on a disposable Windows runner, elevated; the script makes accounts and tasks => refused anywhere else
+test_the_windows_system_job_runs_the_e2e_and_uploads_its_logs() {
+    local wf="$GSG_PROJECT/.github/workflows/platforms.yml" job
+    job="$(awk '/^  windows-system:$/ { j = 1; print; next } /^  [a-z]/ { j = 0 } j' "$wf")"
+    assert_contains "$job" "    runs-on: windows-2025" "a Windows Server 2025 runner"
+    assert_contains "$job" "    if: inputs.only != 'unit'" "skipped by the quick unit run"
+    assert_contains "$job" "tests/platform/windows-system-e2e.sh --logs ci-logs" "the e2e runs"
+    assert_contains "$job" "2>&1 | tee ci-logs/launcher.log" "the launcher log goes into the logs folder, not the checkout the e2e copies"
+    assert_contains "$job" "        if: always()" "the artifact is uploaded after a failure too"
+    run_cap env -i PATH="$TEST_BASE_PATH" bash "$GSG_PROJECT/tests/platform/windows-system-e2e.sh" --logs "$SANDBOX/wlogs"
+    assert_rc 2 "refused outside a GitHub runner"
+    if [ -e "$SANDBOX/wlogs" ]; then fail "a refused run made its log folder"; fi
+}
+
 # ^ hazard no ssh-keygen in the image => every test of test_signed_update.sh skips in the container, the v1.5.1 one too
 test_the_prepare_phase_installs_ssh_keygen_for_the_signed_release_tests() {
     local id

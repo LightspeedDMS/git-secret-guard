@@ -545,6 +545,7 @@ doctor_run() {
     lifecycle_note_global_config
     doctor_require_git || return 2
     doctor_resolve_roots "$@" || return 2
+    DR_SKIP_ON=1
     doctor_start || return 2
     sv_adopt_share || return 2
     DR_HOOK_CMD="$(hook_command_text "$GSG_SHARE" "$(share_recorded_bash "$GSG_SHARE")")" || return 2

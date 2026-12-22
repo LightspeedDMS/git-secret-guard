@@ -138,4 +138,58 @@ test_switches_install_cannot_change_are_warnings_and_install_still_succeeds() {
     assert_eq "$(gitx -C "$repo" config --local hook.git-secret-guard.enabled)" false "the refused repository's config is untouched"
 }
 
+# ^ invariant a hung discovery find => re-enable stops at its own limit with one WARNING; install finishes with its record (#207)
+# ^ why a find hanging only on the discovery's ".git" pattern, not on every call; install runs other finds, all real
+test_a_search_that_runs_out_of_time_is_a_warning_and_install_still_finishes() {
+    local repo v real start took
+    fresh_install || return 1
+    v="$(reen_version)"
+    repo="$LC_HOME/work/off"
+    reen_repo "$repo" && gitx -C "$repo" config hook.git-secret-guard.enabled false || return 1
+    real="$(standin_real_path find)" || return 1
+    # shellcheck disable=SC2016 # the stand-in expands its own "$a" and "$@"
+    printf '#!/bin/sh\nfor a; do [ "$a" = .git ] && exec sleep 300; done\nexec %s "$@"\n' "$real" >"$SANDBOX/pathbin/find" || return 1
+    chmod 755 "$SANDBOX/pathbin/find" || return 1
+    set_env GSG_TEST_REENABLE_SECONDS=3
+    start=$SECONDS
+    gsg install
+    took=$((SECONDS - start))
+    rm -f -- "$SANDBOX/pathbin/find"
+    assert_rc 0 "install succeeds"
+    assert_contains "$ERR" "TEST OVERRIDE active (GSG_TEST_REENABLE_SECONDS=[3])" "the test knob is announced"
+    assert_contains "$OUT" "WARNING: not re-enabled by the $v install: not every repository under your home was checked: the search ran out of the pass's 3 s" "one WARNING names the limit"
+    assert_contains "$(cat -- "$LC_STATE/reenabled")" "the search ran out of the pass's 3 s" "the record was written after the stop"
+    if [ "$took" -ge 60 ]; then fail "install took $took s; the hung search was not stopped at its limit"; fi
+    assert_eq "$(gitx -C "$repo" config --local hook.git-secret-guard.enabled)" false "a repository the search never reached is left as it was"
+}
+
+# ^ invariant a repository on a FUSE mount below HOME is not opened, one WARNING names the mount; a folder of the skip list is skipped silently
+test_install_leaves_slow_mounts_and_listed_folders_alone() {
+    local home v mine drive old f
+    if [ "$TEST_IS_WINDOWS" -eq 1 ] || [ "$(uname -s)" != Linux ]; then skip_test "mounts are read from mountinfo on Linux only"; fi
+    fresh_install || return 1
+    v="$(reen_version)"
+    home="$(realpath -- "$LC_HOME")" || return 1
+    mine="$LC_HOME/work/mine" drive="$LC_HOME/drives/c/proj" old="$LC_HOME/archive/old"
+    for f in "$mine" "$drive" "$old"; do
+        reen_repo "$f" && gitx -C "$f" config hook.git-secret-guard.enabled false || return 1
+    done
+    {
+        printf '22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n'
+        printf '40 22 0:40 / %s rw,nosuid shared:40 - fuse.xrdp-chansrv xrdp rw\n' "$home/drives"
+        printf '41 22 0:41 / %s rw,nosuid shared:41 - fuse.gvfsd-fuse gvfs rw\n' "$home/.gvfs"
+    } >"$SANDBOX/mountinfo" || return 1
+    # shellcheck disable=SC2088 # a literal ~/ is the skip list's own syntax
+    mkdir -p -- "$LC_HOME/.config/git-secret-guard" && printf '~/archive\n' >"$LC_HOME/.config/git-secret-guard/doctor-skip" || return 1
+    set_env GSG_TEST_MOUNTINFO="$SANDBOX/mountinfo"
+    gsg install
+    assert_rc 0 "install"
+    assert_eq "$(gitx -C "$mine" config --local --get-all hook.git-secret-guard.enabled)" "" "the repository on the home disk was re-enabled"
+    assert_eq "$(gitx -C "$drive" config --local hook.git-secret-guard.enabled)" false "the repository on the mount was not touched"
+    assert_eq "$(gitx -C "$old" config --local hook.git-secret-guard.enabled)" false "the listed repository was not touched"
+    assert_contains "$OUT" "WARNING: not re-enabled by the $v install: $home/drives is a fuse.xrdp-chansrv mount (network or FUSE); repositories on it are not checked; list it in $LC_HOME/.config/git-secret-guard/doctor-skip to skip it on purpose" "the mount is named once"
+    assert_not_contains "$OUT" "archive" "a listed folder says nothing"
+    assert_not_contains "$OUT" ".gvfs" "a hidden mount is never searched, so never named"
+}
+
 run_file_tests

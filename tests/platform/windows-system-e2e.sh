@@ -366,7 +366,7 @@ prepare() {
     printf 'origin %s\nreleases v%s then v%s\n' "$ORIGIN" "$V1" "$V2" >>"$LOGS/facts.txt"
     mkdir -- "$SRC_PARENT" || return 1
     SRC_MADE=1
-    gitx clone -q "$ORIGIN" "$(mix "$SRC")"
+    gitx clone -q "$ORIGIN" "$(mix "$SRC")" && step2
 }
 
 # ^ invariant accounts makes both accounts, each with a clean repository work and planted, whose commit-msg event is off; the audit must name it
@@ -409,6 +409,13 @@ evidence() {
     cp -- "$CFG" "$LOGS/gitconfig.$1" 2>>"$LOGS/acl-$1.txt" || printf 'no system config (cp exit %s)\n' "$?" >"$LOGS/gitconfig.$1"
 }
 
+# ^ coupled docs/system-install-windows.md step 2 on the copy's parent; the runner's account owns what it makes => CREATOR OWNER names it
+# ^ order /setowner before /reset => the inherited CREATOR OWNER entry is mapped to Administrators, not to the account
+step2() {
+    MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$(win "$SRC_PARENT")" /setowner '*S-1-5-32-544' /T /Q >>"$LOGS/setowner.log" 2>&1 &&
+        MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$(win "$SRC_PARENT")" /reset /T /Q >>"$LOGS/setowner.log" 2>&1
+}
+
 owner() { MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$(win "$SRC_PARENT")" /setowner "$1" /T /Q >>"$LOGS/setowner.log" 2>&1 || report bad "icacls /setowner $1"; }
 
 # ^ invariant each refusal leaves no machine folder and the config as it was
@@ -418,6 +425,7 @@ refusals() {
     run unowned cli install --system
     check_fail "a source tree a person owns is refused"
     check_has "$ERRF" "the source tree is not protected" "the refusal names the reason"
+    check_has "$ERRF" "is owned by" "the refusal names the owner, the one fault of this copy"
     # ^ coupled docs/system-install-windows.md names this command
     owner '*S-1-5-32-544'
     acct "$ACCT_PLAIN" acct-elevated elevated

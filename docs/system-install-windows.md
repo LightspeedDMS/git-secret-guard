@@ -10,13 +10,14 @@ This page covers only what is different from Linux. Everything else (the generat
 In **PowerShell opened with "Run as administrator"**, with the release you want for `<x.y.z>`:
 
 ```powershell
-$src = "C:\Program Files\gsg-src\git-secret-guard"
+$top = "C:\Program Files\gsg-src"
+$src = "$top\git-secret-guard"
 # 1. the copy, made by the elevated terminal
 git clone https://github.com/LightspeedDMS/git-secret-guard.git $src
 git -C $src checkout v<x.y.z>
-# 2. the access list: owner Administrators, only the entries Program Files gives
-icacls $src /setowner *S-1-5-32-544 /T /Q
-icacls $src /reset /T /Q
+# 2. the access list of the copy and the folder holding it: owner Administrators, only the entries Program Files gives
+icacls $top /setowner *S-1-5-32-544 /T /Q
+icacls $top /reset /T /Q
 # 3. the release: "Good "git" signature" with a fingerprint you know
 git -C $src -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=lib/install/allowed_signers verify-tag v<x.y.z>
 # 4. the install
@@ -24,11 +25,14 @@ git -C $src -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=lib/install/allowed_
 & "$src\bin\git-secret-guard.cmd" status --system
 ```
 
-- **Step 2** changes nothing in a copy the elevated terminal made: its files already belong to the Administrators group. It is
-  there for a copy that came another way, such as a folder unpacked without elevation and then moved. Such a copy belongs to the
-  person and also names the person in its access list. `/setowner` changes the owner only; `/reset` removes the entry. With either one
-  left, the person's programs could change the source from a terminal that is not elevated, so the install refuses it:
-  `the source tree is not protected: ...`.
+- **Step 2** gives the copy, and the `gsg-src` folder `git clone` made above it, the Administrators group as owner and only the
+  entries Program Files gives. Program Files' `CREATOR OWNER` entry gives the owner of each new file and folder full control.
+  In an elevated PowerShell the owner is the Administrators group, and step 2 changes nothing. A copy made from Git Bash (its
+  `mkdir`, `cp` or `tar`, or `git clone` typed there, elevated or not) belongs to the account, so the account gets full control
+  of every file; a copy unpacked without elevation and then moved belongs to the person in the same way. `/setowner` comes
+  first, so that `/reset` gives the `CREATOR OWNER` entry to the Administrators group; in the other order the account keeps it.
+  With either one left out, the account's programs could change the source from a terminal that is not elevated, so the install
+  refuses it: `the source tree is not protected: ...`.
 - **Step 3.** Compare the fingerprint it prints with the ones [published for the release key](auto-update.md#signed-releases), read
   somewhere else than in this copy. Stop if it is another one.
 

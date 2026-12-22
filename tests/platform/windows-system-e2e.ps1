@@ -129,7 +129,8 @@ function Show-Task([string]$Name) {
     $i = $t[0] | Get-ScheduledTaskInfo
     $when = 'never'
     if ($null -ne $i.LastRunTime -and $i.LastRunTime.Year -gt 2000) { $when = $i.LastRunTime.ToString('yyyyMMddHHmmss') }
-    [Console]::Out.WriteLine('{0} {1} {2} {3}' -f $t[0].State, $i.LastTaskResult, $when, $t[0].Principal.UserId)
+    # ^ hazard -f inside WriteLine(...) => each comma separates WriteLine's arguments, -f gets one value; the runner's "Error formatting a string"
+    [Console]::Out.WriteLine([string]::Join(' ', [string[]]@($t[0].State, $i.LastTaskResult, $when, $t[0].Principal.UserId)))
 }
 
 function Remove-Account([string]$Name) {

@@ -10,29 +10,59 @@ $Names = 'gsgcione', 'gsgcitwo'
 $Right = 'SeBatchLogonRight'
 $HoldSeconds = 1200
 $PollMs = 200
+$LogLines = 20
 
 function Assert-Name([string]$Name) { if ($Names -cnotcontains $Name) { throw "not an account of this test: $Name" } }
 
 function Get-Sid([string]$Name) { return (Get-LocalUser -Name $Name).SID.Value }
 
+# ^ invariant an earlier export file of the same name is removed first => the lines are never those of an older export
 function Export-Rights([string]$File) {
+    if (Test-Path -LiteralPath $File) { Remove-Item -LiteralPath $File }
     & "$env:SystemRoot\System32\secedit.exe" /export /areas USER_RIGHTS /cfg $File /quiet | Out-Null
-    if (-not (Test-Path -LiteralPath $File)) { throw 'secedit exported no user rights' }
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0 -or -not (Test-Path -LiteralPath $File)) { throw "secedit exported no user rights (exit $rc)" }
     return @(Get-Content -LiteralPath $File | Where-Object { $_ -match '^Se[A-Za-z]+ = ' } | Sort-Object)
 }
 
-# ^ invariant the secedit template names only the one right => every other right stays as it is
+# ^ external secedit /export may write an account by its name, not as *SID => every entry is compared as a SID
+function ConvertTo-Sid([string]$Entry) {
+    if ($Entry.StartsWith('*')) { return $Entry.Substring(1) }
+    try { return (New-Object Security.Principal.NTAccount($Entry)).Translate([Security.Principal.SecurityIdentifier]).Value }
+    catch { throw "the entry [$Entry] of $Right names no account Windows can translate to a SID" }
+}
+
+# ^ invariant prints the SID of every account holding the right, nothing when no account holds it
+function Get-BatchSids([string]$File) {
+    foreach ($l in @(Export-Rights $File | Where-Object { $_.StartsWith("$Right = ") })) {
+        foreach ($e in $l.Substring($Right.Length + 3).Split(',')) { if ($e -ne '') { ConvertTo-Sid $e } }
+    }
+}
+
+# ^ security rights lines and SIDs of a throwaway runner only; the password never reaches this text
+function Get-BatchEvidence([string]$Work, [string]$Name, [string]$Why) {
+    $line = @(Export-Rights "$Work\evidence.inf" | Where-Object { $_.StartsWith("$Right = ") })
+    $tail = @()
+    foreach ($f in "$Work\set.log", "$env:SystemRoot\security\logs\scesrv.log") {
+        if (Test-Path -LiteralPath $f) { $tail += "$($f): " + [string]::Join(' | ', @(Get-Content -LiteralPath $f -Tail $LogLines)) }
+    }
+    return "$Right was not changed for $Name ($Why; SID $(Get-Sid $Name); exported: $([string]::Join(' ', $line)); $([string]::Join('; ', $tail)))"
+}
+
+# ^ invariant the secedit template names only the one right => every other right stays as it is; a fresh database per change
 function Set-Batch([string]$Work, [string]$Name, [bool]$On) {
-    $sid = '*' + (Get-Sid $Name)
-    $line = @(Export-Rights "$Work\rights.inf" | Where-Object { $_ -match "^$Right = " })
-    $have = @()
-    if ($line.Count -eq 1) { $have = @($line[0].Substring($Right.Length + 3).Split(',') | Where-Object { $_ -ne $sid }) }
+    $sid = Get-Sid $Name
+    $have = @(Get-BatchSids "$Work\rights.inf" | Where-Object { $_ -ne $sid })
     if ($On) { $have += $sid }
-    $text = "[Unicode]", 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1', '[Privilege Rights]', "$Right = $([string]::Join(',', $have))"
+    $list = [string]::Join(',', @($have | ForEach-Object { '*' + $_ }))
+    $text = "[Unicode]", 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1', '[Privilege Rights]', "$Right = $list"
     Set-Content -LiteralPath "$Work\set.inf" -Value $text -Encoding Unicode
-    & "$env:SystemRoot\System32\secedit.exe" /configure /db "$Work\set.sdb" /cfg "$Work\set.inf" /areas USER_RIGHTS /quiet | Out-Null
-    $now = @(Export-Rights "$Work\rights.inf" | Where-Object { $_ -match "^$Right = " -and $_.Contains($sid) })
-    if (($now.Count -eq 1) -ne $On) { throw "$Right was not changed for $Name" }
+    foreach ($f in "$Work\set.sdb", "$Work\set.log") { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f } }
+    & "$env:SystemRoot\System32\secedit.exe" /configure /db "$Work\set.sdb" /cfg "$Work\set.inf" /areas USER_RIGHTS /log "$Work\set.log" /quiet | Out-Null
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) { throw (Get-BatchEvidence $Work $Name "secedit /configure exit $rc") }
+    $now = @(Get-BatchSids "$Work\rights.inf" | Where-Object { $_ -eq $sid })
+    if (($now.Count -eq 1) -ne $On) { throw (Get-BatchEvidence $Work $Name "secedit /configure exit 0, the export disagrees") }
 }
 
 # ^ invariant the account starts with its own variables only, as after a logon; this process writes Out and Err

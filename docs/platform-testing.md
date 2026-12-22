@@ -503,7 +503,7 @@ and not part of `tests.yml`. It runs only by `workflow_dispatch`.
 
   A failed precondition is a `FAIL` and ends the run; every check prints `PASS` or `FAIL` with the measured value, and a `FAIL` the wanted one
   too. The teardown is checked as well (each step, then no folder, task, account, CA or private temporary folder left) before the verdict.
-  Read `summary.txt`, `facts.txt`, `update.log`, the task as XML (`task-installed.xml`, `task-updated.xml`), the access lists (`acl-*.txt`),
+  Read `launcher.log` (every PASS and FAIL line), `summary.txt`, `facts.txt`, `update.log`, the task as XML (`task-installed.xml`, `task-updated.xml`), the access lists (`acl-*.txt`),
   `gitconfig.before`, `.installed`, `.updated`, `.uninstalled` and `.after`, and each step's output in the `windows-system` artifact. Pinned by
   `test_the_windows_system_job_runs_the_e2e_and_uploads_its_logs`.
 

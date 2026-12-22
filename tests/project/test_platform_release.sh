@@ -179,6 +179,7 @@ test_the_windows_system_job_runs_the_e2e_and_uploads_its_logs() {
     assert_contains "$job" "    runs-on: windows-2025" "a Windows Server 2025 runner"
     assert_contains "$job" "    if: inputs.only != 'unit'" "skipped by the quick unit run"
     assert_contains "$job" "tests/platform/windows-system-e2e.sh --logs ci-logs" "the e2e runs"
+    assert_contains "$job" "2>&1 | tee ci-logs/launcher.log" "the launcher log goes into the logs folder, not the checkout the e2e copies"
     assert_contains "$job" "        if: always()" "the artifact is uploaded after a failure too"
     run_cap env -i PATH="$TEST_BASE_PATH" bash "$GSG_PROJECT/tests/platform/windows-system-e2e.sh" --logs "$SANDBOX/wlogs"
     assert_rc 2 "refused outside a GitHub runner"

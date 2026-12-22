@@ -383,8 +383,9 @@ accounts() {
         HOMES[$n]="$(tr -d '\r\n' <"$OUTF")"
         if [ "$RC" -ne 0 ] || [ ! -d "${HOMES[$n]}" ]; then say "$n: no home (exit $RC, measured [${HOMES[$n]}])"; return 1; fi
     done
-    ps batch-on "$(win "$WORK/sec")" "$ACCT_BATCH" || return 1
+    # ^ order BATCH_GIVEN before batch-on => a failed check after a grant still takes the right back before the account is deleted
     BATCH_GIVEN=1
+    ps batch-on "$(win "$WORK/sec")" "$ACCT_BATCH" || return 1
 }
 
 # ^ invariant config_same LABEL; bytes and access list of the system config are the ones from before the test

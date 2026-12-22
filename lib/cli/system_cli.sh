@@ -58,7 +58,17 @@ sys_cli_update() {
 sys_cli_install() {
     local arg next="" pin="" tools="" flag on=0 off=0
     local -a noeffect=()
+    # ^ see lib/platform/win_system.sh:win_git_rebind_check, the reader; set here on every run => no value of the environment gets in
+    SYS_GIT_ASKED=""
     for arg in "$@"; do
+        if [ "$next" = git ]; then
+            next=""
+            if ! win_git_root "$arg"; then usage_error "install: --git needs the folder of a Git for Windows: $REPLY"; return; fi
+            # shellcheck disable=SC2034 # read by lib/platform/win_system.sh:win_git_rebind_check
+            SYS_GIT_ASKED="$REPLY"
+            continue
+        fi
+        if [ "$arg" = --git ] && [ -z "$next" ] && sys_is_windows; then next=git; continue; fi
         case "$next" in
             pin)
                 next="" pin="$arg"
@@ -70,10 +80,8 @@ sys_cli_install() {
                 ;;
             tools)
                 next="" tools="$arg"
-                case "$tools" in
-                    /*) ;;
-                    *) usage_error "install: --tools-from needs an absolute directory, got [${tools//[[:cntrl:]]/?}]"; return ;;
-                esac
+                if sys_is_windows && win_canon "$tools"; then tools="$REPLY"; fi
+                if ! sys_abs_path "$tools"; then usage_error "install: --tools-from needs an absolute directory, got [${tools//[[:cntrl:]]/?}]"; return; fi
                 continue
                 ;;
         esac
@@ -97,6 +105,7 @@ sys_cli_install() {
     case "$next" in
         pin) usage_error "install: --signing-key-fingerprint needs a value, SHA256:..."; return ;;
         tools) usage_error "install: --tools-from needs a directory"; return ;;
+        git) usage_error "install: --git needs the folder of a Git for Windows"; return ;;
     esac
     if [ "$on" -eq 1 ] && [ "$off" -eq 1 ]; then usage_error "install: --auto-update and --no-auto-update cannot be used together"; return; fi
     # ^ security the caller's TMPDIR is judged, never used; the clean start passes it as GSG_SYSTEM_CALLER_TMPDIR
@@ -117,6 +126,10 @@ sys_cli_privileged() {
     if [ "${GSG_SYSTEM_MODE:-0}" = 1 ]; then
         sys_seam_announce
         return 0
+    fi
+    if sys_is_windows; then
+        printf '%s: %s --system needs an administrator: open the terminal with "Run as administrator"; nothing changed\n' "$GSG_NAME" "$1" >&2
+        return 1
     fi
     printf '%s: %s --system must be run as root; nothing changed\n' "$GSG_NAME" "$1" >&2
     return 1

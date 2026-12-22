@@ -47,6 +47,12 @@ sys_target_identity() { REPLY="$(stat -c '%d:%i' -- "$1")"; }
 # ^ external stat %C prints ? and exits 1 on an unlabelled file; a label left by an earlier SELinux boot != git's new file => compared only with SELinux active
 sys_cfg_meta() {
     local m c="?"
+    # ^ perf on Windows only the live target has metadata to keep; a preview copy is compared by its bytes alone, 0.3 s per PowerShell start saved
+    if sys_is_windows; then
+        if [ "$1" != "$SYS_TARGET" ]; then REPLY=copy; return 0; fi
+        win_acl_read "$1"
+        return
+    fi
     m="$(stat -c '%a:%u:%g' -- "$1" 2>/dev/null)" || return 1
     if [ -e /sys/fs/selinux/enforce ]; then c="$(stat -c '%C' -- "$1" 2>/dev/null)" || c="?"; fi
     REPLY="$m:$c"
@@ -73,6 +79,12 @@ sys_cfg_meta_verdict() {
 # ^ invariant one domain writing => git keeps the type => verdict != 2 => no restorecon; an install never enrolled runs no new tool
 sys_cfg_meta_kept() {
     local rc=0 rc_bin
+    # ^ external git writes a new file and renames it over the old one => it holds the rights of its folder and its writer as owner
+    if sys_is_windows; then
+        if [ "$2" = copy ]; then return 0; fi
+        win_acl_keep "$1" "$2" || { sys_say "$REPLY"; return 1; }
+        return 0
+    fi
     sys_cfg_meta "$1" || return 1
     sys_cfg_meta_verdict "$2" "$REPLY" || rc=$?
     if [ "$rc" -ne 2 ]; then return "$rc"; fi
@@ -171,7 +183,7 @@ sys_cfg_preview() {
 # ^ invariant both events effective for a hand-built repository in the real system scope, no global or local config, and the winning command is ours
 sys_cfg_probe() {
     local work="$1" ours="$2" line got
-    mkdir -m 0700 -- "$work" || return 1
+    sys_mkdir_private "$work" || return 1
     line="$(export GIT_CONFIG_GLOBAL=/dev/null && hooklist_probe_line "$work")"
     if [ "$line" != "ok"$'\t'"effective"$'\t'"effective" ]; then
         sys_say "the live probe did not see both events of the system install as effective (${line//[[:cntrl:]]/ })"
@@ -245,7 +257,10 @@ sys_rollback_pending() {
     if [ "${SR[target_existed]}" = no ] && [ -n "$ident" ]; then sys_cfg_delete_created "$SYS_TARGET" "$ident" || :; fi
     if [ "${#SYS_LIVE_CMD[@]}" -eq 1 ] && sys_cmd_generation "${SYS_LIVE_CMD[0]}"; then live_gen="$REPLY"; fi
     if [ -n "$proposed" ] && ! sys_gen_named "$proposed" && [ "$proposed" != "$live_gen" ]; then
-        rm -rf -- "${SYS_RELEASES:?}/$proposed" "$SYS_RELEASES/.$proposed.build" "${SYS_GENRECS:?}/$proposed" || { sys_say "kept generation $proposed: it cannot be removed"; return 1; }
+        if ! sys_gen_drop "$SYS_RELEASES" "$proposed" || ! rm -rf -- "$SYS_RELEASES/.$proposed.build" "${SYS_GENRECS:?}/$proposed"; then
+            sys_say "kept generation $proposed: it cannot be removed"
+            return 1
+        fi
     fi
     IRK_RECORD_TMP="" install_release_key_tidy
     rm -f -- "$SYS_PENDING" || return 1

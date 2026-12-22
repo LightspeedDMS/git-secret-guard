@@ -83,19 +83,33 @@ sys_status_generation_rows() {
         status_line PROBLEM generation "$id (not protected: $REPLY)"
     fi
     if sys_glob_names "$SYS_RELEASES" 2>/dev/null; then status_line info "generations on disk" "${SYS_NAMES[*]}"; fi
-    status_line info CLI "$share/bin/$GSG_NAME"
+    sys_cli_name "$id"
+    status_line info CLI "$REPLY"
     load_settings "$share/settings" 2>/dev/null || :
+}
+
+# ^ invariant Windows only; the Git for Windows now installed against the one the state recorded (git_binding); a Git setup replaces its files
+# ^ why WARNING, not PROBLEM; the hook of the generation still runs after an upgrade, install and update refuse until the change is accepted
+sys_status_git_row() {
+    local root
+    if ! win_git_binding; then status_line WARNING "Git for Windows" "not checked: $REPLY"; return 0; fi
+    if [ "$REPLY" = "$SYS_ST_BINDING" ]; then status_line ok "Git for Windows" "git ${REPLY%% *}, unchanged since the install"; return 0; fi
+    root="${WIN_GIT_BIN%/*/bin}"
+    status_line WARNING "Git for Windows" \
+        "changed since the install (git ${SYS_ST_BINDING%% *} then, git ${REPLY%% *} now); if you changed it, run install --system --git \"$root\""
 }
 
 # ^ invariant sys_status_records_rows ROOT ID; the private records are read with ROOT = 1 only, an ordinary account gets one info row
 sys_status_records_rows() {
     local root="$1" id="$2" phases au=no
     if [ "$root" != 1 ]; then
-        status_line info "machine records" "unavailable (needs root): state, pending, release key, account audit, auto-update"
+        sys_admin_word
+        status_line info "machine records" "unavailable (needs $REPLY): state, pending, release key, account audit, auto-update"
         return 0
     fi
     if [ "$SYS_ST_EXISTS" -eq 1 ]; then
         status_line info installed "version $SYS_ST_VERSION, generation $SYS_ST_GENERATION"
+        if sys_is_windows; then sys_status_git_row; fi
         if [ "$SYS_ST_TARGET" != "$SYS_TARGET" ]; then
             status_line WARNING "system config" "target drift: the machine state names $SYS_ST_TARGET; to rebind run uninstall --system, then install --system"
         fi
@@ -232,9 +246,34 @@ sys_status_ld_row() {
     status_line ok job "LaunchDaemon $SYS_LD_LABEL, every hour; last exit $last ($runs runs)"
 }
 
+# ^ invariant sys_status_wt_row ROOT TOOLS = the Windows form of sys_status_job_row; the last result is Windows' own code, 0x00000000 = the update ended well
+# ^ security no text of a foreign task is printed (#87 values rule); the job identity row names what differs
+sys_status_wt_row() {
+    local bad=info last=unknown next=unknown
+    if [ "$1" = 1 ]; then bad=PROBLEM; fi
+    if [ "$1" = 1 ] && [ "$SYS_AU_JOB" = pending ]; then
+        status_line WARNING job "setup incomplete; run install --system --auto-update"
+    elif [ "$2" != 1 ]; then
+        status_line "$bad" job "not checked (schtasks, sha256sum or timeout is not a protected program in the trusted folders)"
+    elif ! sys_wt_read; then
+        status_line "$bad" job "not checked ($REPLY)"
+    elif [ "${SYS_WT[job]}" = absent ] && [ "$1" = 1 ]; then
+        status_line "$bad" job "missing (no task $SYS_WT_NAME); run install --system --auto-update"
+    elif [ "${SYS_WT[job]}" = absent ]; then
+        status_line info job "none (no task $SYS_WT_NAME is visible to this account)"
+    elif [ "${SYS_WT[enabled]}" != yes ]; then
+        status_line "$bad" job "disabled ($SYS_WT_NAME); no update runs"
+    else
+        if gsg_re "${SYS_WT[last]}" '^(never|0x[0-9A-F]{8})$' SYSST_WT_LAST_RE; then last="${SYS_WT[last]}"; fi
+        if gsg_re "${SYS_WT[next]}" '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$' SYSST_WT_NEXT_RE; then next="${SYS_WT[next]}"; fi
+        status_line ok job "task $SYS_WT_NAME, every hour; last result $last, next run $next"
+    fi
+}
+
 sys_status_job_row() {
     local bad=info
     if sys_is_darwin; then sys_status_ld_row "$@"; return; fi
+    if sys_is_windows; then sys_status_wt_row "$@"; return; fi
     if [ "$1" = 1 ]; then bad=PROBLEM; fi
     if [ "$1" = 1 ] && [ "$SYS_AU_JOB" = pending ]; then
         status_line WARNING job "setup incomplete; run install --system --auto-update"
@@ -269,6 +308,11 @@ sys_status_job_words() {
         SYSST_LOG_HINT="$SYS_VAR/update.log"
         SYSST_OURS="ours (plist and action unchanged, loaded from the plist)"
         SYSST_FIRST_RUN="the first run is within an hour after the job loads"
+    fi
+    if sys_is_windows; then
+        SYSST_LOG_HINT="$SYS_VAR/update.log"
+        SYSST_OURS="ours (task, wrapper and action unchanged)"
+        SYSST_FIRST_RUN="the first run is 5 to 15 minutes after the install; the job row gives the next run"
     fi
 }
 
@@ -370,7 +414,9 @@ sys_status_drift_rows() {
         status_line PROBLEM "system config" "$why; run doctor --system for the lines to restore them"
         return 0
     fi
-    status_line PROBLEM "system config" "$why; as root run:"
+    g="as root"
+    if sys_is_windows; then g="in Git Bash opened as administrator"; fi
+    status_line PROBLEM "system config" "$why; $g run:"
     sys_status_quote "$SYS_GIT"
     g="$REPLY"
     sys_status_quote "$SYS_ST_COMMAND"
@@ -446,7 +492,8 @@ system_status_run() {
     if sys_target_resolve >/dev/null 2>&1; then
         status_line ok "system config" "$SYS_TARGET"
     elif [ "$root" != 1 ]; then
-        printf '%s: the system config cannot be read or judged by this account; run status --system as root\n' "$GSG_NAME" >&2
+        sys_admin_word
+        printf '%s: the system config cannot be read or judged by this account; run status --system as %s\n' "$GSG_NAME" "$REPLY" >&2
         return 2
     else
         status_line PROBLEM "system config" "refused (run install --system for the reason)"

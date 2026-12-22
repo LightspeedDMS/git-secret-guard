@@ -20,7 +20,8 @@ sys_update_digest() {
 sys_update_auth_ok() {
     local auth="$SYS_VAR/update-auth" mode root version
     if ! sys_path_protected "$auth" file; then REPLY="the authorization is not protected: $REPLY"; return 1; fi
-    if ! mode="$(stat -c %a -- "$auth")" || [ "$mode" != 600 ]; then REPLY="the authorization $auth is not mode 600"; return 1; fi
+    # ^ external MSYS stat prints 644 for every file; on Windows the private state folder keeps other accounts out (win_machine_dirs)
+    if ! sys_is_windows && { ! mode="$(stat -c %a -- "$auth")" || [ "$mode" != 600 ]; }; then REPLY="the authorization $auth is not mode 600"; return 1; fi
     sys_record_read "$auth" "$SYS_UPDATE_AUTH_MAGIC" lock tag commit export digest || return 1
     if [ "${SR[lock]}" != "$1" ]; then REPLY="the authorization names another lock holder"; return 1; fi
     if ! root="$(cd -P -- "$GSG_ROOT" && pwd -P)" || [ "${SR[export]}" != "$root" ]; then
@@ -40,12 +41,16 @@ sys_update_letin() {
     if [ ! -L "$SYS_LOCK" ]; then return 1; fi
     held="$("$SYS_LOCK_READLINK" -- "$SYS_LOCK" 2>/dev/null)" || return 1
     gsg_re "$held" "$SYS_IDENTITY_RE" SYS_IDENTITY_RE || return 1
-    autoupdate_is_ancestor "${held%%:*}" "${held#*:}" || return 1
+    if sys_is_windows; then
+        win_is_ancestor "${held%%:*}" "${held#*:}" || return 1
+    else
+        autoupdate_is_ancestor "${held%%:*}" "${held#*:}" || return 1
+    fi
     if ! sys_update_auth_ok "$held"; then
         sys_say "not let in as the child of update --system (pid ${held%%:*}): $REPLY"
         return 1
     fi
-    sys_proc_identity "$$" || return 1
+    sys_self_identity || return 1
     own="$REPLY"
     # ^ invariant the handover moves the lock aside, keeps it only if it names the parent, takes SYS_LOCK by ln -sT (sys_lock_take's stale break)
     # ^ security ln -sT fails on a lock a third command took after the move => never two holders (review F4); sys_stage_prune removes a left aside
@@ -55,11 +60,11 @@ sys_update_letin() {
     fi
     other="$("$SYS_LOCK_READLINK" -- "$aside" 2>/dev/null)" || other=""
     if [ "$other" != "$held" ]; then
-        if [ -n "$other" ] && ln -sT -- "$other" "$SYS_LOCK"; then rm -f -- "$aside" || :; fi
+        if [ -n "$other" ] && sys_link "$other" "$SYS_LOCK"; then rm -f -- "$aside" || :; fi
         sys_say "the lock $SYS_LOCK changed during the handover"
         return 1
     fi
-    if ! ln -sT -- "$own" "$SYS_LOCK"; then
+    if ! sys_link "$own" "$SYS_LOCK"; then
         rm -f -- "$aside" || :
         sys_say "the lock $SYS_LOCK was taken during the handover"
         return 1

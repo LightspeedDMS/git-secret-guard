@@ -5,6 +5,7 @@ setlocal
 rem Bash gets the script with / for every \: the location walk of bin/git-secret-guard splits on / only (#90).
 set "GSG_SELF=%~dp0git-secret-guard"
 set "GSG_SELF=%GSG_SELF:\=/%"
+for %%A in (%*) do if "%%~A"=="--system" goto :system
 set "GSG_HANDOFF="
 if defined LocalAppData set "GSG_HANDOFF=%LocalAppData%\git-secret-guard\git-upgrade\handoff.txt"
 if defined GSG_HANDOFF if exist "%GSG_HANDOFF%" del /q "%GSG_HANDOFF%" >nul 2>&1
@@ -20,3 +21,14 @@ set "GSG_HANDOFF="
 set "GSG_GIT_UPGRADED=1"
 call "%~dp0gsg-bash.cmd" "%GSG_SELF%" %*
 exit /b %errorlevel%
+:system
+rem --system runs as administrator: no PATH search and no profile, only the machine-wide Git its setup recorded, in an empty environment (#190).
+set "GSG_GIT="
+for /f "tokens=2,*" %%A in ('""%SystemRoot%\System32\reg.exe" query HKLM\SOFTWARE\GitForWindows /v InstallPath /reg:64 2>nul"') do if "%%A"=="REG_SZ" set "GSG_GIT=%%B"
+if not defined GSG_GIT goto :nogit
+if not exist "%GSG_GIT%\usr\bin\env.exe" goto :nogit
+"%GSG_GIT%\usr\bin\env.exe" -i TERM=cygwin /usr/bin/bash --noprofile --norc "%GSG_SELF%" %*
+exit /b %errorlevel%
+:nogit
+>&2 echo git-secret-guard: no machine-wide Git for Windows: HKLM\SOFTWARE\GitForWindows InstallPath names "%GSG_GIT%", with no usr\bin\env.exe; --system needs one, install it for all users from https://git-scm.com/download/win
+exit /b 1

@@ -11,7 +11,8 @@ on a missing or unlistable folder (tested in `tests/project/test_platform_noexec
 install into the container copy (tested in `tests/project/test_platform_release.sh`; rules in [platform-testing.md](../../docs/platform-testing.md)).
 `macos-system-e2e.sh` is the root E2E that the `macos-system` job of `platforms.yml` runs on a disposable arm64 Mac, never on a
 machine you keep. It uses the report and check helpers of `autoupdate-e2e-lib.sh` and the sandbox signing helpers of
-`tests/support/release_key.sh`
+`tests/support/release_key.sh`. `windows-system-e2e.sh` with `windows-system-e2e.ps1` is the same for the `windows-system` job, on a
+disposable Windows runner; both refuse anywhere else
 ([platform-testing.md#ci-on-real-platforms](../../docs/platform-testing.md#ci-on-real-platforms)).
 
 - **Covers:** `lib/platform/`.

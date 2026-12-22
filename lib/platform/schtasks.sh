@@ -58,11 +58,16 @@ schtasks_cmd_text() {
     # ^ invariant every header line and the update line stay where they were, the line one byte longer (> to >>) => the old offset lands on its last byte
     # ^ invariant everything new comes after the update line; the old offset resumes on set; the transition run neither repeats update nor loses its status
     printf '"%s" "%s/bin/%s" update >> "%s" 2>&1\r\n' "${1//%/%%}" "${share//%/%%}" "$GSG_NAME" "${log//%/%%}"
+    schtasks_tail_text "${log//%/%%}"
+}
+
+# ^ invariant the last lines of a wrapper, right after its update line; $1 = the Windows path of the log, its % doubled; the exit status is the update's
+# ^ coupled lib/autoupdate/sysupdate_schtasks.sh:sys_wt_texts ends the wrapper of the machine updater with the same lines
+schtasks_tail_text() {
     printf 'set "GSG_RC=%%errorlevel%%"\r\n'
     # ^ why cmd rotates, not update; this wrapper held the log open during the run and Windows refuses to rename an open file; the log moves after the run
     # ^ external for a missing file %%~zF is empty and the if is a syntax error => the if exist comes first; GTR compares numbers
-    printf 'if exist "%s" for %%%%F in ("%s") do if %%%%~zF GTR %s move /y "%s" "%s.1" >nul 2>&1\r\n' \
-        "${log//%/%%}" "${log//%/%%}" "$GSG_UPDATE_LOG_MAX" "${log//%/%%}" "${log//%/%%}"
+    printf 'if exist "%s" for %%%%F in ("%s") do if %%%%~zF GTR %s move /y "%s" "%s.1" >nul 2>&1\r\n' "$1" "$1" "$GSG_UPDATE_LOG_MAX" "$1" "$1"
     printf 'exit /b %%GSG_RC%%\r\n'
 }
 

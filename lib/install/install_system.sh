@@ -10,8 +10,15 @@ sys_install_tools_check() {
     install_resolve_bins || return 1
     # shellcheck disable=SC2034 # read by lib/install/install.sh:install_write_settings (design §4.4 step 2)
     INSTALL_BASH_BIN="$SYS_BASH"
+    local -a hook_tools=("$INSTALL_JQ_BIN" "$INSTALL_SETSID_BIN" "$INSTALL_TIMEOUT_BIN")
+    # ^ invariant on Windows the hook runs the jq of the generation (sys_plan_lock), whatever jq is on PATH
+    if sys_is_windows; then
+        hook_tools=("$INSTALL_TASKKILL_BIN" "$INSTALL_TIMEOUT_BIN")
+        want=()
+        for t in "${SYS_REQUIRED_TOOLS[@]}"; do if [ "$t" != setpriv ] && [ "$t" != setsid ]; then want+=("$t"); fi; done
+    fi
     # ^ security these paths go into the settings every account's hook runs => each is judged like git (review R2)
-    for p in "$INSTALL_JQ_BIN" "$INSTALL_SETSID_BIN" "$INSTALL_TIMEOUT_BIN"; do
+    for p in "${hook_tools[@]}"; do
         if ! sys_path_protected "$p" exec; then sys_say "a tool the hook runs is not protected: $REPLY"; bad=1; fi
     done
     if sys_is_darwin; then
@@ -59,6 +66,7 @@ sys_install_exit() {
     if [ -n "${IRK_RECORD_TMP:-}" ]; then rm -f -- "$IRK_RECORD_TMP" || bad=1; fi
     if [ -n "${SYS_ENROL_BUILD:-}" ]; then rm -rf -- "$SYS_ENROL_BUILD" || bad=1; fi
     sys_lock_release || bad=1
+    if sys_is_windows; then win_tmp_drop || bad=1; fi
     if [ "$rc" -eq 0 ] && [ "$bad" -eq 1 ]; then exit 1; fi
 }
 
@@ -66,6 +74,7 @@ sys_install_exit() {
 # ^ invariant each machine folder, or its nearest existing parent, is protected and reached with no link; judged before any mkdir or chmod
 sys_machine_dirs_check() {
     local d a n
+    if sys_is_windows; then win_machine_dirs check || { sys_say "a machine folder is not protected: $REPLY; nothing changed"; return 1; }; return 0; fi
     for d in "$SYS_VAR" "$SYS_GENRECS" "$SYS_OPT" "$SYS_RELEASES"; do
         a="$d"
         for ((n = 0; n < SYS_MAX_PATH_STEPS; n++)); do
@@ -80,6 +89,7 @@ sys_machine_dirs_check() {
 
 # ^ invariant makes the private state (0700) and the generation root (0755) with explicit modes; under umask 022 their parents are 0755
 sys_machine_dirs() {
+    if sys_is_windows; then win_machine_dirs make || { sys_say "cannot create the machine folders: $REPLY"; return 1; }; return 0; fi
     if ! mkdir -p -- "${SYS_VAR%/*}" "${SYS_OPT%/*}" || ! { [ -d "$SYS_VAR" ] || mkdir -m 0700 -- "$SYS_VAR"; } || ! chmod 0700 -- "$SYS_VAR"; then
         sys_say "cannot create $SYS_VAR"
         return 1
@@ -119,11 +129,25 @@ sys_config_writes() {
     if [ "$SYS_KIND" = upgrade ]; then steps=(switched); fi
     for step in "${steps[@]}"; do
         sys_cfg_step "$SYS_TARGET" "$step" "$SYS_PEND_COMMAND" "$SYS_PEND_PREVIOUS_COMMAND" || return 1
-        if [ "$step" = command ] && [ "$SYS_PEND_EXISTED" = no ]; then chmod 0644 -- "$SYS_TARGET" || return 1; fi
+        if [ "$step" = command ] && [ "$SYS_PEND_EXISTED" = no ]; then
+            if sys_is_windows; then
+                win_seal "$SYS_TARGET" || { sys_say "$REPLY"; return 1; }
+            else
+                chmod 0644 -- "$SYS_TARGET" || return 1
+            fi
+        fi
         sys_target_identity "$SYS_TARGET" || return 1
         SYS_PEND_IDENTITY="$REPLY"
         sys_pending_phase "$step" || return 1
     done
+}
+
+# ^ invariant sys_state_save VERSION ID PREVIOUS CREATED IDENTITY COMMAND replaces the state record; git, target and on Windows the Git binding = this run's
+sys_state_save() {
+    local -a extra=()
+    if sys_is_windows; then extra=("git_binding=$SYS_GIT_BINDING"); fi
+    sys_record_write "$SYS_STATE" "$SYS_STATE_MAGIC" "version=$1" "generation=$2" "previous=$3" "git=$SYS_GIT" \
+        "target=$SYS_TARGET" "target_created=$4" "target_identity=$5" "command=$6" "${extra[@]}"
 }
 
 # ^ order key record before the release record, release record before the state; pending removed after all => a kill before it is rolled back
@@ -132,20 +156,27 @@ sys_finalize() {
     if [ "$SYS_KIND" = fresh ]; then created=yes; fi
     if [ "$SYS_PEND_EXISTED" = yes ] && [ "$SYS_KIND" = fresh ]; then created=no; fi
     install_release_key_promote || return 1
-    mkdir -m 0700 -- "$SYS_GENRECS/$id" || return 1
+    sys_mkdir_private "$SYS_GENRECS/$id" || return 1
     SYS_REPORT="$(GSG_STATE_DIR="$SYS_GENRECS/$id" install_release_key_report)" || return 1
-    sys_record_write "$SYS_STATE" "$SYS_STATE_MAGIC" "version=$SYS_VERSION" "generation=$id" "previous=$SYS_PEND_PREVIOUS" "git=$SYS_GIT" \
-        "target=$SYS_TARGET" "target_created=$created" "target_identity=$SYS_PEND_IDENTITY" "command=$SYS_PEND_COMMAND" || return 1
+    sys_state_save "$SYS_VERSION" "$id" "$SYS_PEND_PREVIOUS" "$created" "$SYS_PEND_IDENTITY" "$SYS_PEND_COMMAND" || return 1
     sys_test_stop recorded || return 1
     rm -f -- "$SYS_PENDING" || return 1
     install_release_key_tidy
 }
 
+# ^ invariant sys_cli_name ID sets REPLY = the CLI of generation ID as an administrator types it
+sys_cli_name() {
+    REPLY="$SYS_RELEASES/$1/share/bin/git-secret-guard"
+    if sys_is_windows; then REPLY="\"${REPLY//\//\\}.cmd\""; fi
+}
+
 sys_summary() {
-    local id="$1" i src
+    local id="$1" i src cli
+    sys_cli_name "$id"
+    cli="$REPLY"
     printf '%s: installed generation %s (version %s) for every account through %s\n' "$GSG_NAME" "$id" "$SYS_VERSION" "$SYS_TARGET"
-    printf '%s: CLI: %s\n' "$GSG_NAME" "$SYS_RELEASES/$id/share/bin/git-secret-guard"
-    printf '%s: to audit the accounts: %s doctor --system [--with-repos]\n' "$GSG_NAME" "$SYS_RELEASES/$id/share/bin/git-secret-guard"
+    printf '%s: CLI: %s\n' "$GSG_NAME" "$cli"
+    printf '%s: to audit the accounts: %s doctor --system [--with-repos]\n' "$GSG_NAME" "$cli"
     for i in "${!GSG_TOOL_NAMES[@]}"; do
         src="${SYS_TOOL_SRC[$i]}"
         case "$src" in
@@ -198,13 +229,14 @@ system_install_run() {
     # ^ why an empty share, not the per-user one; GSG_ROOT -ef GSG_SHARE false => the rule hash comes from the source tree
     # shellcheck disable=SC2034 # read by lib/install/install_tools.sh:install_record_rule_hash
     GSG_SHARE=""
-    install_plan_lock || return 1
+    sys_plan_lock || return 1
     tools_announce_overrides
     install_record_rule_hash || return 1
     SYS_VERSION="$(<"$GSG_ROOT/VERSION")" || return 1
     if [ "$SYS_ENROL" -eq 1 ]; then sys_enrol_check && sys_job_probe write || return 1; fi
     if [ "$SYS_UNENROL" -eq 1 ] && [ "$SYS_AU_ENROLLED" -eq 1 ]; then sys_job_probe remove || return 1; fi
     sys_state_load || return 1
+    if sys_is_windows; then win_git_rebind_check "$SYS_ST_BINDING" || return 1; fi
     plan_active="$SYS_ST_GENERATION"
     sys_tools_plan || return 1
     if [ "$SYS_NEED_CURL" -eq 1 ] && ! sys_find_tool curl; then sys_say "curl was not found as a protected program; use --tools-from"; return 1; fi
@@ -226,6 +258,10 @@ system_install_run() {
     if [ "$SYS_ENROL" -eq 1 ]; then sys_enrol_build || return 1; fi
     if [ "$SYS_KIND" = upgrade ] && sys_gen_healthy "$SYS_ST_GENERATION"; then
         printf '%s: already installed: generation %s unchanged\n' "$GSG_NAME" "$SYS_ST_GENERATION"
+        if [ "${SYS_REBIND:-0}" -eq 1 ]; then
+            sys_state_save "$SYS_ST_VERSION" "$SYS_ST_GENERATION" "$SYS_ST_PREVIOUS" "$SYS_ST_CREATED" "$SYS_ST_IDENTITY" "$SYS_ST_COMMAND" || return 1
+            printf '%s: recorded the Git now installed: %s (git %s)\n' "$GSG_NAME" "$SYS_GIT" "${SYS_GIT_BINDING%% *}"
+        fi
         sys_brew_record_save || return 1
         sys_job_finish "$SYS_ST_GENERATION"
         return

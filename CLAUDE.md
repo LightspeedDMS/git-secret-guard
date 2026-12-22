@@ -308,6 +308,11 @@ This file is an index: each topic states what must not break and links the doc h
     (`lib/platform/brew_system.sh`, 3.2 syntax only) judges the Homebrew chain and the `brew-owner` record before any Homebrew program
     runs; `sys_is_darwin` reads `BASH_VERSINFO`, so units call the macOS functions directly; the LaunchDaemon
     (`lib/autoupdate/sysupdate_launchd.sh`) sits behind the `sys_job_*` dispatch; `chown` gives the Homebrew gitconfig back after each write.
+  - **Windows** (#190, Git for Windows, [system-install-windows.md](docs/system-install-windows.md#maintainer-notes)): one dispatch line per shared
+    function (`sys_is_windows`), bodies in `lib/platform/win_*.sh` and `lib/autoupdate/sysupdate_schtasks.sh`; every access list, account and task goes
+    through `bin/gsg-system.ps1`, an answer without `ok` is a refusal; machine paths are `C:/...`, the generation's `settings` hold `/c/...`; no user
+    right is ever granted, an account Windows does not start is incomplete; the start sets a private `TMPDIR` (and, before the first install,
+    `HOME`) ahead of the first temporary file, never the person's Temp (`win_private_tmp`); the real flow runs only on a runner (`windows-system` job).
   - **machine state is not the user state format:** `state` and `pending` use `sys_record_read`/`sys_record_write`, never `lib/core/state.sh`.
   - **rollback-only recovery:** a pending install is rolled back from the live values under the lock (finished forward only when the
     state names it); one config key per write, checked before and after.

@@ -246,7 +246,7 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   terminal or another file is unchanged byte for byte (`test_a_run_whose_output_is_not_the_update_log_is_unchanged`).
   - **The shape** (`autoupdate_run_logged`, through `autoupdate_logged_child FROM CMD...`, which sets the three stop traps, rotates unless on Windows,
     runs `CMD 2>&1 | autoupdate_stamp "$from"` and returns `${PIPESTATUS[0]}`): the parent runs `"$BASH" "$GSG_ROOT/bin/$GSG_NAME" update` as CMD and
-    returns the child's status. The machine updater of macOS (#189, `sys_ld_update_logged`) is the helper's second caller, with its clean start as CMD. The child is **a fresh bash, not a subshell**: the lock records `$$` and `autoupdate_is_ancestor` lets the
+    returns the child's status. The machine updaters of macOS (#189, `sys_ld_update_logged`) and Windows (#190, `sys_wt_update_logged`) call the helper too, each with its clean start as CMD. The child is **a fresh bash, not a subshell**: the lock records `$$` and `autoupdate_is_ancestor` lets the
     child install in only when the lock holder is its parent or grandparent; in a `( ... ) |` subshell `$$` would be the parent's pid and the child
     install would be locked out (`test_a_logged_update_that_installs_stamps_the_installer_output_and_ends_with_the_result` installs through it). The
     child is started through `GSG_UPDATE_LOGGED_CHILD=1 autoupdate_logged_child ...` (bash exports an assignment before a function call to that

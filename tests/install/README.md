@@ -19,7 +19,9 @@ an unsigned tag, key rotation, a failed child, pending and drift with the restor
 refusals (`test_system_update.sh`). The macOS form of #189 has its units in `test_system_macos_units.sh` (run on Linux and on a Mac;
 the stage-1 tests need the real `/bin/bash` 3.2 and skip elsewhere): the owner flag and record, the BSD and GNU `ls` judges, the
 `dscl` accounts, the config owner, the LaunchDaemon against a recording `launchctl` stand-in, the macOS status rows and the audit's
-network-home and privacy-folder scope. Both update files use the recording `systemctl` stand-in `sys_job_standin` of `tests/support/system.sh`.
+network-home and privacy-folder scope. The Windows form of #190 runs on Windows only: `test_system_windows_units.sh` (the start, access lists,
+Git binding, folders, config, lock, uninstall) and `test_system_windows_update.sh` (checkout, task, action, let-in and log), with
+`tests/support/windows_system.sh`, on scratch folders and without a real task. Both Linux update files use the recording `systemctl` stand-in `sys_job_standin` of `tests/support/system.sh`.
 
 - **Covers:** `lib/install/`.
 - **Helpers owned:** none. The tests load `tests/support/lib.sh` and `tests/support/lifecycle.sh`; `test_ui_restore.sh` also loads the gitup, smartgit and Windows helpers of `tests/support/`, and the two files above load `gitup.sh` and `product_call.sh`; the `test_system_*.sh` files load `tests/support/system.sh`.

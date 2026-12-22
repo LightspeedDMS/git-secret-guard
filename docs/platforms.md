@@ -883,7 +883,9 @@ Result: not yet recorded.
   0 match, 1 no match, 2 the pattern was refused, named on stderr), and its callers fail on 2. The lint
   `test_no_regex_in_the_product_has_an_empty_alternative` (`tests/project/test_regex_portability.sh`) rejects a new empty alternative in
   `hooks/`, `bin/` or `lib/`: in every `=~` operand, in the pattern argument of `gsg_re`, and in every `re=`, `*_re=` or `*_RE=`
-  assignment (local or not). Linux bash compiles one, so only the lint catches it there.
+  assignment (local or not). Linux bash compiles one, so only the lint catches it there. The same regcomp refuses a repetition count above
+  255 (`invalid repetition count(s)`, #190), which Linux accepts: bound a long value with `${#v}` instead. No lint finds that one.
+- **Windows: the machine-wide install** (`--system`, #190) has its own page and maintainer notes: [system-install-windows.md](system-install-windows.md#maintainer-notes).
 - **Windows: XDG variables.** Native git hands the hook `XDG_*` as `C:/dir` and only `HOME`, `PATH` and `TMP` are turned back;
   `gsg_posix_path` normalises them for `state_dir_path` and `paths_init`, which also accepts a `C:\dir` a Windows user typed.
 - **Windows: `ln -s`** refuses a missing target and copies an existing one unless `MSYS=winsymlinks:sys`; native git cannot read

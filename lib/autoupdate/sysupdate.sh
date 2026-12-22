@@ -112,6 +112,8 @@ sys_update_child() {
             if [ "$v" != BASH_ENV ] && [ "$v" != GSG_TRACE_FILE ] && [ -n "${!v+x}" ]; then seam+=("$v=${!v}"); fi
         done
     fi
+    # ^ security the value bin/git-secret-guard took from cygpath at the clean start, never the caller's
+    if sys_is_windows; then seam+=("SYSTEMROOT=$SYSTEMROOT"); fi
     printf '%s: update --system: installing %s from the checked tag (the child install takes the lock over)\n' "$GSG_NAME" "$AU_SIGNED"
     (cd / && sys_close_fds && exec "$TIMEOUT_BIN" -k "$GSG_UPDATE_INSTALL_KILL_SECONDS" "$GSG_UPDATE_INSTALL_SECONDS" "$SYS_EXEC_ENV" -i "${seam[@]}" \
         "$SYS_BASH" --norc --noprofile "$tree/bin/$GSG_NAME" install --system) </dev/null || rc=$?
@@ -277,14 +279,21 @@ system_update_run() {
         printf '%s%s: auto-update is off (install --system --auto-update turns it on)\n' "$REPLY" "$GSG_NAME"
         return 0
     fi
-    # ^ invariant on macOS a run whose stdout and stderr are both update.log (the LaunchDaemon) rotates and stamps it; Linux logs to the journal
-    if sys_is_darwin; then
+    # ^ invariant on macOS and Windows a run whose stdout and stderr are both update.log (the LaunchDaemon, the task) stamps it; Linux logs to the journal
+    # ^ see autoupdate_logged_child; macOS rotates the log before the run, the wrapper of the Windows task after it
+    if sys_is_darwin || sys_is_windows; then
         # shellcheck disable=SC2034 # read by lib/autoupdate/autoupdate.sh:autoupdate_log_target and autoupdate_log_rotate
         GSG_UPDATE_LOG="$SYS_VAR/update.log"
-        if autoupdate_log_target; then sys_ld_update_logged; return; fi
+        if autoupdate_log_target; then
+            if sys_is_windows; then sys_wt_update_logged; else sys_ld_update_logged; fi
+            return
+        fi
     fi
+    local state="$SYS_VAR"
+    # ^ coupled lib/autoupdate/autoupdate.sh:autoupdate_work_remove takes only a path starting with / => C:/ would leave every work folder behind
+    if sys_is_windows && ! state="$(/usr/bin/cygpath -u -- "$SYS_VAR")"; then sys_say "cygpath cannot name $SYS_VAR"; return 1; fi
     # shellcheck disable=SC2034 # read by lib/autoupdate/autoupdate.sh and lib/install/install_release_key.sh
-    GSG_STATE_DIR="$SYS_VAR"
+    GSG_STATE_DIR="$state"
     trap sys_update_exit EXIT
     sys_update_seen_read
     if ! sys_autoupdate_load; then

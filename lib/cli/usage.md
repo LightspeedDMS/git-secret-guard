@@ -88,8 +88,9 @@ commands:
         says it is not a verified release. --signing-key-fingerprint refuses a tree whose key has another fingerprint
         (the README has the project's). update installs only tags signed by the recorded key; a failed check is a skip.
   install --system [--auto-update | --no-auto-update] [--tools-from DIR] [--signing-key-fingerprint SHA256:...]
-                   [--trust-homebrew-owner ACCOUNT]
-        Machine-wide install (Linux, and macOS with Homebrew Git; as root; Windows is refused). Start it by the absolute, physical path
+                   [--trust-homebrew-owner ACCOUNT] [--git ROOT]
+        Machine-wide install (Linux, and macOS with Homebrew Git, as root; Windows with Git for Windows installed for all users, as
+        administrator: docs/system-install-windows.md has its paths and checks). Start it by the absolute, physical path
         of bin/git-secret-guard in a root-owned copy outside every account home; it starts over in a clean environment
         (env -i, a fixed PATH of root-owned folders) and refuses a source tree, folder or tool that is not root-owned,
         is writable by group or other, carries an ACL or is reached through a link. It checks the machine (a root-owned
@@ -101,10 +102,12 @@ commands:
         --trust-homebrew-owner ACCOUNT (macOS) names the account that owns the Homebrew prefix: it can act as root
         through it. The first install --system needs it and records it; a changed owner refuses until it is given
         again. uninstall, status and doctor --system take it for one run. Refused on Linux.
+        --git ROOT (Windows, with --system) names the Git for Windows folder and accepts the Git now installed there: an
+        upgraded Git for Windows is refused until it is given.
         --auto-update (with --system) lets root install every release signed by the recorded key: it needs ssh-keygen,
         a release tag at HEAD signed by the tree's key and an https origin, makes the root-owned checkout
         /opt/git-secret-guard/checkout from that origin, records it and enables an hourly job of root (a systemd timer
-        on Linux, a LaunchDaemon on macOS) that runs update --system. --no-auto-update (with --system) removes that job, the checkout and the auto-update
+        on Linux, a LaunchDaemon on macOS, a task of SYSTEM on Windows) that runs update --system. --no-auto-update (with --system) removes that job, the checkout and the auto-update
         records; the generation keeps scanning. Refused with --system: --with-timer, --upgrade-git,
         --take-over-system-git, --replace-hooks-path, --configure-smartgit, --allow-smartgit-sandbox-removal, --link-desktop-git. No effect: --dont-configure-smartgit,
         --dont-link-desktop-git, --dont-change-path.
@@ -117,7 +120,7 @@ commands:
         Stops, changing nothing, while a system git takeover is active or half done; --keep-system-git lets it
         finish and prints the undo by hand.
   uninstall --system [--keep-system-git] [--trust-homebrew-owner ACCOUNT]
-        --system (Linux, and macOS with Homebrew Git; as root) removes the machine-wide install: its keys in the system config, every
+        --system (as root, on Windows as administrator) removes the machine-wide install: its keys in the system config, every
         generation and its private records, each only while unchanged. It first rolls back an unfinished install
         or finishes an unfinished uninstall. A managed key changed by hand refuses with nothing removed; a config
         it created goes only while empty. --remove-tools is implied. Accounts' own installs are not touched.
@@ -148,10 +151,10 @@ commands:
         An account the machine-wide install alone covers sees "installed: system generation <id>" and the checks of
         that generation; with a per-user install as well, one line says which hook command wins.
   status --system [--trust-homebrew-owner ACCOUNT]
-        The machine-wide install (Linux, and macOS with Homebrew Git): the git and system config it uses, git hook list pre-commit and commit-msg
+        The machine-wide install: the git and system config it uses, git hook list pre-commit and commit-msg
         of the system scope, the class of the winning hook command (ours, another generation, foreign, missing), the
         generation and its tools. As root also the machine state, an unfinished run (pending recovery) and the
-        release key; any other account gets one line "unavailable (needs root)" instead.
+        release key; any other account gets one line "unavailable (needs root)" instead ("needs an administrator" on Windows).
         auto-update: as root the timer's job (enabled, active, next run), that its files are ours with no drop-in,
         the last update --system outcome (WARNING for a failure, a signature skip or no current or updated run for 7 days), the checkout,
         or "off"; a system config the state no longer matches is a PROBLEM (doctor --system prints the fix).
@@ -170,9 +173,10 @@ commands:
         kept until their repository is proven gone).
         --with-repos needs --system.
   doctor --system [--with-repos] [--trust-homebrew-owner ACCOUNT]
-        Root, machine-wide install (Linux, and macOS with Homebrew Git): the machine baseline, then every account of
-        getent passwd (macOS: the local directory; directory-service accounts make the audit incomplete) audited as
-        itself (setpriv, on macOS sudo -u; env -i, 120 seconds each): each git on the trusted PATH, where each hook key
+        Root (Windows: administrator), machine-wide install: the machine baseline, then every account of
+        getent passwd (macOS: the local directory; directory-service accounts make the audit incomplete; Windows: the local
+        accounts and every profile) audited as itself (setpriv, on macOS sudo -u, on Windows a one-time task, an account
+        without the right for it is incomplete; env -i, 120 seconds each): each git on the trusted PATH, where each hook key
         comes from and which command wins; --with-repos also the repositories under its home (not for a home of / or
         one the account does not own; on macOS not a network home nor the privacy-protected folders such as Desktop
         and Documents, each named as not searched). Exit 0 = every account complete,
@@ -195,11 +199,13 @@ commands:
         ${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/update. Exit 0 = current, updated or skipped
         (a doubtful case changes nothing and records its reason), 1 = failed.
   update --system
-        One machine auto-update cycle (Linux, and macOS with Homebrew Git; as root, with the CLI of the live generation): under the machine lock it
+        One machine auto-update cycle (Linux, and macOS with Homebrew Git, as root; Windows with Git for Windows installed for all users, as
+        administrator or as the SYSTEM task; with the CLI of the live generation): under the machine lock it
         checks the checkout, fetches the recorded https origin, picks the newest tag signed by the recorded key and runs
         that release's install --system as a child. Says "auto-update is off" (exit 0, nothing written) unless
         install --system --auto-update turned it on; every other run writes its result as codes to
-        /var/lib/git-secret-guard/update (macOS: /private/var/db/git-secret-guard/update). Exit 0 = current, updated or skipped, 1 = failed. Takes no other argument.
+        /var/lib/git-secret-guard/update (macOS: /private/var/db/git-secret-guard/update; Windows: C:\ProgramData\git-secret-guard\update, its
+        log update.log beside it). Exit 0 = current, updated or skipped, 1 = failed. Takes no other argument.
   llm-scan enable | disable | timeout <seconds> | cli <name>
         Settings of the LLM check that follows the two scanners, kept in ${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/llm-scan.
         enable / disable switch it on or off for every repository (enable also forgets any engine cooldown;

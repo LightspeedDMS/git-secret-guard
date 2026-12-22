@@ -16,7 +16,9 @@ if [ -n "${GNUBIN_DIR:-}" ]; then
     PATH="$GNUBIN_DIR:$PATH"
 fi
 bad=0
-for pair in "jq:${JQ_BIN:-}" "trufflehog:${TRUFFLEHOG_BIN:-}" "betterleaks:${BETTERLEAKS_BIN:-}" "setsid:${SETSID_BIN:-}" "timeout:${TIMEOUT_BIN:-}"; do
+killer="setsid:${SETSID_BIN:-}"
+if gsg_is_windows; then killer="taskkill:${TASKKILL_BIN:-}"; fi
+for pair in "jq:${JQ_BIN:-}" "trufflehog:${TRUFFLEHOG_BIN:-}" "betterleaks:${BETTERLEAKS_BIN:-}" "$killer" "timeout:${TIMEOUT_BIN:-}"; do
     label="${pair%%:*}" path="${pair#*:}"
     if tool_unusable "$label" "$path" >/dev/null; then
         printf 'fail\t%s\t127\n' "${path:-$label}"
@@ -27,6 +29,7 @@ for pair in "jq:${JQ_BIN:-}" "trufflehog:${TRUFFLEHOG_BIN:-}" "betterleaks:${BET
     case "$label" in
         trufflehog) "$path" --no-update --version >/dev/null 2>&1 || rc=$? ;;
         betterleaks) "$path" version >/dev/null 2>&1 || rc=$? ;;
+        taskkill) MSYS_NO_PATHCONV=1 "$path" '/?' >/dev/null 2>&1 || rc=$? ;;
         *) "$path" --version >/dev/null 2>&1 || rc=$? ;;
     esac
     if [ "$rc" -ne 0 ]; then

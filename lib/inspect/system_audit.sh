@@ -87,6 +87,10 @@ sys_audit_launch() {
     local i="$1" line gids=""
     local -a seam=() repos=()
     if [ "$SYS_AUDIT_REPOS" -eq 1 ]; then repos=(--with-repos); fi
+    if sys_is_windows; then
+        win_audit_launch "$i" "${repos[@]}"
+        return "$?"
+    fi
     if sys_test_mode; then
         seam=("GSG_SYSTEM_TEST_ROOT=$GSG_SYSTEM_TEST_ROOT" "TMPDIR=${TMPDIR:-/tmp}")
         if [ -n "${GIT_CONFIG_SYSTEM:-}" ]; then seam+=("GIT_CONFIG_SYSTEM=$GIT_CONFIG_SYSTEM"); fi
@@ -110,6 +114,8 @@ sys_audit_collect() {
     SYS_AUDIT_PIDS[i]=""
     SYS_ACCT_ROWS[i]=""
     if ! sys_audit_worker_ok "$rc" "$SYS_AUDIT_WORK/acct.$i"; then
+        # ^ coupled lib/platform/win_accounts.sh:win_audit_launch writes why.I; no other platform has the file
+        if [ -s "$SYS_AUDIT_WORK/why.$i" ]; then REPLY="$(<"$SYS_AUDIT_WORK/why.$i")"; fi
         SYS_ACCT_RESULT[i]=incomplete SYS_ACCT_WHY[i]="$REPLY"
         return 0
     fi
@@ -123,6 +129,17 @@ sys_audit_collect() {
     esac
 }
 
+# ^ invariant sys_account_skip I; rc 0 = account I needs no worker, its result is set; rc 1 = it gets one
+sys_account_skip() {
+    local i="$1"
+    if sys_is_windows; then win_account_skip "$i"; return; fi
+    if [ "${SYS_ACCT_UID[i]}" -eq 0 ]; then SYS_ACCT_RESULT[i]=privileged && return 0; fi
+    case "${SYS_ACCT_HOME[i]}" in
+        /*) return 1 ;;
+    esac
+    SYS_ACCT_RESULT[i]=incomplete SYS_ACCT_WHY[i]="the home in the passwd database is not an absolute path"
+}
+
 # ^ invariant every account gets a result; at most SYS_AUDIT_PARALLEL workers run, the oldest is collected first; each worker is bounded by timeout
 sys_audit_accounts() {
     local i n="${#SYS_ACCT_NAME[@]}"
@@ -130,11 +147,7 @@ sys_audit_accounts() {
     SYS_ACCT_RESULT=() SYS_ACCT_ROWS=() SYS_ACCT_WHY=() SYS_AUDIT_PIDS=()
     for ((i = 0; i < n; i++)); do
         SYS_ACCT_ROWS[i]="" SYS_ACCT_WHY[i]=""
-        if [ "${SYS_ACCT_UID[i]}" -eq 0 ]; then SYS_ACCT_RESULT[i]=privileged && continue; fi
-        case "${SYS_ACCT_HOME[i]}" in
-            /*) ;;
-            *) SYS_ACCT_RESULT[i]=incomplete SYS_ACCT_WHY[i]="the home in the passwd database is not an absolute path" && continue ;;
-        esac
+        if sys_account_skip "$i"; then continue; fi
         if [ "${#queue[@]}" -ge "$SYS_AUDIT_PARALLEL" ]; then sys_audit_collect "${queue[0]}" && queue=("${queue[@]:1}"); fi
         if sys_audit_launch "$i"; then queue+=("$i"); else SYS_ACCT_RESULT[i]=incomplete SYS_ACCT_WHY[i]="$REPLY"; fi
     done
@@ -188,6 +201,12 @@ sys_audit_baseline() {
     fi
 }
 
+# ^ invariant sys_account_id ID sets REPLY = the id with its kind for a row
+sys_account_id() {
+    REPLY="uid $1"
+    if sys_is_windows; then REPLY="SID $1"; fi
+}
+
 # ^ invariant prints the machine baseline; per account one header line and its rows; names keep printable bytes only
 sys_audit_print() {
     local i r name
@@ -205,7 +224,9 @@ sys_audit_print() {
             privileged) r="privileged, machine baseline only" ;;
             *) r="incomplete" ;;
         esac
-        printf 'account %s (uid %s): %s\n' "$name" "${SYS_ACCT_UID[i]}" "$r"
+        if [ -n "${SYS_ACCT_MARK[i]:-}" ]; then r+=" [${SYS_ACCT_MARK[i]//,/, }]"; fi
+        sys_account_id "${SYS_ACCT_UID[i]}"
+        printf 'account %s (%s): %s\n' "$name" "$REPLY" "$r"
         if [ -n "${SYS_ACCT_WHY[i]}" ]; then acct_print_rows "  " "incomplete"$'\t-\t-\t'"${SYS_ACCT_WHY[i]}"$'\t-'; fi
         if [ -z "${SYS_ACCT_ROWS[i]}" ]; then continue; fi
         split_lines "${SYS_ACCT_ROWS[i]%$'\n'}"
@@ -217,7 +238,11 @@ sys_audit_print() {
 sys_audit_tools() {
     local t bad=0
     local -a want=(timeout env setsid sha256sum readlink sleep)
-    if ! sys_test_mode && ! sys_is_darwin; then want+=(setpriv id getent); fi
+    if sys_is_windows; then
+        want=(timeout env sha256sum readlink sleep)
+    elif ! sys_test_mode && ! sys_is_darwin; then
+        want+=(setpriv id getent)
+    fi
     for t in "${want[@]}"; do
         if ! sys_find_tool "$t"; then sys_say "$t was not found as a protected program in ${SYS_TRUSTED_DIRS[*]}" && bad=1 && continue; fi
         # shellcheck disable=SC2034 # read by lib/install/install_system_lock.sh and lib/install/install_system_gen.sh:sys_gen_exec_check
@@ -244,6 +269,7 @@ sys_audit_exit() {
     for p in "${SYS_AUDIT_PIDS[@]}"; do
         if [ -n "$p" ]; then wait "$p" 2>/dev/null || :; fi
     done
+    if sys_is_windows; then win_audit_stop || :; fi
     if [ -n "$SYS_SNAP_TMP" ]; then rm -f -- "$SYS_SNAP_TMP" || :; fi
     if [ -n "$SYS_AUDIT_WORK" ]; then rm -rf -- "$SYS_AUDIT_WORK" || :; fi
     if [ -n "$SYS_LOCK_ID" ]; then SYS_LOCK="$SYS_VAR/accounts.lock" sys_lock_release || :; fi
@@ -308,6 +334,15 @@ sys_audit_passwd_source() {
     "$SYS_AUDIT_TIMEOUT" "$SYS_GETENT_SECONDS" "$SYS_AUDIT_GETENT" passwd >"$REPLY" 2>/dev/null
 }
 
+# ^ invariant sys_audit_account_list fills the SYS_ACCT arrays; rc 1 = the list cannot be read, said
+sys_audit_account_list() {
+    if sys_is_windows; then
+        win_accounts_read || { sys_say "the accounts of Windows cannot be read: $REPLY; nothing audited" && return 1; }
+        return 0
+    fi
+    if ! sys_audit_passwd_source || ! sys_passwd_read "$REPLY"; then sys_say "the passwd database cannot be read; nothing audited" && return 1; fi
+}
+
 # ^ invariant doctor --system [--with-repos] as root (or the seam); exit 0 every account complete, 1 a known gap, 2 an incomplete account or audit
 # ^ security a cap, a bad frame, a timeout or a lost snapshot is exit 2, never an all-clear (design §7.5)
 system_audit_run() {
@@ -326,7 +361,7 @@ system_audit_run() {
     trap sys_audit_exit EXIT
     sys_signal_traps || return 2
     SYS_AUDIT_WORK="$(mktemp -d "$SYS_VAR/audit.XXXXXX")" || { SYS_AUDIT_WORK="" && sys_say "cannot create a work dir in $SYS_VAR" && return 2; }
-    if ! sys_audit_passwd_source || ! sys_passwd_read "$REPLY"; then sys_say "the passwd database cannot be read; nothing audited" && return 2; fi
+    sys_audit_account_list || return 2
     sys_audit_baseline
     sys_audit_accounts
     sys_audit_print
@@ -342,7 +377,9 @@ system_audit_run() {
     if [ "$g" -gt 0 ] && [ "$rc" -lt 1 ]; then rc=1; fi
     if [ "$inc" -gt 0 ] || [ "$SYS_ACCT_CAPPED" -eq 1 ] || [ "$SYS_ACCT_BAD" -gt 0 ]; then rc=2; fi
     if [ "$SYS_ACCT_CAPPED" -eq 1 ]; then printf 'incomplete: more than %s accounts; the rest were not audited\n' "$SYS_AUDIT_MAX_ACCOUNTS"; fi
-    if [ "$SYS_ACCT_BAD" -gt 0 ]; then printf 'incomplete: %s passwd lines could not be read as an account\n' "$SYS_ACCT_BAD"; fi
+    word=passwd
+    if sys_is_windows; then word="Windows account"; fi
+    if [ "$SYS_ACCT_BAD" -gt 0 ]; then printf 'incomplete: %s %s lines could not be read as an account\n' "$SYS_ACCT_BAD" "$word"; fi
     if sys_is_darwin && ! sys_test_mode; then
         sys_dscl_extra_nodes "$SYS_AUDIT_TIMEOUT"
         case "$?" in
@@ -374,7 +411,9 @@ sys_time_text() {
 sys_snapshot_unknown() {
     local when="$1" seen="$2" root="" i name
     local -x LC_ALL=C
-    if sys_is_darwin; then
+    if sys_is_windows; then
+        win_accounts_read || return 0
+    elif sys_is_darwin; then
         sys_passwd_text || return 0
         sys_passwd_read <(printf '%s\n' "$REPLY") || return 0
     else
@@ -384,7 +423,8 @@ sys_snapshot_unknown() {
     for i in "${!SYS_ACCT_NAME[@]}"; do
         name="${SYS_ACCT_NAME[i]//[^[:print:]]/?}"
         if [[ $seen == *" ${SYS_ACCT_UID[i]}:$name "* ]]; then continue; fi
-        status_line WARNING "account $name (uid ${SYS_ACCT_UID[i]})" "unknown (not in the audit of $when)"
+        sys_account_id "${SYS_ACCT_UID[i]}" || continue
+        status_line WARNING "account $name ($REPLY)" "unknown (not in the audit of $when)"
     done
 }
 
@@ -408,10 +448,11 @@ sys_snapshot_account_rows() {
             gap) word="known gap" ;;
             *) word="incomplete" ;;
         esac
+        sys_account_id "$uid"
         if [ -n "$stale" ]; then
-            status_line WARNING "account $name (uid $uid)" "stale ($stale; $word at $when)"
+            status_line WARNING "account $name ($REPLY)" "stale ($stale; $word at $when)"
         else
-            status_line "$lvl" "account $name (uid $uid)" "$word (audit $when)"
+            status_line "$lvl" "account $name ($REPLY)" "$word (audit $when)"
         fi
     done
 }
@@ -423,7 +464,8 @@ sys_snapshot_rows() {
     local -a lines=()
     status_section accounts
     if [ ! -e "$f" ] && [ ! -L "$f" ]; then
-        status_line info accounts "no audit yet; run $SYS_RELEASES/${SYS_ST_GENERATION:-<generation>}/share/bin/$GSG_NAME doctor --system"
+        sys_cli_name "${SYS_ST_GENERATION:-<generation>}"
+        status_line info accounts "no audit yet; run $REPLY doctor --system"
         return 0
     fi
     { mapfile -t -n $((SYS_SNAP_MAX_LINES + 1)) lines <"$f"; } 2>/dev/null || lines=()

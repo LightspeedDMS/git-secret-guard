@@ -6,10 +6,11 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 # ^ invariant #189 helpers of the macOS --system start; the pure ones run on any platform, the BSD judge test on macOS alone
 
 # ^ invariant lib_bash LIBS BODY ARGS... runs BODY in a clean bash after lib/<name>.sh of each LIBS word; $1.. = ARGS; rc 9 = a source failed
+# ^ why sys_is_windows answers no, not the real platform; these units test the shared Linux and macOS bodies on Git for Windows too (#190)
 lib_bash() {
     local libs="$1" body="$2" script
     shift 2
-    script='p="$1" && shift && for l in '"$libs"'; do source "$p/lib/$l.sh" || exit 9; done'
+    script='p="$1" && shift && for l in '"$libs"'; do source "$p/lib/$l.sh" || exit 9; done; sys_is_windows() { return 1; }'
     run_cap env -i PATH="$TEST_BASE_PATH" LC_ALL=C bash -c "$script"$'\n'"$body" lib_bash "$GSG_PROJECT" "$@"
 }
 
@@ -789,12 +790,12 @@ test_the_generation_check_puts_gnubin_dir_first_as_the_hook_does() {
     rm -rf -- "$s" && mkdir -p -- "$s/lib/core" "$s/lib/install" "$s/lib/scan" "$s/bin" "$s/gnu" || return 1
     cp -- "$GSG_PROJECT/lib/core/common.sh" "$s/lib/core/" && cp -- "$GSG_PROJECT/lib/install/install_system_check.sh" "$s/lib/install/" || return 1
     printf 'rule\n' >"$s/lib/scan/betterleaks-rule.toml" && sum="$(printf 'rule\n' | sha256sum)" || return 1
-    for t in jq trufflehog betterleaks setsid timeout; do printf '#!/bin/sh\nexit 0\n' >"$s/bin/$t" && chmod 755 "$s/bin/$t" || return 1; done
+    for t in jq trufflehog betterleaks setsid taskkill timeout; do printf '#!/bin/sh\nexit 0\n' >"$s/bin/$t" && chmod 755 "$s/bin/$t" || return 1; done
     printf '#!/bin/sh\n: >"%s/used"\necho "%s  -"\n' "$s" "${sum%% *}" >"$s/gnu/sha256sum" && chmod 755 "$s/gnu/sha256sum" || return 1
     for t in gnu "$s/gnu"; do
         rm -f -- "$s/used"
-        printf 'JQ_BIN=%q\nTRUFFLEHOG_BIN=%q\nBETTERLEAKS_BIN=%q\nSETSID_BIN=%q\nTIMEOUT_BIN=%q\nBETTERLEAKS_RULE_SHA256=%q\nGNUBIN_DIR=%q\n' "$s/bin/jq" \
-            "$s/bin/trufflehog" "$s/bin/betterleaks" "$s/bin/setsid" "$s/bin/timeout" "${sum%% *}" "$t" >"$s/settings" || return 1
+        printf 'JQ_BIN=%q\nTRUFFLEHOG_BIN=%q\nBETTERLEAKS_BIN=%q\nSETSID_BIN=%q\nTASKKILL_BIN=%q\nTIMEOUT_BIN=%q\nBETTERLEAKS_RULE_SHA256=%q\nGNUBIN_DIR=%q\n' "$s/bin/jq" \
+            "$s/bin/trufflehog" "$s/bin/betterleaks" "$s/bin/setsid" "$s/bin/taskkill" "$s/bin/timeout" "${sum%% *}" "$t" >"$s/settings" || return 1
         run_cap env -i PATH=/usr/bin:/bin HOME=/ LC_ALL=C "$BASH" --norc --noprofile "$s/lib/install/install_system_check.sh" "$s"
         if [ "$t" = gnu ]; then
             assert_rc 1 "a relative GNUBIN_DIR fails the check"

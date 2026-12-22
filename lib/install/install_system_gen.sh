@@ -6,15 +6,20 @@ SYS_CHECK_SECONDS=60
 SYS_CHECK_FAIL_RE=$'^fail\t(/[^\t]+)\t([0-9]{1,3})$'
 SYS_MAX_MOUNTS=10000
 SYS_NOBODY_ID=65534
+# ^ external S-1-5-19 = LOCAL SERVICE, on every Windows, member of Users and not of Administrators; the counterpart of nobody
+SYS_CHECK_SID=S-1-5-19
 
 # ^ invariant sets SYS_ST_* from the state record ("" without one); rc 1 = an unusable record, said
 sys_state_load() {
-    SYS_ST_EXISTS=0 SYS_ST_VERSION="" SYS_ST_GENERATION="" SYS_ST_PREVIOUS="" SYS_ST_COMMAND="" SYS_ST_TARGET="" SYS_ST_CREATED="" SYS_ST_IDENTITY=""
+    local -a keys=("${SYS_STATE_KEYS[@]}")
+    SYS_ST_EXISTS=0 SYS_ST_VERSION="" SYS_ST_GENERATION="" SYS_ST_PREVIOUS="" SYS_ST_COMMAND="" SYS_ST_TARGET="" SYS_ST_CREATED="" SYS_ST_IDENTITY="" SYS_ST_BINDING=""
     if [ ! -e "$SYS_STATE" ] && [ ! -L "$SYS_STATE" ]; then return 0; fi
-    sys_record_read "$SYS_STATE" "$SYS_STATE_MAGIC" "${SYS_STATE_KEYS[@]}" || { sys_say "the machine state cannot be used: $REPLY; nothing changed"; return 1; }
+    # ^ see lib/platform/win_system.sh:win_git_binding; the version and the file ids of git.exe and bash.exe, only on Windows (#190)
+    if sys_is_windows; then keys+=(git_binding); fi
+    sys_record_read "$SYS_STATE" "$SYS_STATE_MAGIC" "${keys[@]}" || { sys_say "the machine state cannot be used: $REPLY; nothing changed"; return 1; }
     # shellcheck disable=SC2034 # read by lib/install/install_system.sh
     SYS_ST_EXISTS=1 SYS_ST_VERSION="${SR[version]}" SYS_ST_GENERATION="${SR[generation]}" SYS_ST_PREVIOUS="${SR[previous]}" SYS_ST_COMMAND="${SR[command]}" \
-        SYS_ST_TARGET="${SR[target]}" SYS_ST_CREATED="${SR[target_created]}" SYS_ST_IDENTITY="${SR[target_identity]}"
+        SYS_ST_TARGET="${SR[target]}" SYS_ST_CREATED="${SR[target_created]}" SYS_ST_IDENTITY="${SR[target_identity]}" SYS_ST_BINDING="${SR[git_binding]:-}"
 }
 
 # ^ invariant sys_glob_names DIR fills SYS_NAMES with the entry names of DIR (dot names too); rc 1 above SYS_MAX_GENERATIONS, said
@@ -45,6 +50,28 @@ sys_gen_next_id() {
         if [ "$s" -gt "$max" ]; then max="$s"; fi
     done
     REPLY="$1.$((max + 1))"
+}
+
+# ^ invariant sys_gen_drop DIR NAME removes the entry NAME (a generation or a .ID.build leftover) of DIR; rc 1 = left in place
+# ^ external Windows renames no folder holding an open file => a generation in use stays whole; rm alone would delete half of it under a running hook
+sys_gen_drop() {
+    local entry="${1:?}/${2:?}" build="$1/.$2.build"
+    if sys_is_windows && [ -e "$entry" ] && [[ $2 != .*.build ]]; then
+        rm -rf -- "$build" && mv -T -- "$entry" "$build" 2>/dev/null || return 1
+        entry="$build"
+    fi
+    rm -rf -- "$entry"
+}
+
+# ^ invariant sys_plan_lock = install_plan_lock; on Windows jq is a managed tool too, its binary hash = the hash of its asset (the executable itself)
+sys_plan_lock() {
+    local i
+    if sys_is_windows && [[ " ${GSG_TOOL_NAMES[*]} " != *" jq "* ]]; then GSG_TOOL_NAMES+=(jq); fi
+    install_plan_lock || return 1
+    for i in "${!GSG_TOOL_NAMES[@]}"; do
+        # shellcheck disable=SC2153 # set by lib/install/install_tools.sh:install_plan_lock, the lock's archive column
+        if [ "${GSG_TOOL_NAMES[$i]}" = jq ]; then GSG_TOOL_BSHA[i]="${GSG_TOOL_SHA[$i]}"; fi
+    done
 }
 
 # ^ invariant SYS_TOOL_SRC[i] = kept:<id>, from or download per tool; a --tools-from archive is hash-checked here, before any lasting change
@@ -85,7 +112,7 @@ sys_tools_plan() {
 # ^ security a --tools-from archive is copied first and hashed again => a swap after the plan's check is refused
 sys_tools_stage() {
     local i tool src name tarball got bin
-    mkdir -m 0700 -- "$GSG_STAGE/out" || return 1
+    sys_mkdir_private "$GSG_STAGE/out" || return 1
     for i in "${!GSG_TOOL_NAMES[@]}"; do
         tool="${GSG_TOOL_NAMES[$i]}" src="${SYS_TOOL_SRC[$i]}"
         tools_binary_fill "$tool"
@@ -114,11 +141,17 @@ sys_tools_stage() {
 # ^ invariant GNUBIN_DIR = sys_gnubin_dir (macOS, #189 item R) => the hook and the generation check find sha256sum under a GUI PATH
 # shellcheck disable=SC2030,SC2034 # the subshell scopes the globals install_write_settings reads
 sys_gen_write_settings() {
-    local gnubin
+    local gnubin gen="$SYS_RELEASES/$1" wrapper="" kill=""
     sys_gnubin_dir || { sys_say "the coreutils folder for the hook is not protected: $REPLY"; return 1; }
     gnubin="$REPLY"
+    # ^ coupled lib/core/common.sh:tool_unusable takes /x paths only => the settings hold the POSIX form; the wrapper adds jq -b (install_write_jq_wrapper)
+    if sys_is_windows; then
+        gen="$(cygpath -u -- "$gen")" && kill="$(cygpath -u -- "$INSTALL_TASKKILL_BIN")" || return 1
+        wrapper="$gen/share/jq"
+        install_write_jq_wrapper "${2%/*}/jq" "$gen/libexec/jq.exe" "$SYS_BASH" || return 1
+    fi
     (
-        GSG_BIN_DIR="$SYS_RELEASES/$1/libexec" INSTALL_JQ_WRAPPER="" INSTALL_TASKKILL_BIN="" INSTALL_BASH_BIN="$SYS_BASH" INSTALL_GNUBIN_DIR="$gnubin" INSTALL_TIMER_BIN=""
+        GSG_BIN_DIR="$gen/libexec" INSTALL_JQ_WRAPPER="$wrapper" INSTALL_TASKKILL_BIN="$kill" INSTALL_BASH_BIN="$SYS_BASH" INSTALL_GNUBIN_DIR="$gnubin" INSTALL_TIMER_BIN=""
         unset GIT_CONFIG_GLOBAL
         install_write_settings "$2"
     )
@@ -142,6 +175,7 @@ sys_gen_healthy() {
     a="$(sys_tree_digest "$GSG_ROOT")" && b="$(sys_tree_digest "$SYS_RELEASES/$id/share")" || return 1
     [ "$a" = "$b" ] || return 1
     sys_gen_write_settings "$id" "$GSG_STAGE/settings.check" || return 1
+    if sys_is_windows && ! cmp -s -- "$GSG_STAGE/jq" "$SYS_RELEASES/$id/share/jq"; then return 1; fi
     cmp -s -- "$GSG_STAGE/settings.check" "$SYS_RELEASES/$id/share/settings"
 }
 
@@ -151,7 +185,7 @@ sys_gen_build() {
     local id="$1" build="$SYS_RELEASES/.$1.build" final="$SYS_RELEASES/$1"
     if ! (
         umask 022
-        mkdir -m 0700 -- "$build" && mkdir -- "$build/share" "$build/libexec" || exit 1
+        sys_mkdir_private "$build" && mkdir -- "$build/share" "$build/libexec" || exit 1
         for item in "${SYS_SHARE_ITEMS[@]}"; do cp -R --no-preserve=all -- "$GSG_ROOT/$item" "$build/share/" || exit 1; done
         find "$build" -type d -exec chmod 0755 -- {} + && find "$build/share" -type f -exec chmod 0644 -- {} + || exit 1
         (cd -- "$GSG_ROOT" && find "${SYS_SHARE_ITEMS[@]}" -type f -perm /111 -exec chmod 0755 -- "$build/share/{}" \;) || exit 1
@@ -160,6 +194,7 @@ sys_gen_build() {
             install -m 0755 -T -- "$GSG_STAGE/out/$REPLY" "$build/libexec/$REPLY" || exit 1
         done
         sys_gen_write_settings "$id" "$build/share/settings" && chmod 0644 -- "$build/share/settings" || exit 1
+        if sys_is_windows && ! win_seal "$build"; then sys_say "$REPLY"; exit 1; fi
         chmod 0755 -- "$build" && mv -T -- "$build" "$final"
     ); then
         sys_say "cannot build generation $id in $SYS_RELEASES"
@@ -193,6 +228,7 @@ sys_exec_cause() {
     local gen="$1" best="" opts="" line rest mp f i
     local -a lines=()
     if sys_is_darwin; then sys_say "blocked: an ordinary account could not run the generation (a noexec volume or a security product)"; return 0; fi
+    if sys_is_windows; then sys_say "blocked: AppLocker, App Control or an antivirus product may stop programs below $SYS_RELEASES; allow that folder and run install --system again"; return 0; fi
     mapfile -t -n "$SYS_MAX_MOUNTS" lines </proc/self/mountinfo 2>/dev/null || lines=()
     for line in "${lines[@]}"; do
         rest="$line"
@@ -221,11 +257,18 @@ sys_gen_exec_check() {
     local id="$1" share="$SYS_RELEASES/$1/share" out="$GSG_STAGE/exec-check.out" rc=0 line named=0 prog=0
     local rule="$SYS_RELEASES/$1/share/lib/scan/betterleaks-rule.toml"
     local -a lines=()
-    sys_test_mode || sys_nobody
-    sys_drop_cmd "$SYS_EXEC_SETSID" "$INSTALL_TIMEOUT_BIN" "$SYS_CHECK_SECONDS" "${SYS_CHECK_UID:-}" "${SYS_CHECK_GID:-}" "" || { sys_say "$REPLY"; return 1; }
-    # ^ security G2 of review E2, #196; sys_close_fds before setsid => no root descriptor, no controlling terminal of root; a failed close fails the check
-    (cd / && sys_close_fds && exec "${SYS_DROP[@]}" "$SYS_EXEC_ENV" -i PATH=/usr/bin:/bin HOME=/ LC_ALL=C \
-        "$SYS_BASH" --norc --noprofile "$share/lib/install/install_system_check.sh" "$share") </dev/null >"$out" 2>/dev/null || rc=$?
+    if sys_is_windows; then
+        share="$(cygpath -u -- "$share")" || return 1
+        rule="$share/lib/scan/betterleaks-rule.toml"
+        win_run_as "$SYS_CHECK_SID" service "$SYS_CHECK_SECONDS" "$share/lib/install/install_system_check.sh" "$share" >"$out" || rc=$?
+        if [ "$rc" -eq "$WIN_RUN_FAILED" ]; then sys_say "the execution check did not run: $REPLY"; fi
+    else
+        sys_test_mode || sys_nobody
+        sys_drop_cmd "$SYS_EXEC_SETSID" "$INSTALL_TIMEOUT_BIN" "$SYS_CHECK_SECONDS" "${SYS_CHECK_UID:-}" "${SYS_CHECK_GID:-}" "" || { sys_say "$REPLY"; return 1; }
+        # ^ security G2 of review E2, #196; sys_close_fds before setsid => no root descriptor, no controlling terminal of root; a failed close fails the check
+        (cd / && sys_close_fds && exec "${SYS_DROP[@]}" "$SYS_EXEC_ENV" -i PATH=/usr/bin:/bin HOME=/ LC_ALL=C \
+            "$SYS_BASH" --norc --noprofile "$share/lib/install/install_system_check.sh" "$share") </dev/null >"$out" 2>/dev/null || rc=$?
+    fi
     mapfile -t -n "$((SYS_CHECK_MAX_LINES + 1))" lines <"$out" || lines=()
     if [ "$rc" -eq 0 ] && [ "${#lines[@]}" -eq 1 ] && [ "${lines[0]}" = ok ]; then return 0; fi
     # ^ invariant only a program or an unnamed failure gets sys_exec_cause; a hash or settings failure is no exec block (#189 D3 printed a wrong cause)
@@ -258,7 +301,7 @@ sys_gen_prune() {
         if [[ $name == .*.build ]]; then id="${name#.}" id="${id%.build}"; fi
         sys_gen_id_valid "$id" || continue
         if [ "$id" = "$name" ] && [[ $keep == *" $id "* ]]; then continue; fi
-        if rm -rf -- "${SYS_RELEASES:?}/$name" && { [ "$id" != "$name" ] || rm -rf -- "${SYS_GENRECS:?}/$id"; }; then
+        if sys_gen_drop "$SYS_RELEASES" "$name" && { [ "$id" != "$name" ] || rm -rf -- "${SYS_GENRECS:?}/$id"; }; then
             if [ "$id" = "$name" ]; then printf '%s: removed generation %s\n' "$GSG_NAME" "$id"; fi
         else
             printf '%s: warning: could not remove %s; the next lifecycle command tries again\n' "$GSG_NAME" "$SYS_RELEASES/$name" >&2

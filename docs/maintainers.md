@@ -101,7 +101,12 @@ or with an AI agent. This section is the one full text; [CLAUDE.md](../CLAUDE.md
     `sys_ld_identity`, `sys_ld_enable`, `sys_ld_pause`, `sys_ld_idle`, `sys_ld_quiesce`, `sys_ld_lock_note`, `sys_ld_remove`,
     `sys_ld_call`, `sys_ld_file_owned`, `sys_ld_print`, `sys_ld_disabled`, `sys_ld_update_logged` and `sys_ld_daemon_child`, with `SYS_LD_ENV`; and the
     functions of `lib/autoupdate/autoupdate.sh` root reaches through them on macOS: `autoupdate_logged_child`, `autoupdate_log_target`,
-    `autoupdate_log_rotate`, `autoupdate_stamp`, `autoupdate_stop` and `autoupdate_first_line`);
+    `autoupdate_log_rotate`, `autoupdate_stamp`, `autoupdate_stop` and `autoupdate_first_line`; on Windows (#190) the `sys_job_*`
+    functions call the task of `sysupdate_schtasks.sh`, all of it (`sys_wt_*`), and the run reaches the same `autoupdate_*` functions);
+  - on Windows (#190) `bin/gsg-system.ps1`, all of it (it judges the source tree and every protected path, and registers, reads and deletes
+    the task of SYSTEM), and `lib/platform/win_system.sh`, all of it (the `win_*` bodies behind the `sys_*` functions of the next
+    point, `win_is_ancestor` of the let-in and `win_git_rebind_check` among them), with `win_powershell` of `lib/platform/winpath.sh`, which
+    starts the helper;
   - the system functions the let-in and that checkout check rest on: in `lib/install/install_system_lock.sh` `sys_proc_stat`,
     `sys_proc_identity`, `sys_lstart_epoch`, `sys_civil_epoch`, `sys_proc_ps`, `sys_proc_alive`, `sys_record_read`,
     `sys_record_value_ok`, `sys_pending_load`, `sys_pending_save`, `sys_stage_prune` and `SYS_UPDATE_AUTH_MAGIC`; in
@@ -119,7 +124,8 @@ or with an AI agent. This section is the one full text; [CLAUDE.md](../CLAUDE.md
   - `GSG_RELEASE_KEY_RECORD` in `lib/core/state.sh` (the record's path) and the `--signing-key-fingerprint` parsing in
     `bin/git-secret-guard`; on macOS (#189) also the stage-1 start `bin/git-secret-guard` runs before any library loads:
     `brew_system_reexec` of `lib/platform/brew_system.sh` and the chain checks it runs (`brew_system_prefix`,
-    `brew_system_missing`, `brew_system_owner_check`, `brew_system_chain_ok`).
+    `brew_system_missing`, `brew_system_owner_check`, `brew_system_chain_ok`); on Windows (#190) its `gsg_win` branch and the
+    `:system` part of `bin/git-secret-guard.cmd`, which picks the Git an elevated start runs.
 - The one-line installers `bootstrap/install.sh` (`gsg_bs_pick_tag`) and `bootstrap/install.ps1` (`Select-GsgTag`): they
   pick the release tag of a first install and run that checkout's `install`.
 - `.github/workflows/release.yml` and the `.github/scripts/release-notes.sh` it runs (it builds the installer assets).

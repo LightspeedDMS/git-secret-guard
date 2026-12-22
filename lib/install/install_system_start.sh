@@ -2,17 +2,19 @@
 
 # ^ coupled bin/git-secret-guard --system start; the names it passes, plus the three bash itself exports
 SYS_ENV_ALLOWED=" GSG_SYSTEM_CLEAN LC_ALL PATH HOME GSG_SYSTEM_CALLER_TMPDIR TERM NO_COLOR PWD SHLVL OLDPWD "
+# ^ external env -i of Git for Windows still leaves SYSTEMROOT and WINDIR, and its bash sets MSYSTEM (measured) => allowed there only
+SYS_ENV_WINDOWS=" SYSTEMROOT WINDIR MSYSTEM "
 SYS_ENV_SEAM=" GSG_SYSTEM_TEST_ROOT GSG_SYSTEM_TEST_PATH GIT_CONFIG_SYSTEM GSG_SYSTEM_TEST_FAIL_AT GSG_TOOLS_BASE_URL GSG_TOOLS_LOCK BASH_ENV GSG_TRACE_FILE "
 SYS_MIN_BASH_MAJOR=4
 SYS_MIN_BASH_MINOR=4
 
-# ^ invariant sys_platform_verdict HOSTTYPE-STRING; rc 0 = Linux or macOS, rc 2 = the refusal printed; a pure function (BASH_VERSINFO is read-only)
+# ^ invariant sys_platform_verdict HOSTTYPE-STRING; rc 0 = Linux, macOS or Windows, rc 2 = the refusal printed; a pure function (BASH_VERSINFO is read-only)
+# ^ see lib/platform/win_system.sh:win_paths; a Cygwin or plain MSYS2 bash has the same string and is refused there, it has no cmd/git.exe
 sys_platform_verdict() {
     case "$1" in
-        *-linux* | *-apple-darwin*) return 0 ;;
-        *msys* | *cygwin* | *mingw*) sys_say "--system is not supported on Windows yet (#190)" ;;
-        *) sys_say "--system is not supported on this platform" ;;
+        *-linux* | *-apple-darwin* | *-msys* | *-cygwin*) return 0 ;;
     esac
+    sys_say "--system is not supported on this platform"
     return 2
 }
 
@@ -20,6 +22,7 @@ sys_platform_verdict() {
 sys_env_verdict() {
     local name allowed="$SYS_ENV_ALLOWED" bad=""
     if sys_test_mode; then allowed+="${SYS_ENV_SEAM# }"; fi
+    if sys_is_windows; then allowed+="${SYS_ENV_WINDOWS# }"; fi
     for name in $(compgen -e); do
         if [[ $allowed != *" $name "* ]]; then bad+=" ${name//[^A-Za-z0-9_]/?}"; fi
     done
@@ -45,8 +48,10 @@ sys_bash_verdict() {
         sys_say "the running bash is $BASH_VERSION; --system needs bash 4.4 or newer"
         return 1
     fi
+    c="$BASH"
+    if sys_is_windows; then c="${BASH%.exe}.exe"; fi
     # shellcheck disable=SC2034 # read by lib/install/install_system.sh:sys_install_tools_check
-    SYS_BASH="$BASH"
+    SYS_BASH="$c"
 }
 
 SYS_MAX_ACCOUNTS=500
@@ -109,8 +114,17 @@ system_start_verify() {
     sys_platform_verdict "${BASH_VERSINFO[5]}" || return 2
     sys_paths_init "${@:2}" || return "$?"
     sys_env_verdict || return 1
+    if sys_is_windows; then
+        # ^ order after the env check (it refuses any TMPDIR and compares HOME); before the first program needing a temporary file
+        trap win_tmp_drop EXIT
+        win_private_tmp || { sys_say "no private folder for temporary files: $REPLY; nothing changed"; return 1; }
+        win_start_tools || return 1
+    fi
     sys_bash_verdict || return 1
     sys_trusted_dirs_filter
+    # ^ security bin/git-secret-guard judged the whole source tree and each folder above it in this process, before the first library
+    # ^ security an account can write every folder of its home => the tree check refused such a source, no home check needed
+    if sys_is_windows; then GSG_SYSTEM_MODE=1; return 0; fi
     if ! sys_tree_protected "$src"; then
         sys_say "the source tree is not protected: $REPLY; start it from a root-owned copy outside account homes by its physical path"
         return 1

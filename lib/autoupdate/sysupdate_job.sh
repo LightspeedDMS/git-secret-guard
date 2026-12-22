@@ -39,6 +39,7 @@ sys_job_find_tools() {
 sys_job_tools() {
     local rc=0
     if sys_is_darwin; then sys_ld_tools; return; fi
+    if sys_is_windows; then sys_wt_tools; return; fi
     sys_job_find_tools systemctl || rc=1
     SYS_JOB_PATHS=("$SYS_OPT/update-action" "$SYS_UNIT_DIR/$SYS_JOB_SERVICE" "$SYS_UNIT_DIR/$SYS_JOB_TIMER")
     return "$rc"
@@ -52,6 +53,7 @@ sys_job_call() {
 # ^ invariant rc 0 = the system manager answered a read-only query within SYS_JOB_PROBE_SECONDS (design §3.7); rc 1 = refused, said
 sys_manager_reachable() {
     if sys_is_darwin; then sys_ld_reachable; return; fi
+    if sys_is_windows; then sys_wt_reachable; return; fi
     local rc=0 why
     "$SYS_JOB_TIMEOUT" --foreground -k "$SYS_JOB_KILL_SECONDS" "$SYS_JOB_PROBE_SECONDS" "$SYS_JOB_SYSTEMCTL" show --property=Version >/dev/null 2>&1 || rc=$?
     if [ "$rc" -eq 0 ]; then return 0; fi
@@ -77,17 +79,31 @@ sys_job_sha_file() {
 }
 
 # ^ invariant sys_job_texts DIR sets SYS_JOB_TEXTS and SYS_JOB_SHAS (action, service, timer) from SYS_BASH, the machine paths and DIR, the config folder
-# ^ invariant the action = bash builtins only; reads at most SYS_RECORD_MAX_LINES lines of the state, magic first, execs the active generation's CLI from /
 sys_job_texts() {
     if sys_is_darwin; then sys_ld_texts; return; fi
-    local dir="$1" p i
-    local -a action
+    if sys_is_windows; then sys_wt_texts; return; fi
+    local dir="$1" p
     for p in "$SYS_BASH" "$SYS_OPT" "$SYS_VAR" "$SYS_RELEASES" "$dir"; do
         if ! gsg_re "$p" "$SYS_JOB_PATH_RE" SYS_JOB_PATH_RE; then
             sys_say "${p//[[:cntrl:]]/?} cannot be written into the auto-update job (a character outside [A-Za-z0-9._/+@-]); nothing changed"
             return 1
         fi
     done
+    local action service timer
+    sys_job_action || return 1
+    action="$REPLY"
+    service="$(printf '%s\n' "$SYS_JOB_MARKER" '[Unit]' "Description=$SYS_JOB_DESCRIPTION" 'Wants=network-online.target' \
+        'After=network-online.target' '' '[Service]' 'Type=oneshot' "ExecStart=$SYS_BASH --norc --noprofile ${SYS_JOB_PATHS[0]}" \
+        "TimeoutStartSec=$SYS_JOB_START_SECONDS" 'ProtectHome=yes' 'PrivateTmp=yes' 'ProtectSystem=strict' \
+        "ReadWritePaths=$SYS_OPT $SYS_VAR $dir" 'NoNewPrivileges=yes')" || return 1
+    timer="$(timer_unit_timer_text "$SYS_JOB_MARKER" "$SYS_JOB_DESCRIPTION" "$SYS_JOB_SERVICE" "${SYS_JOB_SCHEDULE[@]}")" || return 1
+    sys_job_set_texts "$action" "$service" "$timer"
+}
+
+# ^ invariant REPLY = the action of Linux and Windows; bash builtins only, reads at most SYS_RECORD_MAX_LINES lines of the state, magic first,
+# ^ invariant execs the active generation's CLI from /
+sys_job_action() {
+    local -a action
     # shellcheck disable=SC2016 # the action's own variables, expanded when it runs
     action=("$SYS_JOB_MARKER" 'set -u'
         "state='$SYS_STATE' magic='$SYS_STATE_MAGIC' re='$SYS_GEN_ID_RE' gen=''"
@@ -107,13 +123,13 @@ sys_job_texts() {
         'fi'
         'cd / || exit 1'
         "exec '$SYS_BASH' --norc --noprofile '$SYS_RELEASES'/\"\$gen\"/share/bin/git-secret-guard update --system")
-    SYS_JOB_TEXTS=("$(printf '%s\n' "${action[@]}")")
-    SYS_JOB_TEXTS+=("$(printf '%s\n' "$SYS_JOB_MARKER" '[Unit]' "Description=$SYS_JOB_DESCRIPTION" 'Wants=network-online.target' \
-        'After=network-online.target' '' '[Service]' 'Type=oneshot' "ExecStart=$SYS_BASH --norc --noprofile ${SYS_JOB_PATHS[0]}" \
-        "TimeoutStartSec=$SYS_JOB_START_SECONDS" 'ProtectHome=yes' 'PrivateTmp=yes' 'ProtectSystem=strict' \
-        "ReadWritePaths=$SYS_OPT $SYS_VAR $dir" 'NoNewPrivileges=yes')")
-    SYS_JOB_TEXTS+=("$(timer_unit_timer_text "$SYS_JOB_MARKER" "$SYS_JOB_DESCRIPTION" "$SYS_JOB_SERVICE" "${SYS_JOB_SCHEDULE[@]}")")
-    SYS_JOB_SHAS=()
+    REPLY="$(printf '%s\n' "${action[@]}")"
+}
+
+# ^ invariant sys_job_set_texts ACTION SECOND THIRD sets SYS_JOB_TEXTS and SYS_JOB_SHAS, their SHA-256; rc 1 = said
+sys_job_set_texts() {
+    local i
+    SYS_JOB_TEXTS=("$1" "$2" "$3") SYS_JOB_SHAS=()
     for i in 0 1 2; do
         sys_job_sha_text "${SYS_JOB_TEXTS[$i]}" || { sys_say "cannot hash the text of ${SYS_JOB_PATHS[$i]}; nothing changed"; return 1; }
         SYS_JOB_SHAS+=("$REPLY")
@@ -124,6 +140,7 @@ sys_job_texts() {
 sys_job_file_owned() {
     local p="${SYS_JOB_PATHS[$1]}" first=""
     if sys_is_darwin && [ "$1" -gt 0 ]; then sys_ld_plist_owned "$@"; return; fi
+    if sys_is_windows && [ "$1" -gt 0 ]; then sys_wt_part_owned "$@"; return; fi
     if [ ! -e "$p" ] && [ ! -L "$p" ]; then return 0; fi
     if [ -L "$p" ] || [ ! -f "$p" ]; then REPLY="$p exists and was not written by git-secret-guard (not a regular file)"; return 1; fi
     { IFS= read -r first <"$p"; } 2>/dev/null || first=""
@@ -169,6 +186,7 @@ sys_job_owned() {
     if sys_is_darwin; then sys_ld_owned "$@"; return; fi
     local i u
     for i in 0 1 2; do sys_job_file_owned "$i" "$1" || return 1; done
+    if sys_is_windows; then return 0; fi
     for u in "$SYS_JOB_SERVICE" "$SYS_JOB_TIMER"; do
         if [ -e "$SYS_UNIT_DIR/$u.d" ] || [ -L "$SYS_UNIT_DIR/$u.d" ]; then REPLY="$SYS_UNIT_DIR/$u.d exists: a drop-in changes the unit"; return 1; fi
         sys_job_show "$u" || return 1
@@ -180,7 +198,7 @@ sys_job_owned() {
 # ^ invariant sys_job_probe MODE; before the lock, write (enrolment) or remove (--no-auto-update, uninstall); rc 1 = refused, nothing changed, said
 sys_job_probe() {
     sys_job_tools || return 1
-    if ! sys_path_protected "$SYS_UNIT_DIR" dir; then sys_say "the unit folder is not protected: $REPLY; nothing changed"; return 1; fi
+    if ! sys_is_windows && ! sys_path_protected "$SYS_UNIT_DIR" dir; then sys_say "the unit folder is not protected: $REPLY; nothing changed"; return 1; fi
     sys_manager_reachable || return 1
     if [ "$1" = write ]; then sys_job_texts "${SYS_TARGET%/*}" || return 1; fi
     if ! sys_job_owned "$1"; then sys_say "$REPLY; nothing changed"; return 1; fi
@@ -201,6 +219,7 @@ sys_job_write() {
 # ^ invariant rc 0 = both units load from our files with no drop-in and the timer is enabled (design §3.7 3.5); rc 1 sets REPLY = the difference
 sys_job_identity() {
     if sys_is_darwin; then sys_ld_identity; return; fi
+    if sys_is_windows; then sys_wt_identity; return; fi
     local u
     for u in "$SYS_JOB_SERVICE" "$SYS_JOB_TIMER"; do
         sys_job_show "$u" || return 1
@@ -213,6 +232,7 @@ sys_job_identity() {
 # ^ order daemon-reload before enable --now of the timer before the identity check (design §3.7 3.3-3.5); rc 1 sets REPLY = the failed step
 sys_job_enable() {
     if sys_is_darwin; then sys_ld_enable; return; fi
+    if sys_is_windows; then sys_wt_enable; return; fi
     sys_job_call daemon-reload || { REPLY="systemctl daemon-reload failed"; return 1; }
     sys_job_call enable --now "$SYS_JOB_TIMER" || { REPLY="systemctl enable --now $SYS_JOB_TIMER failed"; return 1; }
     sys_job_identity
@@ -246,15 +266,18 @@ sys_job_phase() {
         return 0
     fi
     local -a fprs=("${IRK_REC_FPRS[@]}")
+    local who=root
+    if sys_is_windows; then who=SYSTEM; fi
     case "${IRK_ACTION:-keep}" in enrol | replace) fprs=("${IRK_FPRS[@]}") ;; esac
-    printf '%s: auto-update: %s enabled; root runs code from releases signed by the recorded key %s on this machine every hour; checkout %s\n' \
-        "$GSG_NAME" "$SYS_JOB_TIMER" "$(install_release_key_join "${fprs[@]}")" "$SYS_AU_CHECKOUT"
+    printf '%s: auto-update: %s enabled; %s runs code from releases signed by the recorded key %s on this machine every hour; checkout %s\n' \
+        "$GSG_NAME" "$SYS_JOB_TIMER" "$who" "$(install_release_key_join "${fprs[@]}")" "$SYS_AU_CHECKOUT"
 }
 
 # ^ invariant before the lock of uninstall and --no-auto-update, after every refusable check; Linux disable --now waits for no run (design §7)
 # ^ see sysupdate_launchd.sh:sys_ld_idle; the macOS pause waits for a running update, bounded
 sys_job_pause() {
     if sys_is_darwin; then sys_ld_pause; return; fi
+    if sys_is_windows; then sys_wt_pause; return; fi
     SYS_JOB_PAUSED=0
     if [ ! -e "${SYS_JOB_PATHS[2]}" ]; then return 0; fi
     if ! sys_job_call disable --now "$SYS_JOB_TIMER"; then sys_say "systemctl disable --now $SYS_JOB_TIMER failed; nothing changed"; return 1; fi
@@ -264,6 +287,7 @@ sys_job_pause() {
 # ^ invariant sys_job_lock_note COMMAND; after a lock refusal, said only when sys_job_pause stopped the timer (design §7)
 sys_job_lock_note() {
     if sys_is_darwin; then sys_ld_lock_note "$@"; return; fi
+    if sys_is_windows; then sys_wt_lock_note "$@"; return; fi
     if [ "$SYS_JOB_PAUSED" -ne 1 ]; then return 0; fi
     sys_say "the auto-update timer is stopped; run $1 again, or turn the timer back on with systemctl enable --now $SYS_JOB_TIMER"
 }
@@ -291,6 +315,7 @@ sys_job_checkout_remove() {
 # ^ invariant a missing owned file counts as removed; a file not ours or a service still running stops it, kept for a retry; rc 1 sets REPLY
 sys_job_remove() {
     if sys_is_darwin; then sys_ld_remove "$@"; return; fi
+    if sys_is_windows; then sys_wt_remove "$@"; return; fi
     local pend="$1" i
     sys_job_show "$SYS_JOB_SERVICE" || return 1
     case "$SYS_JOB_ACTIVE" in
@@ -309,10 +334,15 @@ sys_job_remove() {
     rm -f -- "${SYS_JOB_PATHS[1]}" "${SYS_JOB_PATHS[2]}" || { REPLY="cannot remove the units in $SYS_UNIT_DIR"; return 1; }
     sys_job_call daemon-reload || { REPLY="systemctl daemon-reload failed"; return 1; }
     sys_job_mark "$pend" job-gone || { REPLY="cannot record the phase job-gone"; return 1; }
+    sys_job_remove_rest "$pend"
+}
+
+# ^ invariant sys_job_remove_rest PEND = the last two steps on every platform, the action before the checkout; rc 1 sets REPLY
+sys_job_remove_rest() {
     rm -f -- "${SYS_JOB_PATHS[0]}" || { REPLY="cannot remove ${SYS_JOB_PATHS[0]}"; return 1; }
-    sys_job_mark "$pend" action-gone || { REPLY="cannot record the phase action-gone"; return 1; }
+    sys_job_mark "$1" action-gone || { REPLY="cannot record the phase action-gone"; return 1; }
     sys_job_checkout_remove || return 1
-    sys_job_mark "$pend" checkout-gone || { REPLY="cannot record the phase checkout-gone"; return 1; }
+    sys_job_mark "$1" checkout-gone || { REPLY="cannot record the phase checkout-gone"; return 1; }
 }
 
 # ^ order the job before update and update-auth before the autoupdate record (design §7 Q3 A) => an interrupted run is repeated by the same command

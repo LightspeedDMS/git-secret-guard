@@ -24,6 +24,7 @@ sys_git_candidate() {
 sys_git_dirs() {
     SYS_GIT_DIRS=("${SYS_TRUSTED_DIRS[@]}")
     if sys_is_darwin; then SYS_GIT_DIRS=("$SYS_BREW_PREFIX/bin"); fi
+    if sys_is_windows; then SYS_GIT_DIRS=("$WIN_GIT_BIN"); fi
 }
 
 # ^ invariant sys_apple_git_row sets SYS_APPLE_LEVEL (ok, info or WARNING) and REPLY = the text of the row labelled Apple Git; never runs the shim
@@ -47,11 +48,15 @@ sys_apple_git_row() {
 }
 
 sys_git_select() {
-    local d c real seen=" " why=""
+    local d c real seen=" " why="" name=git
     SYS_GIT=""
+    if sys_is_windows; then
+        name=git.exe
+        win_git_machine_wide || { sys_say "$REPLY"; return 1; }
+    fi
     sys_git_dirs
     for d in "${SYS_GIT_DIRS[@]}"; do
-        c="$d/git"
+        c="$d/$name"
         if [ ! -e "$c" ]; then continue; fi
         real="$c"
         # ^ see install_system_paths.sh:sys_path_protected; rc 0 => REPLY = the resolved path, the key /bin/git and /usr/bin/git share
@@ -90,10 +95,8 @@ sys_target_resolve() {
         sys_say "$SYS_GIT var GIT_CONFIG_SYSTEM reported no system config"
         return 1
     fi
-    case "$t" in
-        /*) ;;
-        *) sys_say "the system config [${t//[[:cntrl:]]/?}] is not an absolute path"; return 1 ;;
-    esac
+    if sys_is_windows && win_canon "$t"; then t="$REPLY"; fi
+    if ! sys_abs_path "$t"; then sys_say "the system config [${t//[[:cntrl:]]/?}] is not an absolute path"; return 1; fi
     dir="${t%/*}"
     dir="${dir:-/}"
     if [ ! -d "$dir" ]; then
@@ -113,10 +116,8 @@ sys_target_resolve() {
 # ^ invariant sys_include_path_ok VALUE FILE; rc 1 = refused with the reason printed; a literal absolute path only, git expands ~ and %( itself
 sys_include_path_ok() {
     local v="$1" f="$2"
-    case "$v" in
-        /*) ;;
-        *) sys_say "include.path in $f must be an absolute literal path"; return 1 ;;
-    esac
+    # ^ external native git takes /x as a path of its current drive, bash as one below the Git folder => refused on Windows, only C:/x is one file
+    if ! sys_abs_path "$v" || { sys_is_windows && [[ $v == /* ]]; }; then sys_say "include.path in $f must be an absolute literal path"; return 1; fi
     if [[ $v == *[[:cntrl:]]* || $v == *[*?[]* || $v == *'%('* ]]; then
         sys_say "include.path in $f must be an absolute literal path"
         return 1

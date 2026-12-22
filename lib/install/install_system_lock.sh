@@ -8,6 +8,7 @@ SYS_STATE_MAGIC="git-secret-guard system state 1"
 SYS_PENDING_MAGIC="git-secret-guard system pending 1"
 # shellcheck disable=SC2034 # read by lib/install/install_system_gen.sh:sys_state_load and lib/install/install_system_config.sh:sys_rollback_pending
 SYS_STATE_KEYS=(version generation previous git target target_created target_identity command)
+SYS_BINDING_RE='^[0-9]+\.[0-9]+(\.[0-9]+)? [0-9]+:[0-9]+ [0-9]+:[0-9]+$'
 # shellcheck disable=SC2034 # read by lib/install/install_system_config.sh:sys_rollback_pending
 SYS_PENDING_KEYS=(op target target_existed target_identity previous proposed command previous_command phases)
 SYS_PHASES=" planned published checked command pre-commit commit-msg switched probed job-stopped job-gone action-gone checkout-gone commit-msg-gone pre-commit-gone command-gone config-deleted "
@@ -95,22 +96,34 @@ sys_proc_stat() {
 }
 
 # ^ invariant sys_proc_identity PID sets REPLY = PID:STARTTIME (field 22 of /proc/PID/stat); rc 1 = no such process
+# ^ invariant on Windows PID is a Windows pid (MSYS pids differ per Git and session); rc 2 = Windows gave no answer
 sys_proc_identity() {
+    if sys_is_windows; then win_proc_identity "$1"; return; fi
     sys_proc_stat "$1" 19 || return 1
     REPLY="$1:$REPLY"
 }
+
+# ^ invariant sys_self_identity sets REPLY = the identity of this process, the text of its lock
+sys_self_identity() {
+    if sys_is_windows; then win_self_pid "$$" && win_proc_identity "$REPLY"; return; fi
+    sys_proc_identity "$$"
+}
+
+# ^ invariant sys_link TEXT PATH makes the link PATH naming TEXT, never inside a folder at PATH; rc 1 = PATH exists
+# ^ external MSYS ln -s copies its target and refuses a missing one unless winsymlinks:sys; other systems ignore the variable
+sys_link() { MSYS=winsymlinks:sys ln -sT -- "$1" "$2"; }
 
 # ^ invariant sys_lock_take [WAIT] takes SYS_LOCK (a link naming PID:STARTTIME) or refuses; a live holder is waited for at most WAIT tries of 1 s
 # ^ security a dead holder or a reused pid (start time differs) is broken by mv -T and a re-read => a lock taken meanwhile is never removed
 # ^ invariant SYS_LOCK_READLINK and SYS_LOCK_SLEEP = the judged paths of lib/install/install_system.sh:sys_install_tools_check (review F4)
 sys_lock_take() {
-    local wait="${1:-$SYS_LOCK_WAIT}" try held moved stale="$SYS_LOCK.stale.$$"
-    sys_proc_identity "$$" || { printf '%s: cannot read the identity of this process\n' "$GSG_NAME" >&2; return 1; }
+    local wait="${1:-$SYS_LOCK_WAIT}" try held moved stale="$SYS_LOCK.stale.$$" rc
+    sys_self_identity || { printf '%s: cannot read the identity of this process\n' "$GSG_NAME" >&2; return 1; }
     SYS_LOCK_ID="$REPLY"
     for ((try = 0; try <= wait; try++)); do
         held=""
         # ^ hazard ln -s without -T and a directory at SYS_LOCK => the link lands inside it, rc 0 (review F5; see lib/inspect/doctor_findings.sh)
-        if ln -sT -- "$SYS_LOCK_ID" "$SYS_LOCK" 2>/dev/null; then return 0; fi
+        if sys_link "$SYS_LOCK_ID" "$SYS_LOCK" 2>/dev/null; then return 0; fi
         # ^ invariant a lock gone before its read was released between ln and readlink => retried within the bound, never refused
         if ! held="$("$SYS_LOCK_READLINK" -- "$SYS_LOCK" 2>/dev/null)" && [ ! -e "$SYS_LOCK" ] && [ ! -L "$SYS_LOCK" ]; then continue; fi
         if [ -z "$held" ] || [[ ! $held =~ $SYS_IDENTITY_RE ]]; then
@@ -118,7 +131,9 @@ sys_lock_take() {
             SYS_LOCK_ID=""
             return 1
         fi
-        if sys_proc_identity "${held%%:*}" && [ "$REPLY" = "$held" ]; then
+        rc=0
+        sys_proc_identity "${held%%:*}" || rc=$?
+        if [ "$rc" -eq 2 ] || { [ "$rc" -eq 0 ] && [ "$REPLY" = "$held" ]; }; then
             if [ "$try" -ge "$wait" ]; then break; fi
             "$SYS_LOCK_SLEEP" 1
             continue
@@ -167,7 +182,8 @@ sys_record_value_ok() {
         tag) [ "${v#v}" != "$v" ] && gsg_re "${v#v}" "$SYS_VERSION_RE" SYS_VERSION_RE ;;
         generation) sys_gen_id_valid "$v" ;;
         previous | proposed) [ -z "$v" ] || sys_gen_id_valid "$v" ;;
-        git | target | checkout | target_dir | export) [ "${v#/}" != "$v" ] ;;
+        git | target | checkout | target_dir | export) sys_abs_path "$v" ;;
+        git_binding) gsg_re "$v" "$SYS_BINDING_RE" SYS_BINDING_RE ;;
         target_created | target_existed) [ "$v" = yes ] || [ "$v" = no ] ;;
         target_identity) [ -z "$v" ] || gsg_re "$v" "$SYS_IDENTITY_RE" SYS_IDENTITY_RE ;;
         checkout_identity | lock) gsg_re "$v" "$SYS_IDENTITY_RE" SYS_IDENTITY_RE ;;

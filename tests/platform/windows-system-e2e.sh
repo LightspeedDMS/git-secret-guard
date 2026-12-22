@@ -504,6 +504,18 @@ rights_naming() {
     printf '%s' "${hit:-none}"
 }
 
+# ^ invariant #211 measurement only; one line per S4U registration variant for ACCT_BATCH in s4u-probe.txt, one PASS line once recorded
+s4u_probe() {
+    local out="$LOGS/s4u-probe.txt" rc=0 lines=0
+    mkdir -p -- "$WORK/s4u" && ps s4u-probe "$ACCT_BATCH" "$(win "$out")" "$(win "$WORK/s4u")" 2>"$LOGS/s4u-probe.err" || rc=$?
+    if [ -f "$out" ]; then lines="$(wc -l <"$out")"; fi
+    if [ "$rc" -eq 0 ] && [ "$lines" -gt 0 ]; then
+        report ok "the S4U registration probe recorded $lines lines in s4u-probe.txt"
+    else
+        report bad "the S4U registration probe ended with $rc after $lines lines (stderr: $(excerpt "$LOGS/s4u-probe.err"))"
+    fi
+}
+
 # ^ order loaded profile before unloaded; a process of ACCT_BATCH keeps it loaded for the first doctor run
 inspect() {
     local pid rc held
@@ -668,6 +680,7 @@ main() {
     check_rc 0 "the same install again"
     check_has "$OUTF" "already set up" "the task is not made twice"
     commits
+    s4u_probe
     inspect
     interrupted
     for n in "$ACCT_BATCH" "$ACCT_PLAIN"; do before[$n]="$(acct_state "$n")"; done

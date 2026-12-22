@@ -140,8 +140,13 @@ The results and exit codes are those of [the account audit](system-install.md#th
   `complete`: it has no config of its own. SYSTEM is `privileged, machine baseline only`.
 - **Running as the account.** Each report runs as that account, in a one-time task without a password (S4U) and without
   elevation. Nothing is asked for, and **no user right is granted**. The task and its folder are removed afterwards. Only SYSTEM and
-  Administrators can change the task; the account may read and run its own task, which Windows needs to start it as that account.
+  Administrators can change the task.
 - **An account Windows does not start** is `incomplete`, so the audit ends with exit 2. No result is made up. The reasons:
+  - `Windows lets an administrator register a task of another account only with that account's password, and none is asked for`.
+    **Known limit (#211):** Task Scheduler
+    lets an administrator register such a task for another account only with that account's password
+    ([Security Contexts for Tasks](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)), so
+    today every standard account ends here;
   - `the account has no right to log on as a batch job`. By default only some groups, such as Administrators, have it;
   - the account is disabled, or belongs to a service;
   - `the account ran with full administrator rights`: the built-in Administrator;
@@ -217,10 +222,17 @@ changes no `PATH`, no SmartGit and no GitHub Desktop settings.
   `WIN_RUN_GRACE`; a slow start on a busy machine is no failure. A launch failure is a result too and ends the wait at once.
 - **A one-time task runs the worker of a share** (`win_run_as SID KIND SECONDS ROOT ...`): the generation under check, or the live one for
   the audit, never `GSG_ROOT`. In the update child `GSG_ROOT` is its export below the private state folder, which the account cannot read:
-  bash ended with 126, shown as `0x0000007E` (#211). The task's access list (`Get-RunDescriptor`) gives its account read and execute;
-  without that entry Task Scheduler refused every S4U start with `0x80070005`, before the logon (an account without the batch right too).
+  bash ended with 126, shown as `0x0000007E` (#211). The task's access list names SYSTEM and Administrators only, no entry for its account.
   A failure names its stage (`Get-TaskFault`): `Windows refused the task`, `the task could not be started`, or, without a result, the
   program's exit status for 1 to 255 and the code otherwise. A check that did not run says that reason alone, never the AppLocker hint.
+- **An S4U task of another account is refused at registration** with `0x80070005` when an administrator gives no password: the rule of
+  [Security Contexts for Tasks](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks) and of
+  [MS-TSCH 3.2.5.1.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tsch/d90eccec-83e9-450c-b144-17633c47be9a).
+  Runner run 8 of #211 measured it for both test accounts, the one without the batch right too; an entry of the account on the task
+  (round 1) changed nothing. `Get-TaskFault` names it for the kind `s4u` only. The e2e's `s4u_probe` records each registration variant
+  (flags, access list, user forms, the caller's own S4U, `schtasks /NP`, and the same variants from a SYSTEM task) in `s4u-probe.txt`,
+  each row as its variant ends. `schtasks /NP` may ask for a password, so it runs with stdin closed and is killed after 20 s (`timeout`);
+  a last sweep deletes every `gsg-e2e-s4u-probe-*` task, those of a SYSTEM task stopped at its limit too.
 - **Tests:**
   - `tests/install/test_system_windows_units.sh` and `test_system_windows_update.sh`, `tests/inspect/test_system_windows_audit.sh`: Windows only,
     on scratch folders, without a task, an account or a write to a machine folder;

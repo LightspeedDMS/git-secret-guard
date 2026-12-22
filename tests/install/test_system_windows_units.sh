@@ -422,25 +422,25 @@ test_an_execution_check_that_did_not_run_names_its_reason_and_no_block() {
     assert_not_contains "$ERR" "printed nothing"
 }
 
-# ^ invariant the real Get-RunDescriptor and Get-TaskFault of bin/gsg-system.ps1; no task is made
-# ^ external #211 F2; no entry of the principal on its task => an S4U start refused 0x80070005 before the logon (the batch-right failure too)
-test_a_check_task_lets_its_account_read_it_and_a_failure_names_its_stage() {
+# ^ invariant the real Get-TaskFault of bin/gsg-system.ps1; no task is made
+# ^ external #211 r2 run 8; an S4U task of another account => RegisterTaskDefinition 0x80070005 for an administrator without its password
+test_a_check_task_failure_names_its_stage_and_cause() {
     local out
     out="$(wsu_ps 'param($helper)
 $ast = [Management.Automation.Language.Parser]::ParseFile($helper, [ref]$null, [ref]$null)
-foreach ($n in $ast.EndBlock.Statements) { if ($n.Extent.Text -cmatch "^(\`$NoBatchRight = |function (Get-TaskFault|Get-RunDescriptor)\()") { . ([scriptblock]::Create($n.Extent.Text)) } }
-Get-RunDescriptor "S-1-5-21-1-2-3-1001"
-Get-TaskFault register 0x80070005
-Get-TaskFault start 0x80070005
-Get-TaskFault result 0x80070005
-Get-TaskFault result 126
-Get-TaskFault start 0x80070569' "$(cygpath -w "$GSG_PROJECT/bin/gsg-system.ps1")")"
-    assert_eq "${out//$'\r'/}" "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;S-1-5-21-1-2-3-1001)
+foreach ($n in $ast.EndBlock.Statements) { if ($n.Extent.Text -cmatch "^(\`$(NoBatchRight|S4uRefusedHResult) =|function Get-TaskFault\()") { . ([scriptblock]::Create($n.Extent.Text)) } }
+Get-TaskFault register 0x80070005 s4u
+Get-TaskFault register 0x80070005 service
+Get-TaskFault start 0x80070005 s4u
+Get-TaskFault result 0x80070005 s4u
+Get-TaskFault result 126 service
+Get-TaskFault start 0x80070569 s4u' "$(cygpath -w "$GSG_PROJECT/bin/gsg-system.ps1")")"
+    assert_eq "${out//$'\r'/}" "Windows lets an administrator register a task of another account only with that account's password, and none is asked for (0x80070005)
 Windows refused the task (0x80070005)
 the task could not be started (0x80070005)
 the task did not run (0x80070005)
 the task ended with status 126 before it wrote a result
-the account has no right to log on as a batch job" "the account reads its own task; each failure names its stage"
+the account has no right to log on as a batch job" "each failure names its stage; the S4U refusal names its cause"
 }
 
 run_file_tests

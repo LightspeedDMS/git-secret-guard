@@ -262,8 +262,12 @@ sys_gen_exec_check() {
     if sys_is_windows; then
         share="$(cygpath -u -- "$share")" || return 1
         rule="$share/lib/scan/betterleaks-rule.toml"
-        win_run_as "$SYS_CHECK_SID" service "$SYS_CHECK_SECONDS" "$share/lib/install/install_system_check.sh" "$share" >"$out" || rc=$?
-        if [ "$rc" -eq "$WIN_RUN_FAILED" ]; then sys_say "the execution check did not run: $REPLY"; fi
+        win_run_as "$SYS_CHECK_SID" service "$SYS_CHECK_SECONDS" "$share" "$share/lib/install/install_system_check.sh" "$share" >"$out" || rc=$?
+        # ^ why the reason alone, not sys_exec_cause; a task with no result says nothing of a block below the releases (#211 F1)
+        if [ "$rc" -eq "$WIN_RUN_FAILED" ]; then
+            sys_say "the execution check did not run: $REPLY"
+            return 1
+        fi
     else
         sys_test_mode || sys_nobody
         sys_drop_cmd "$SYS_EXEC_SETSID" "$INSTALL_TIMEOUT_BIN" "$SYS_CHECK_SECONDS" "${SYS_CHECK_UID:-}" "${SYS_CHECK_GID:-}" "" || { sys_say "$REPLY"; return 1; }

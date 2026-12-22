@@ -139,7 +139,8 @@ The results and exit codes are those of [the account audit](system-install.md#th
 - **Accounts** are the local ones and every account with a profile on the machine, each shown with its SID. An account without a profile is
   `complete`: it has no config of its own. SYSTEM is `privileged, machine baseline only`.
 - **Running as the account.** Each report runs as that account, in a one-time task without a password (S4U) and without
-  elevation. Nothing is asked for, and **no user right is granted**. The task and its folder are removed afterwards.
+  elevation. Nothing is asked for, and **no user right is granted**. The task and its folder are removed afterwards. Only SYSTEM and
+  Administrators can change the task; the account may read and run its own task, which Windows needs to start it as that account.
 - **An account Windows does not start** is `incomplete`, so the audit ends with exit 2. No result is made up. The reasons:
   - `the account has no right to log on as a batch job`. By default only some groups, such as Administrators, have it;
   - the account is disabled, or belongs to a service;
@@ -214,6 +215,12 @@ changes no `PATH`, no SmartGit and no GitHub Desktop settings.
 - **A one-time task is waited for until it has a result of its own** (`Wait-Run` of `bin/gsg-system.ps1`): neither queued nor running, and
   `LastTaskResult` no longer `0x41303` (not run yet), `0x41301` (running) or `0x41325` (queued). The limit is the request's seconds plus
   `WIN_RUN_GRACE`; a slow start on a busy machine is no failure. A launch failure is a result too and ends the wait at once.
+- **A one-time task runs the worker of a share** (`win_run_as SID KIND SECONDS ROOT ...`): the generation under check, or the live one for
+  the audit, never `GSG_ROOT`. In the update child `GSG_ROOT` is its export below the private state folder, which the account cannot read:
+  bash ended with 126, shown as `0x0000007E` (#211). The task's access list (`Get-RunDescriptor`) gives its account read and execute;
+  without that entry Task Scheduler refused every S4U start with `0x80070005`, before the logon (an account without the batch right too).
+  A failure names its stage (`Get-TaskFault`): `Windows refused the task`, `the task could not be started`, or, without a result, the
+  program's exit status for 1 to 255 and the code otherwise. A check that did not run says that reason alone, never the AppLocker hint.
 - **Tests:**
   - `tests/install/test_system_windows_units.sh` and `test_system_windows_update.sh`, `tests/inspect/test_system_windows_audit.sh`: Windows only,
     on scratch folders, without a task, an account or a write to a machine folder;

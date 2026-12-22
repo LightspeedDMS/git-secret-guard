@@ -297,12 +297,14 @@ end abc 3" "the frame"
 }
 
 # ^ external #190 r8; env.exe started by cmd or Task Scheduler without MSYSTEM => uname MSYS_NT-*, gsg_is_windows false, the check probed setsid
+# ^ hazard a worker below the private state dir (the update child's export) => the account cannot read it, bash ends 126 = 0x7E (#211 F1)
 test_a_start_without_a_git_bash_parent_gets_the_git_for_windows_flavour() {
     local env out
     wsu 'sys_privileged() { return 0; }; win_self_pid() { REPLY=1:2; }
         win_helper() { printf "%s\n" "$2"; WIN_OUT=("exit"$'"'\t'"'0); }
-        win_run_as S-1-5-19 service 5 /x.sh a'
+        win_run_as S-1-5-19 service 5 /c/gen/share /x.sh a'
     assert_contains "$OUT" $'\tMSYSTEM=MINGW64\t' "the task's environment names the Git for Windows flavour"
+    assert_contains "$OUT" $'\t/c/gen/share/lib/platform/win_task_worker.sh\t@OUT@' "the task runs the worker of the generation it was given"
     env="$(cygpath -w /usr/bin/env.exe)" || return 1
     out="$(wsu_ps 'Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; & $args[0] -i /usr/bin/uname -s; & $args[0] -i MSYSTEM=MINGW64 /usr/bin/uname -s' \
         "$env" | tr -d '\r')"
@@ -408,6 +410,37 @@ Row never 1 { $script:n = -1; 3 } { 0x41303 }' "$(cygpath -w "$GSG_PROJECT/bin/g
     assert_eq "${out//$'\r'/}" "slow 34 False
 refused 1 False
 never -1 True" "polls until the wait ended, and whether it took the whole limit of one second"
+}
+
+# ^ invariant a check task with no result says why and gets no exec-block hint; the hint is for a check run blocked (#211 F1)
+test_an_execution_check_that_did_not_run_names_its_reason_and_no_block() {
+    wsu 'GSG_STAGE="$1"; win_run_as() { REPLY="the Windows check helper failed: the task ended with status 126 before it wrote a result"; return "$WIN_RUN_FAILED"; }
+        sys_gen_exec_check 1.0.0.1' "$SANDBOX"
+    assert_rc 1 "a check task with no result"
+    assert_contains "$ERR" "the execution check did not run: the Windows check helper failed: the task ended with status 126"
+    assert_not_contains "$ERR" "AppLocker" "a check that did not run gets no exec-block hint"
+    assert_not_contains "$ERR" "printed nothing"
+}
+
+# ^ invariant the real Get-RunDescriptor and Get-TaskFault of bin/gsg-system.ps1; no task is made
+# ^ external #211 F2; no entry of the principal on its task => an S4U start refused 0x80070005 before the logon (the batch-right failure too)
+test_a_check_task_lets_its_account_read_it_and_a_failure_names_its_stage() {
+    local out
+    out="$(wsu_ps 'param($helper)
+$ast = [Management.Automation.Language.Parser]::ParseFile($helper, [ref]$null, [ref]$null)
+foreach ($n in $ast.EndBlock.Statements) { if ($n.Extent.Text -cmatch "^(\`$NoBatchRight = |function (Get-TaskFault|Get-RunDescriptor)\()") { . ([scriptblock]::Create($n.Extent.Text)) } }
+Get-RunDescriptor "S-1-5-21-1-2-3-1001"
+Get-TaskFault register 0x80070005
+Get-TaskFault start 0x80070005
+Get-TaskFault result 0x80070005
+Get-TaskFault result 126
+Get-TaskFault start 0x80070569' "$(cygpath -w "$GSG_PROJECT/bin/gsg-system.ps1")")"
+    assert_eq "${out//$'\r'/}" "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;S-1-5-21-1-2-3-1001)
+Windows refused the task (0x80070005)
+the task could not be started (0x80070005)
+the task did not run (0x80070005)
+the task ended with status 126 before it wrote a result
+the account has no right to log on as a batch job" "the account reads its own task; each failure names its stage"
 }
 
 run_file_tests

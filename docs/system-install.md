@@ -92,7 +92,8 @@ hook: commits made with it are not scanned.
 - **An execution check that fails for another reason.** The refusal shows the check's own first lines (at most three, each cut at 200
   characters, a TAB as a space, other control characters as `?`), for example an error of bash itself. The cause of a blocked program (noexec, SELinux, an
   application allowlist, AppLocker on Windows) is named only when a program of the check (a scanner, jq, timeout, setsid or
-  taskkill) did not start or the check printed nothing.
+  taskkill) did not start or the check printed nothing. On Windows a check task that gave no result at all says the reason Windows
+  gave (`the execution check did not run: ...`) and names no blocked program.
 - **SELinux.** Each generation is relabelled with `restorecon -R -F` after it is renamed into place, and the execution check as `nobody`
   is the proof that an ordinary account can run it. Commits by a confined `user_u` account were tested
   ([platform-testing.md](platform-testing.md#system-install-rocky-vm)).

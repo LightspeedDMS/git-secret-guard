@@ -70,7 +70,8 @@ sys_wt_texts() {
         sys_say "cygpath cannot name the update log; nothing changed"
         return 1
     fi
-    start="\"${env//\//\\}\" -i LC_ALL=C \"SYSTEMROOT=$windir\" /usr/bin/bash --norc --noprofile \"${SYS_JOB_PATHS[0]}\" >> \"$log\" 2>&1"
+    # ^ see lib/platform/win_system.sh:WIN_FLAVOUR; Task Scheduler is no Git Bash parent
+    start="\"${env//\//\\}\" -i LC_ALL=C $WIN_FLAVOUR \"SYSTEMROOT=$windir\" /usr/bin/bash --norc --noprofile \"${SYS_JOB_PATHS[0]}\" >> \"$log\" 2>&1"
     tail="$(schtasks_tail_text "$log")" || return 1
     wrapper="$(printf '%s\r\n' '@echo off' "$SYS_WT_MARKER" 'setlocal DisableDelayedExpansion' "$start")" || return 1
     wrapper+=$'\n'"$tail"

@@ -65,17 +65,19 @@ test_the_updater_job_is_written_runs_the_live_generation_and_is_removed() {
         setup; echo "fresh $SYS_JOB_FRESH"
         g="$SYS_RELEASES/1.0.0.1/share/bin"
         mkdir -p "$g" && printf "%s\n%s\n" "$SYS_STATE_MAGIC" generation=1.0.0.1 >"$SYS_STATE" || exit 1
-        printf "%s\n" "echo \"[\$*][\${GSG_MARK-unset}][\$PWD]\"; exit 5" >"$g/git-secret-guard"'
+        printf "%s\n" "/usr/bin/uname -s >\"\${0%/*}/flavour\"; echo \"[\$*][\${GSG_MARK-unset}][\$PWD]\"; exit 5" >"$g/git-secret-guard"'
     assert_eq "$OUT" "enabled $(printf '%064d' 7)
 ours
 fresh 0" "the job"
     # ^ coupled bin/gsg-system.ps1:Get-JobArguments; the same argument text, started the way Task Scheduler starts an action
     GSG_MARK=1 wsu_ps 'param($w)
+Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue
 $words = "/d /q /s /c `"`"$w`"`""
 $p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList $words -Wait -PassThru -WindowStyle Hidden
 exit $p.ExitCode' "$(cygpath -w "$w/update-task.cmd")" || rc=$?
     assert_eq "$rc" 5 "the status of the update reaches the task"
     assert_eq "$(<"$w/update.log")" "[update --system][unset][/]" "a clean environment, the private log"
+    assert_contains "$(cat -- "$SANDBOX"/m/*/git-secret-guard/releases/1.0.0.1/share/bin/flavour 2>&1)" "MINGW64_NT-" "the task's bash sees Git for Windows without MSYSTEM"
     head -c 1100000 /dev/zero >"$w/update.log" || return 1
     run_cap env MSYS2_ARG_CONV_EXCL='*' "$TEST_SYSTEM32/cmd.exe" /c call "$(cygpath -w "$w/update-task.cmd")"
     assert_rc 5 "a run that moves the log"

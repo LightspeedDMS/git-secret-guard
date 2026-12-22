@@ -287,10 +287,10 @@ sys_gen_exec_check() {
             fi
         fi
     done
-    # ^ security the check's lines are shown bounded, control characters as ?; the check keeps no tool output => no scanned value reaches them
+    # ^ security the check's lines are shown bounded, a TAB as a space, other control characters as ?; the check keeps no tool output => no scanned value
     if [ "$named" -eq 0 ] && [ "${#lines[@]}" -eq 0 ]; then sys_say "the execution check of generation $id failed (status $rc) and printed nothing" && prog=1; fi
     if [ "$named" -eq 0 ] && [ "${#lines[@]}" -gt 0 ]; then
-        for line in "${lines[@]:0:SYS_CHECK_SHOWN}"; do line="${line//[[:cntrl:]]/?}" && shown+="${shown:+; }${line:0:SYS_CHECK_LINE_MAX}"; done
+        for line in "${lines[@]:0:SYS_CHECK_SHOWN}"; do line="${line//$'\t'/ }" && line="${line//[[:cntrl:]]/?}" && shown+="${shown:+; }${line:0:SYS_CHECK_LINE_MAX}"; done
         sys_say "the execution check of generation $id failed (status $rc): $shown"
     fi
     if [ "$prog" -eq 1 ]; then sys_exec_cause "$SYS_RELEASES/$id"; fi

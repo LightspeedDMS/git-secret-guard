@@ -169,6 +169,12 @@ changes no `PATH`, no SmartGit and no GitHub Desktop settings.
   that environment for an elevated `cmd` (`HKCU\Environment`) already reaches it through `HKCU\Software\Microsoft\Command Processor\AutoRun`, which
   no launcher can defend: the elevated terminal itself is trusted. In its `for /f` command the redirection is a plain `2>nul` inside the quotes
   (a caret there reached `reg.exe` as an argument: `ERROR: Invalid syntax`).
+- **A non-MSYS flavour.** `env.exe` started without a Git Bash parent and without `MSYSTEM` runs as MSYS: `uname -s` says `MSYS_NT-...`,
+  `gsg_is_windows` is false, and the execution check of the first runner install probed `setsid`. Git sets `MSYSTEM` for the hooks it starts, and
+  a Git Bash parent hands its flavour to every child, `env -i` included. Every start without such a parent therefore names `MSYSTEM=MINGW64`
+  (`WIN_FLAVOUR` of `lib/platform/win_system.sh`; any value but `MSYS` makes `uname` say `MINGW64_NT`, and it changes nothing else, measured): the run-as task line (execution check, account audit), the SYSTEM update task's wrapper, the
+  `:system` part of `git-secret-guard.cmd` and the printed `--git` command. Tests start these from PowerShell with `MSYSTEM` removed: MSYS
+  gives a `cmd.exe` it starts its flavour back.
 - **The helper runs before it is judged**, as `bin/git-secret-guard` does: both lie in the tree the administrator chose to start.
 - **The task's hash** is taken from the definition as Windows gives it back, without its date and its on/off switch. A changed hash of a task that is
   otherwise ours is accepted only while the record says `job=pending`.

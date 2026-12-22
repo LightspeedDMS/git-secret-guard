@@ -27,7 +27,8 @@ set "GSG_GIT="
 for /f "tokens=2,*" %%A in ('""%SystemRoot%\System32\reg.exe" query HKLM\SOFTWARE\GitForWindows /v InstallPath /reg:64 2>nul"') do if "%%A"=="REG_SZ" set "GSG_GIT=%%B"
 if not defined GSG_GIT goto :nogit
 if not exist "%GSG_GIT%\usr\bin\env.exe" goto :nogit
-"%GSG_GIT%\usr\bin\env.exe" -i TERM=cygwin /usr/bin/bash --noprofile --norc "%GSG_SELF%" %*
+rem MSYSTEM names Git for Windows' flavour: without it and without a Git Bash parent, uname says MSYS_NT and the CLI misses Windows (#190); the value is WIN_FLAVOUR of lib/platform/win_system.sh.
+"%GSG_GIT%\usr\bin\env.exe" -i TERM=cygwin MSYSTEM=MINGW64 /usr/bin/bash --noprofile --norc "%GSG_SELF%" %*
 exit /b %errorlevel%
 :nogit
 >&2 echo git-secret-guard: no machine-wide Git for Windows: HKLM\SOFTWARE\GitForWindows InstallPath names "%GSG_GIT%", with no usr\bin\env.exe; --system needs one, install it for all users from https://git-scm.com/download/win

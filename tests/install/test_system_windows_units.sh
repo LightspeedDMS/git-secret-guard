@@ -247,6 +247,20 @@ end abc 3" "the frame"
     assert_contains "$(<"$out")" "two words"
 }
 
+# ^ external #190 r8; env.exe started by cmd or Task Scheduler without MSYSTEM => uname MSYS_NT-*, gsg_is_windows false, the check probed setsid
+test_a_start_without_a_git_bash_parent_gets_the_git_for_windows_flavour() {
+    local env out
+    wsu 'sys_privileged() { return 0; }; win_self_pid() { REPLY=1:2; }
+        win_helper() { printf "%s\n" "$2"; WIN_OUT=("exit"$'"'\t'"'0); }
+        win_run_as S-1-5-19 service 5 /x.sh a'
+    assert_contains "$OUT" $'\tMSYSTEM=MINGW64\t' "the task's environment names the Git for Windows flavour"
+    env="$(cygpath -w /usr/bin/env.exe)" || return 1
+    out="$(wsu_ps 'Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; & $args[0] -i /usr/bin/uname -s; & $args[0] -i MSYSTEM=MINGW64 /usr/bin/uname -s' \
+        "$env" | tr -d '\r')"
+    assert_contains "${out%%$'\n'*}" "MSYS_NT-" "control: env.exe started without a Git Bash parent and without MSYSTEM is MSYS_NT"
+    assert_contains "${out#*$'\n'}" "MINGW64_NT-" "the flavour word makes it Git for Windows"
+}
+
 test_the_target_and_its_includes_take_drive_paths_only() {
     mkdir -p -- "$SANDBOX/m/etc" && printf '[a]\n\tb = c\n' >"$SANDBOX/m/etc/inc" || return 1
     wsu 'export GIT_CONFIG_SYSTEM="$GSG_SYSTEM_TEST_ROOT/etc/gitconfig"; sys_git_select >/dev/null && sys_target_resolve >/dev/null || exit 1
@@ -285,7 +299,7 @@ test_the_entry_refuses_the_seam_a_relative_start_and_an_unprotected_source() {
 test_the_launcher_starts_system_commands_in_a_clean_environment() {
     local d="$SANDBOX/launch er/bin" out p git root
     mkdir -p -- "$d" && cp -- "$GSG_PROJECT/bin/git-secret-guard.cmd" "$GSG_PROJECT/bin/gsg-bash.cmd" "$d/" || return 1
-    printf '%s\n' '#!/usr/bin/env bash' 'printf "[%s]" "$BASH" "$@" "${GSG_MARK-unset}" "$(declare -F hostile)" "${0##*/}" "$(/usr/bin/cygpath -m /)"; echo; exit 7' >"$d/git-secret-guard" || return 1
+    printf '%s\n' '#!/usr/bin/env bash' '/usr/bin/uname -s >"${0%/*}/flavour"; printf "[%s]" "$BASH" "$@" "${GSG_MARK-unset}" "$(declare -F hostile)" "${0##*/}" "$(/usr/bin/cygpath -m /)"; echo; exit 7' >"$d/git-secret-guard" || return 1
     printf 'hostile() { :; }\n' >"$SANDBOX/hostile.sh" && mkdir -p -- "$SANDBOX/portable/cmd" "$SANDBOX/fakepf/Git/usr/bin" || return 1
     for p in portable/cmd/env portable/cmd/bash portable/cmd/reg fakepf/Git/usr/bin/env; do cp -- /usr/bin/false.exe "$SANDBOX/$p.exe" || return 1; done
     git="$(MSYS2_ARG_CONV_EXCL='*' "$TEST_SYSTEM32/reg.exe" query 'HKLM\SOFTWARE\GitForWindows' /v InstallPath /reg:64 | sed -n 's/^ *InstallPath *REG_SZ *//p')" &&
@@ -297,6 +311,10 @@ test_the_launcher_starts_system_commands_in_a_clean_environment() {
     assert_eq "${OUT%$'\r'}" "[/usr/bin/bash][install][--system][a b][unset][][git-secret-guard][$root/]" "--system: no environment, no BASH_ENV, the Git Setup recorded"
     assert_eq "$ERR" "" "no message of reg.exe"
     assert_rc 7 "the exit code comes back"
+    # ^ external MSYS hands its flavour to a cmd.exe it starts, MSYSTEM unset or not (measured) => a console without it is a PowerShell start
+    wsu_ps 'Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; & "$env:SystemRoot\System32\cmd.exe" /c call $args[0] status --system; exit 0' \
+        "$(cygpath -w "$d/git-secret-guard.cmd")" >/dev/null || return 1
+    assert_contains "$(<"$d/flavour")" "MINGW64_NT-" "--system: bash sees Git for Windows without a Git Bash parent"
     run_cap env GSG_MARK=1 MSYS2_ARG_CONV_EXCL='*' "$TEST_SYSTEM32/cmd.exe" /c call "$(cygpath -w "$d/git-secret-guard.cmd")" install --systemx
     out="${OUT%$'\r'}"
     assert_contains "$out" "[install][--systemx][1]" "every other command keeps its environment"

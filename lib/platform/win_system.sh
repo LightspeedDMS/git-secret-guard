@@ -306,7 +306,7 @@ win_git_rebind_check() {
     root="$REPLY"
     if [ -n "$asked" ] && [ "$asked" != "$root" ]; then
         sys_say "--git names $asked, this command runs with $root; nothing changed; start it with the other Git:"
-        printf '  "%s/usr/bin/env.exe" -i /usr/bin/bash --norc --noprofile "%s/bin/git-secret-guard" install --system --git "%s"\n' "$asked" "$GSG_ROOT" "$asked" >&2
+        printf '  "%s/usr/bin/env.exe" -i %s /usr/bin/bash --norc --noprofile "%s/bin/git-secret-guard" install --system --git "%s"\n' "$asked" "$WIN_FLAVOUR" "$GSG_ROOT" "$asked" >&2
         return 1
     fi
     if ! win_git_binding; then sys_say "$REPLY"; return 1; fi
@@ -350,6 +350,9 @@ win_is_ancestor() {
 
 # ^ invariant the script a task runs gets this environment and nothing else; the array holds NAME=VALUE words
 WIN_RUN_ENV=(PATH=/usr/bin:/bin HOME=/ LC_ALL=C)
+# ^ external env.exe started without a Git Bash parent and without MSYSTEM => uname MSYS_NT-*, gsg_is_windows false (#190 r8, the check probed setsid)
+# ^ coupled bin/git-secret-guard.cmd :system, lib/autoupdate/sysupdate_schtasks.sh:sys_wt_texts; every start without a Git Bash parent names it
+WIN_FLAVOUR=MSYSTEM=MINGW64
 WIN_RUN_MAX_BYTES=1048576
 WIN_RUN_MAX_LINES=20000
 # ^ coupled larger than RunGraceSeconds of bin/gsg-system.ps1 plus its start and clean-up => timeout never ends the helper before it removed the task
@@ -366,7 +369,7 @@ win_run_as() {
     shift 3
     sys_privileged || rc=$?
     if [ "$rc" -eq 1 ]; then
-        (cd / && exec /usr/bin/timeout -k 5 "$seconds" /usr/bin/env -i "${WIN_RUN_ENV[@]}" /usr/bin/bash --norc --noprofile "$@") </dev/null 2>/dev/null
+        (cd / && exec /usr/bin/timeout -k 5 "$seconds" /usr/bin/env -i "${WIN_RUN_ENV[@]}" "$WIN_FLAVOUR" /usr/bin/bash --norc --noprofile "$@") </dev/null 2>/dev/null
         return
     fi
     if [ "$rc" -ne 0 ]; then return "$WIN_RUN_FAILED"; fi
@@ -377,7 +380,7 @@ win_run_as() {
     tag="$REPLY"
     win_canon /usr/bin/env.exe || return "$WIN_RUN_FAILED"
     printf -v line '%s\t' run "$sid" "$kind" "$seconds" "$WIN_RUN_MAX_BYTES" "$SYS_VAR" "$tag" "$REPLY" -i "${WIN_RUN_ENV[@]}" "SYSTEMROOT=$windir" \
-        /usr/bin/bash --norc --noprofile "$worker" @OUT@ @NONCE@ "$@"
+        "$WIN_FLAVOUR" /usr/bin/bash --norc --noprofile "$worker" @OUT@ @NONCE@ "$@"
     win_helper run-as "${line%$'\t'}" || return "$WIN_RUN_FAILED"
     if [[ ! ${WIN_OUT[-1]:-} =~ ^exit$'\t'([0-9]{1,3})$ ]]; then REPLY="the task gave no exit status"; return "$WIN_RUN_FAILED"; fi
     rc="${BASH_REMATCH[1]}"

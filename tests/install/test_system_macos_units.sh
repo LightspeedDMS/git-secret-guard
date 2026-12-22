@@ -858,6 +858,9 @@ test_an_unnamed_check_failure_shows_its_own_line_and_only_silence_gets_the_exec_
     assert_rc 1 "a silent check fails"
     assert_contains "$ERR" "the execution check of generation g failed (status 1) and printed nothing" "says it printed nothing"
     assert_contains "$ERR" "blocked:" "silence keeps the exec-block cause"
+    printf '%s\n' "printf 'fail\\tsetsid\\t127\\n'; printf 'a\\aB\\n'; exit 1" >"$c/install/install_system_check.sh" || return 1
+    lib_bash "core/common install/install_system_paths install/install_system_gen" "$body" "$SANDBOX" "$ss" "$to"
+    assert_contains "$ERR" "failed (status 1): fail setsid 127; a?B" "a TAB reads as a space, another control character as ?"
 }
 
 # ^ invariant #189 D5; the test PATH puts the platform's own chown first (BSD /usr/sbin/chown on macOS, the one a root install runs)

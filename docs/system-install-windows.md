@@ -79,7 +79,8 @@ The two folders come from Windows' own settings, not from the environment. **The
 write, install compares it with the one from before and puts it back when Git changed it. An `include.path` in that file must have
 the form `C:/...`.
 
-The execution check of a new generation runs as `LOCAL SERVICE`, through a short-lived task.
+The execution check of a new generation runs as `LOCAL SERVICE`, through a short-lived task. What a failed check says:
+[Hardened machines](system-install.md#hardened-machines).
 
 ## When Git for Windows changes
 

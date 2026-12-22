@@ -2,6 +2,8 @@
 
 SYS_MAX_GENERATIONS=1000
 SYS_CHECK_MAX_LINES=16
+SYS_CHECK_SHOWN=3
+SYS_CHECK_LINE_MAX=200
 SYS_CHECK_SECONDS=60
 SYS_CHECK_FAIL_RE=$'^fail\t(/[^\t]+)\t([0-9]{1,3})$'
 SYS_MAX_MOUNTS=10000
@@ -254,7 +256,7 @@ sys_exec_cause() {
 # ^ invariant sys_gen_exec_check ID runs lib/install/install_system_check.sh of the generation as an ordinary account (under the seam the current user)
 # ^ security setpriv drops every capability and group and sets no_new_privs; no PAM session, no login shell
 sys_gen_exec_check() {
-    local id="$1" share="$SYS_RELEASES/$1/share" out="$GSG_STAGE/exec-check.out" rc=0 line named=0 prog=0
+    local id="$1" share="$SYS_RELEASES/$1/share" out="$GSG_STAGE/exec-check.out" rc=0 line named=0 prog=0 shown=""
     local rule="$SYS_RELEASES/$1/share/lib/scan/betterleaks-rule.toml"
     local -a lines=()
     if sys_is_windows; then
@@ -285,7 +287,12 @@ sys_gen_exec_check() {
             fi
         fi
     done
-    if [ "$named" -eq 0 ]; then sys_say "the execution check of generation $id failed (status $rc)" && prog=1; fi
+    # ^ security the check's lines are shown bounded, control characters as ?; the check keeps no tool output => no scanned value reaches them
+    if [ "$named" -eq 0 ] && [ "${#lines[@]}" -eq 0 ]; then sys_say "the execution check of generation $id failed (status $rc) and printed nothing" && prog=1; fi
+    if [ "$named" -eq 0 ] && [ "${#lines[@]}" -gt 0 ]; then
+        for line in "${lines[@]:0:SYS_CHECK_SHOWN}"; do line="${line//[[:cntrl:]]/?}" && shown+="${shown:+; }${line:0:SYS_CHECK_LINE_MAX}"; done
+        sys_say "the execution check of generation $id failed (status $rc): $shown"
+    fi
     if [ "$prog" -eq 1 ]; then sys_exec_cause "$SYS_RELEASES/$id"; fi
     return 1
 }

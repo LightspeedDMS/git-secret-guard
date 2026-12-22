@@ -2,6 +2,8 @@
 # ^ invariant #87 design §5.1; run by lib/install/install_system_gen.sh:sys_gen_exec_check as an ordinary account, env -i, cwd /, stdin /dev/null
 # ^ invariant prints ok, or one fail<TAB>path<TAB>status line per tool failing to run; the parent validates the shape and names the cause
 set -u
+# ^ why stderr into stdout, not left alone; both callers drop stderr (the Windows worker too) => a bash error of the check reached nobody (#190 r7)
+exec 2>&1
 SHARE="${1:-}"
 case "$SHARE" in
     /*) ;;

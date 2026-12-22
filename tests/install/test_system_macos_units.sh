@@ -837,6 +837,29 @@ test_a_rule_file_the_generation_cannot_hash_is_named_as_such_not_as_an_exec_bloc
     assert_not_contains "$ERR" "blocked:" "no exec-block cause"
 }
 
+# ^ invariant #190 r7; a dying check prints its own error (stderr joins stdout) => the refusal shows it; only silence gets the exec-block hint
+test_an_unnamed_check_failure_shows_its_own_line_and_only_silence_gets_the_exec_block_hint() {
+    local ss=/usr/bin/setsid to=/usr/bin/timeout c="$SANDBOX/rel/g/share/lib"
+    if [ "$TEST_OS" = Darwin ]; then brew_facts "no Homebrew" && ss="$BREW_PREFIX/opt/util-linux/bin/setsid" to="$BREW_PREFIX/opt/coreutils/libexec/gnubin/timeout"; fi
+    [ -x "$ss" ] && [ -x "$to" ] || skip_test "no setsid or timeout"
+    mkdir -p -- "$c/install" "$c/core" "$SANDBOX/machine" && cp -- "$GSG_PROJECT/lib/install/install_system_check.sh" "$c/install/" || return 1
+    # shellcheck disable=SC2016 # expanded by the check script under set -u
+    printf '%s\n' ': "$GSG_R7_UNSET"' >"$c/core/common.sh" || return 1
+    # shellcheck disable=SC2016 # expanded by the child bash
+    local body='GSG_SYSTEM_TEST_ROOT="$1/machine" SYS_RELEASES="$1/rel" GSG_STAGE="$1"
+        SYS_EXEC_SETSID="$2" INSTALL_TIMEOUT_BIN="$3" SYS_EXEC_ENV=/usr/bin/env SYS_BASH="$BASH"; sys_gen_exec_check g'
+    lib_bash "core/common install/install_system_paths install/install_system_gen" "$body" "$SANDBOX" "$ss" "$to"
+    assert_rc 1 "a check that dies fails"
+    assert_contains "$ERR" "the execution check of generation g failed (status 1)" "names the status"
+    assert_contains "$ERR" "GSG_R7_UNSET: unbound variable" "shows the check's own error"
+    assert_not_contains "$ERR" "blocked:" "no exec-block cause for an error the check printed"
+    printf 'exit 1\n' >"$c/install/install_system_check.sh" || return 1
+    lib_bash "core/common install/install_system_paths install/install_system_gen" "$body" "$SANDBOX" "$ss" "$to"
+    assert_rc 1 "a silent check fails"
+    assert_contains "$ERR" "the execution check of generation g failed (status 1) and printed nothing" "says it printed nothing"
+    assert_contains "$ERR" "blocked:" "silence keeps the exec-block cause"
+}
+
 # ^ invariant #189 D5; the test PATH puts the platform's own chown first (BSD /usr/sbin/chown on macOS, the one a root install runs)
 test_the_config_give_back_runs_the_platform_chown_and_refuses_a_relative_file() {
     local f="$SANDBOX/machine/cfg-give"

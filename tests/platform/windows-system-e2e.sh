@@ -420,7 +420,7 @@ owner() { MSYS2_ARG_CONV_EXCL='*' /c/Windows/System32/icacls.exe "$(win "$SRC_PA
 
 # ^ invariant each refusal leaves no machine folder and the config as it was
 refusals() {
-    local foreign
+    local foreign p
     owner "$USERNAME"
     run unowned cli install --system
     check_fail "a source tree a person owns is refused"
@@ -430,8 +430,18 @@ refusals() {
     owner '*S-1-5-32-544'
     acct "$ACCT_PLAIN" acct-elevated elevated
     check_eq "$(one_line "$OUTF")" "limited " "the accounts are not elevated"
+    # ^ invariant a started non-program of evil => the helper's verdict fails and the report differs; before any install both runs exit 1
+    mkdir -p -- "$WORK/evil/System32/WindowsPowerShell/v1.0" || report bad "make evil/System32"
+    for p in cmd icacls schtasks taskkill whoami WindowsPowerShell/v1.0/powershell; do
+        printf 'not a program\n' >"$WORK/evil/System32/$p.exe" || report bad "plant evil/System32/$p.exe"
+    done
+    run unpoisoned "$GIT_ROOT/usr/bin/bash.exe" "$SRC/bin/$NAME" status --system
+    check_rc 1 "status --system before any install reports no system install"
     run poisoned env SYSTEMROOT="$(win "$WORK/evil")" windir="$(win "$WORK/evil")" "$GIT_ROOT/usr/bin/bash.exe" "$SRC/bin/$NAME" status --system
-    check_rc 0 "a changed SYSTEMROOT starts no program of its folder"
+    check_rc 1 "a changed SYSTEMROOT: the same status as without it"
+    check_same "a changed SYSTEMROOT starts no program of its folder" "$LOGS/unpoisoned.out" "$LOGS/poisoned.out"
+    check_has "$OUTF" "system:" "the poisoned run prints its system section"
+    check_has "$OUTF" "no system install" "the poisoned run judges the machine, not a planted program"
     if schtasks_x /Create /F /TN "$TASK" /TR "cmd /c exit" /SC ONCE /ST 23:59 >"$LOGS/foreign-task.log" 2>&1; then FOREIGN=1; else report bad "make a foreign task (exit $?)"; fi
     foreign="$(ps task "$TASK" | tr -d '\r')"
     run foreign cli install --system --auto-update

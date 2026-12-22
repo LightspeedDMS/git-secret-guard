@@ -89,6 +89,10 @@ hook: commits made with it are not scanned.
 - **noexec or read-only `/opt`.** The execution check fails and says `the generation root <mount> is mounted noexec;
   /opt/git-secret-guard must allow execution`, or `... is on a read-only mount`. A noexec `/tmp` does not matter: staging happens
   below `/var/lib/git-secret-guard`, and commits use the committer's own temp folder as with a per-user install.
+- **An execution check that fails for another reason.** The refusal shows the check's own first lines (at most three, each cut at 200
+  characters, control characters as `?`), for example an error of bash itself. The cause of a blocked program (noexec, SELinux, an
+  application allowlist, AppLocker on Windows) is named only when a program of the check (a scanner, jq, timeout, setsid or
+  taskkill) did not start or the check printed nothing.
 - **SELinux.** Each generation is relabelled with `restorecon -R -F` after it is renamed into place, and the execution check as `nobody`
   is the proof that an ordinary account can run it. Commits by a confined `user_u` account were tested
   ([platform-testing.md](platform-testing.md#system-install-rocky-vm)).

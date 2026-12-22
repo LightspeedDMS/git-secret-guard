@@ -233,6 +233,8 @@ changes no `PATH`, no SmartGit and no GitHub Desktop settings.
   (flags, access list, user forms, the caller's own S4U, `schtasks /NP`, and the same variants from a SYSTEM task) in `s4u-probe.txt`,
   each row as its variant ends. `schtasks /NP` may ask for a password, so it runs with stdin closed and is killed after 20 s (`timeout`);
   a last sweep deletes every `gsg-e2e-s4u-probe-*` task, those of a SYSTEM task stopped at its limit too.
+  Run 9 (`windows-2025`): each registration for the account with the batch right was refused with `0x80070005`, from the administrator and
+  from SYSTEM, and `schtasks` asked for its password. The e2e therefore expects `incomplete` with this reason for both accounts.
 - **Tests:**
   - `tests/install/test_system_windows_units.sh` and `test_system_windows_update.sh`, `tests/inspect/test_system_windows_audit.sh`: Windows only,
     on scratch folders, without a task, an account or a write to a machine folder;

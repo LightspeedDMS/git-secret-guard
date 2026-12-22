@@ -496,9 +496,10 @@ and not part of `tests.yml`. It runs only by `workflow_dispatch`.
   - **The run:** refusals (a source a person owns, a foreign task of our name, whose refusal must name the commands to look at it and delete
     it, a changed `SYSTEMROOT`), `install --system --auto-update`, clean and blocked commits of both accounts and their attempts to write machine
     files, an S4U registration probe (#211: each variant as administrator and from a SYSTEM task, one line each in `s4u-probe.txt`, one
-    PASS line), `status --system`, `doctor --system --with-repos` with the profile loaded, then unloaded, and with the logon denied, an audit stopped
-    by TERM during its check task (started by its MSYS path with spaces; no task, folder or process of the account may be left), a release
-    installed through the task, an uninstall blocked by an open file and its retry, and an install where Git has no system config.
+    PASS line), `status --system`, `doctor --system --with-repos` with the profile loaded, then unloaded (exit 2; both accounts must be
+    `incomplete` with the reason of the [known limit](system-install-windows.md#the-account-audit-doctor---system), with the batch right too, and
+    no other row), `doctor --account-report` run as each of the two accounts, an audit stopped by TERM during its check task (started by its
+    MSYS path with spaces; no task, folder or process of the account may be left), a release installed through the task, an uninstall blocked by an open file and its retry, and an install where Git has no system config.
   - **Compared before and after:** user rights, tasks outside `\Microsoft\`, group members, the machine `Path`, the bytes and access list of the
     system config, and each account's `.gitconfig` and git-secret-guard state across the update and the uninstall.
 

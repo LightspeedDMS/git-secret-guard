@@ -122,3 +122,8 @@ test_system_macos_units::test_the_owner_record_written_is_the_one_read_back_mode
 test_system_macos_units::test_the_owner_flag_is_refused_on_linux_and_taken_by_four_commands_on_macos | starts the real CLI; an elevated Windows run judges the checkout before the arguments (its refusal: test_system_windows_units.sh)
 test_system_flags::test_every_flag_matrix_row_gives_its_message_and_exit_status | the rows are the non-root messages of Linux and macOS; an elevated Windows run judges the checkout before the arguments (its refusal: test_system_windows_units.sh)
 test_system_macos_units::test_the_privilege_drop_prefix_of_each_platform | needs setpriv, a Linux tool; Windows drops to an account through a task (lib/platform/win_system.sh:win_run_as)
+test_doctor_skip::test_a_repository_on_a_fuse_mount_below_the_roots_is_skipped_with_a_warning | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_doctor_skip::test_a_local_mount_a_hidden_mount_and_a_mount_that_is_the_root_are_searched | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_doctor_skip::test_a_mount_name_with_a_space_and_glob_characters_skips_only_itself | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_doctor_skip::test_the_skip_list_skips_its_folders_with_an_info_line_and_a_listed_mount_gives_no_warning | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_install_reenable::test_install_leaves_slow_mounts_and_listed_folders_alone | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount

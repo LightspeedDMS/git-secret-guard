@@ -48,6 +48,7 @@ test_doctor_noexec - 4
 test_doctor_readonly 164 8
 test_doctor_record_refusals - 2
 test_doctor_repos 286 37
+test_doctor_skip - 3
 test_exempt - 1
 test_exemptions 315 17
 test_exemptions_real 371 72

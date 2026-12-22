@@ -137,6 +137,33 @@ No commit can run there, so there is nothing to cover. Any other refusal is **li
 parent is judged on its own). Bare repositories have no `.git` entry and are not found; a linked worktree of a bare
 repository is, and it is reported under the bare repository's path (its common dir), like any other worktree.
 
+**Network and FUSE mounts below a root are not entered** (Linux and WSL; [#207](https://github.com/LightspeedDMS/git-secret-guard/issues/207)).
+A drive an RDP session redirects (xrdp's `~/shared-drives`, type `fuse.xrdp-chansrv`), a Windows drive mounted under your
+home in WSL (`9p`, `drvfs`), an sshfs, rclone, SMB or NFS mount: walking one can take longer than the rest of the home
+directory together. Doctor reads the mounts from `/proc/self/mountinfo`, and a mount of type `fuse`, `fuseblk`, `fuse.*`,
+`9p`, `drvfs`, `cifs`, `smb3`, `smbfs`, `nfs`, `nfs4`, `sshfs`, `davfs`, `afs`, `ceph`, `glusterfs`, `lustre`, `vboxsf` or
+`virtiofs` below a root is listed under `skipped:` as `WARNING  <mount> is a <type> mount (network or FUSE); repositories
+on it are not checked; list it in <skip list> to skip it on purpose`; the exit status does not change. A mount inside a
+hidden directory (`~/.gvfs`, `~/.cache/doc`) is never entered anyway and is not named, and a root that is itself such a
+mount is searched: `doctor --roots ~/shared-drives` searches the drive on purpose. macOS and Windows skip no mount.
+
+**The skip list** names folders doctor and install's [re-enable pass](install.md#what-install-does) leave out on purpose:
+`~/.config/git-secret-guard/doctor-skip` (`$XDG_CONFIG_HOME/git-secret-guard/doctor-skip` when that is set), one folder
+per line, absolute or starting with `~/`; blank lines and lines starting with `#` are ignored.
+
+```text
+# folders doctor and install do not search
+~/shared-drives
+/home/me/archive
+```
+
+Each listed folder below a root is skipped and listed under `skipped:` as `info     <folder> is skipped: it is listed in
+<skip list>`; a listed mount gets that line instead of the WARNING. Write the real path (`realpath`): links are not
+resolved, so a path through a link never matches. A list that cannot be read, has more than 200 lines, or holds a line
+that is neither absolute nor `~/` is **not applied at all**, and one WARNING says why: a list half applied would hide
+repositories you never named. The system audit (`doctor --system`) applies neither the skip list nor the mount skips, so
+an account cannot hide a repository from it.
+
 ## Per-repository checks
 
 | Check | Result |
@@ -457,11 +484,25 @@ starts with a bare environment). Stdout and stderr go to `doctor.log` in the sta
 `autoupdate_report_age` (prints nothing; needs `autoupdate_report_interval` first): it sets `AR_AGE_WHY`, `AR_AGE_SEE` and `AR_AGE_STALE`
 (1 = past the limit, 0 = not judged), `autoupdate_doctor_age` prints `timer inactive: <AR_AGE_WHY><AR_AGE_SEE>` byte for byte as before #94,
 and `autoupdate_status_lines` turns the same result into `auto-update: installed` plus one `update job:` WARNING. The older check is `autoupdate_needs_install` of `lib/autoupdate/autoupdate.sh` on `<checkout>/VERSION`, so `update` and doctor share one version-gap rule and one strict `x.y.z` test. `checked_at` must match `^YYYY-MM-DDTHH:MM:SSZ$` before `date -u -d` sees it (GNU `date -d` accepts free text such as `next year`). The linger file is `$GITUP_ROOT/var/lib/systemd/linger/<id -un>`, so tests move it with `GSG_GITUP_ROOT` like the other system paths; "now" is the real clock, and the stale cases write an old `checked_at` or `touch -d` the timer unit. The systemctl stand-in does not write the `timers.target.wants` link: `ar_begin` in the test makes it. Tests: `tests/autoupdate/test_autoupdate_report.sh` (`ar_no_tool_calls` proves no `systemctl` or `loginctl` call). `<checkout>/VERSION` is read by `autoupdate_first_line`, which opens only a regular file (a link counts when its target is one) and reads at most `GSG_UPDATE_LINE_MAX` (1024) characters of line 1: a FIFO or a device there is "no version", never a hang (`test_a_fifo_as_the_checkout_version_does_not_hang_doctor`, bounded by `timeout`). Version parts are 1 to 9 digits (`GSG_UPDATE_VERSION_RE`), so a huge one-line VERSION is no version and is never printed. A checkout path is printed cut at `GSG_UPDATE_PATH_SHOW_MAX` (200) characters with `…` (`AR_CO_SHOW`); `-d` and the VERSION read use the path as recorded.
+- **Mounts, the skip list and the deadline** (#207, `lib/inspect/doctor_repos.sh`): `DR_SKIP_ON=1` only in `doctor_run` and
+  `reen_pass`; the system audit keeps 0, so `doctor_skip_read` reads nothing there. `doctor_skip_mounts_read` parses
+  mountinfo like `sys_exec_cause` (field 5 after four skips, the type after the lone ` - `; `doctor_mount_unescape` undoes
+  `\040 \011 \012 \134`, backslash last); `doctor_slow_fstype` holds the types. `doctor_skip_args` prunes with `-path`
+  and `doctor_find_literal` (a backslash before `\ * ? [`), never `-samefile`, which would stat the slow mount it avoids;
+  `doctor_skip_below` keeps only skips find would reach (below the root, no hidden or `node_modules` part, within the
+  depth), and a skip inside another is not added. `DR_SKIP_HIT` holds what this run skipped; `doctor_skip_lines` reports
+  it to a callback (doctor: `doctor_machine_line`; re-enable: WARNINGs only). `doctor_skip_covers` compares strings, so
+  re-enable never stats a recorded repository on a skipped mount. `DR_DEADLINE` (empty in doctor) puts both finds under
+  `timeout --foreground -k 5 <seconds left>` (`doctor_find_bound`; find starts no child and Ctrl-C must reach it) and stops
+  classification; a stopped find keeps its entries but the last, which may be cut, and `doctor_discover` returns 1 with
+  `DR_TIMED_OUT=1`. Tests: `tests/inspect/test_doctor_skip.sh` (mounts through the test-only `GSG_TEST_MOUNTINFO`,
+  announced as `TEST OVERRIDE`), `tests/install/test_install_reenable.sh` (the deadline through `GSG_TEST_REENABLE_SECONDS`
+  and a `find` that hangs on the discovery pattern only).
 - **Discovery**: `find ROOT -maxdepth 32 -mindepth 1 ... GSG_DOCTOR_SKIP_DIRS -name .git -prune -print0` under
   `LC_ALL=C`, bound `GSG_DOCTOR_MAX_ENTRIES`; `GSG_DOCTOR_SKIP_DIRS` (prune `node_modules` and every `.*` directory but
   `.git`) is shared by both finds, and `-mindepth 1` keeps a hidden root from being pruned (the second find then adds the
-  root to its readability check itself). `doctor_prune_args` adds the macOS skips (`-samefile`, see its comment) to
-  both finds. Repositories are grouped by `--git-common-dir` (two separate `rev-parse` calls; names may hold newlines).
+  root to its readability check itself). `doctor_prune_args` adds the skips of `doctor_skip_args` (every platform) and the
+  macOS skips (`-samefile`, see its comment) to both finds. Repositories are grouped by `--git-common-dir` (two separate `rev-parse` calls; names may hold newlines).
   Both `rev-parse` calls run under `LC_ALL=C`, so `doctor_classify_dir` can read git's no-repository verdicts (git
   translates them otherwise); such a directory goes to `DR_NO_REPO`, which `doctor_rec_save_full` adds to the replaced set
   (a recheck replaces every recorded path anyway). The other `cannot be inspected` texts are therefore English too.

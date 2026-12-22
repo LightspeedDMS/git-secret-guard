@@ -81,11 +81,187 @@ DR_TCC_SKIP=()
 # ^ invariant both discovery finds skip node_modules and every hidden directory below a root except .git; a root is never pruned (-mindepth 1)
 GSG_DOCTOR_SKIP_DIRS=(-name node_modules -type d -prune -o -name '.*' ! -name .git -type d -prune -o)
 
+# ^ invariant 1 in doctor and install's re-enable pass; the system audit keeps 0 => an account cannot hide a repository from root (#207)
+DR_SKIP_ON=0
+# ^ invariant DR_SKIPS[i] = "auto|listed TAB folder TAB fstype"; read once per process by doctor_skip_read
+DR_SKIPS=()
+DR_SKIP_READ=0
+# ^ invariant one line saying why the skip list is not applied, empty when it is (or there is none)
+DR_SKIP_WHY=""
+# ^ invariant DR_SKIP_HIT[folder] = "auto|listed TAB fstype" for each skip below a root of this run; doctor_discover_reset empties it
+declare -gA DR_SKIP_HIT=()
+# ^ invariant empty = no time limit (doctor); else the SECONDS value discovery stops at (install's re-enable pass, #207)
+DR_DEADLINE=""
+DR_TIMED_OUT=0
+DR_FIND_BOUND=()
+GSG_DOCTOR_MOUNTS_MAX=5000
+GSG_DOCTOR_SKIP_LINES_MAX=200
+
+# ^ invariant REPLY = the user's skip list; one absolute folder per line, doctor and install's re-enable pass skip each one below a root
+doctor_skip_file() { REPLY="${XDG_CONFIG_HOME:-$HOME/.config}/git-secret-guard/doctor-skip"; }
+
+# ^ external FUSE (fuse.<name>, fuseblk), network and host-share types; WSL 2 mounts the Windows drives as 9p, WSL 1 as drvfs
+doctor_slow_fstype() {
+    case "$1" in
+        fuse | fuseblk | fuse.* | 9p | drvfs | cifs | smb3 | smbfs | nfs | nfs4 | sshfs | davfs | afs | ceph | glusterfs | lustre | vboxsf | virtiofs) return 0 ;;
+    esac
+    return 1
+}
+
+# ^ external mountinfo escapes space, tab, newline and backslash as \040 \011 \012 \134 => backslash last, a literal \040 in a name stays itself
+doctor_mount_unescape() {
+    REPLY="${1//\\040/ }"
+    REPLY="${REPLY//\\011/$'\t'}"
+    REPLY="${REPLY//\\012/$'\n'}"
+    REPLY="${REPLY//\\134/\\}"
+}
+
+# ^ invariant adds an auto skip per FUSE or network mount (Linux and WSL); macOS and Windows have no mountinfo and skip none
+# ^ external mountinfo fields 1-4 = mount id, parent id, major:minor, root => 4 skips reach field 5; the fstype follows the lone "-"
+doctor_skip_mounts_read() {
+    local src="${GSG_TEST_MOUNTINFO:-/proc/self/mountinfo}" line rest mp fstype i
+    local -a lines=()
+    if gsg_is_windows || brew_is_macos; then return 0; fi
+    if [ -n "${GSG_TEST_MOUNTINFO:-}" ]; then
+        printf '%s: TEST OVERRIDE active (GSG_TEST_MOUNTINFO=[%s]); the mounts are read from that file\n' "$GSG_NAME" "${src//[[:cntrl:]]/?}" >&2
+    fi
+    if [ ! -r "$src" ]; then return 0; fi
+    mapfile -t -n "$GSG_DOCTOR_MOUNTS_MAX" lines <"$src" 2>/dev/null || return 0
+    for line in "${lines[@]}"; do
+        if [[ $line != *' - '* ]]; then continue; fi
+        rest="$line"
+        for ((i = 0; i < 4; i++)); do rest="${rest#* }"; done
+        mp="${rest%% *}"
+        fstype="${line#* - }"
+        fstype="${fstype%% *}"
+        if ! doctor_slow_fstype "$fstype"; then continue; fi
+        doctor_mount_unescape "$mp"
+        DR_SKIPS+=("auto"$'\t'"$REPLY"$'\t'"$fstype")
+    done
+}
+
+# ^ invariant an unreadable list, or one with a line other than an absolute folder, is not applied at all; DR_SKIP_WHY says why
+# ^ why fail open to searching, not to skipping; a list half applied would hide repositories the user never named
+doctor_skip_list_read() {
+    local f line text home n=0
+    local -a lines=() dirs=()
+    doctor_skip_file
+    f="$REPLY"
+    if [ ! -e "$f" ] && [ ! -L "$f" ]; then return 0; fi
+    if [ ! -f "$f" ] || ! mapfile -t -n "$((GSG_DOCTOR_SKIP_LINES_MAX + 1))" lines <"$f" 2>/dev/null; then
+        DR_SKIP_WHY="the skip list $f cannot be read; every folder is searched"
+        return 0
+    fi
+    if [ "${#lines[@]}" -gt "$GSG_DOCTOR_SKIP_LINES_MAX" ]; then
+        DR_SKIP_WHY="the skip list $f has more than $GSG_DOCTOR_SKIP_LINES_MAX lines; it is not applied"
+        return 0
+    fi
+    for line in "${lines[@]}"; do
+        n=$((n + 1))
+        line="${line%$'\r'}"
+        text="${line#"${line%%[![:space:]]*}"}"
+        if [ -z "$text" ] || [[ $text == '#'* ]]; then continue; fi
+        line="$text"
+        # ^ why the real home, not $HOME; discovery compares against the real path of each root
+        if [[ ${line:0:2} == \~/ ]]; then
+            if [ -z "${home:-}" ]; then home="$(realpath -- "$HOME" 2>/dev/null)" || home="$HOME"; fi
+            line="${home%/}/${line:2}"
+        fi
+        line="${line%"${line##*[!/]}"}"
+        if [[ $line != /* ]] || [[ $line == *[[:cntrl:]]* ]]; then
+            DR_SKIP_WHY="line $n of the skip list $f is not an absolute folder; the list is not applied"
+            return 0
+        fi
+        dirs+=("$line")
+    done
+    for line in "${dirs[@]}"; do DR_SKIPS+=("listed"$'\t'"$line"$'\t'); done
+}
+
+doctor_skip_read() {
+    if [ "$DR_SKIP_READ" -eq 1 ]; then return 0; fi
+    DR_SKIP_READ=1 DR_SKIPS=() DR_SKIP_WHY=""
+    if [ "$DR_SKIP_ON" -ne 1 ]; then return 0; fi
+    doctor_skip_list_read
+    doctor_skip_mounts_read
+}
+
+# ^ invariant rc 0 = folder $2 lies below root $1 where find would reach it (not the root, no hidden or node_modules part, within the depth)
+doctor_skip_below() {
+    local root="${1%/}" rel part n=0
+    if [[ $2 != "$root"/?* ]]; then return 1; fi
+    rel="${2#"$root"/}"
+    while [ -n "$rel" ]; do
+        n=$((n + 1))
+        part="${rel%%/*}"
+        if [ -z "$part" ] || [ "$part" = node_modules ] || [[ $part == .* ]] || [ "$n" -gt "$GSG_DOCTOR_FIND_DEPTH" ]; then return 1; fi
+        if [[ $rel == */* ]]; then rel="${rel#*/}"; else rel=""; fi
+    done
+}
+
+# ^ external find -path matches with fnmatch => a backslash before each of \ * ? [ makes a folder name match only itself
+doctor_find_literal() {
+    REPLY="${1//\\/\\\\}"
+    REPLY="${REPLY//\*/\\*}"
+    REPLY="${REPLY//\?/\\?}"
+    REPLY="${REPLY//\[/\\[}"
+}
+
+# ^ invariant appends to DR_PRUNE a -path prune per skip below root $1, none inside another skip; a listed skip wins over a mount
+# ^ why -path, not -samefile; -samefile stats every entry against the mount, and a slow or hung mount is what is being avoided
+doctor_skip_args() {
+    local root="$1" entry rest kind path fstype other opath
+    local -a below=()
+    doctor_skip_read
+    for entry in "${DR_SKIPS[@]}"; do
+        rest="${entry#*$'\t'}"
+        if doctor_skip_below "$root" "${rest%$'\t'*}"; then below+=("$entry"); fi
+    done
+    for entry in "${below[@]}"; do
+        kind="${entry%%$'\t'*}" rest="${entry#*$'\t'}"
+        path="${rest%$'\t'*}" fstype="${rest##*$'\t'}"
+        for other in "${below[@]}"; do
+            opath="${other#*$'\t'}" opath="${opath%$'\t'*}"
+            if [[ $path == "$opath"/* ]]; then continue 2; fi
+            if [ "$path" = "$opath" ] && [ "$kind" = auto ] && [ "${other%%$'\t'*}" = listed ]; then continue 2; fi
+        done
+        if [[ -z ${DR_SKIP_HIT[$path]:-} ]]; then DR_SKIP_HIT[$path]="$kind"$'\t'"$fstype"; fi
+        doctor_find_literal "$path"
+        DR_PRUNE+=(-path "$REPLY" -prune -o)
+    done
+}
+
+# ^ invariant rc 0 = $1 lies in a folder this run skips (string compare only, no stat of a slow mount)
+doctor_skip_covers() {
+    local path
+    for path in "${!DR_SKIP_HIT[@]}"; do
+        if [ "$1" = "$path" ] || [[ $1 == "$path"/* ]]; then return 0; fi
+    done
+    return 1
+}
+
+# ^ invariant sets DR_FIND_BOUND = the timeout words for one discovery find, none without DR_DEADLINE; at least 1 s is left to a find
+# ^ why --foreground, not a group of its own; find starts no child, and Ctrl-C must still reach it
+doctor_find_bound() {
+    local left
+    DR_FIND_BOUND=()
+    if [ -z "$DR_DEADLINE" ]; then return 0; fi
+    left=$((DR_DEADLINE - SECONDS))
+    if [ "$left" -lt 1 ]; then left=1; fi
+    DR_FIND_BOUND=("$TIMEOUT_BIN" --foreground -k 5 "$left")
+}
+
+# ^ external timeout exits 124 when it stopped the command, 137 when the kill after the grace period did
+doctor_find_timed_out() {
+    [ "${#DR_FIND_BOUND[@]}" -gt 0 ] && { [ "$1" -eq 124 ] || [ "$1" -eq 137 ]; }
+}
+
 # ^ invariant sets DR_PRUNE = find words skipping each existing $1/<name> of GSG_DOCTOR_MAC_SKIP and DR_TCC_SKIP; only a default macOS run gets any
+# ^ invariant the skips of doctor_skip_args come first, for every root on every platform
 # ^ why -samefile, not -path; a root holding a glob character would be read as a pattern, and a Library folder deeper down (Unity) must stay searched
 doctor_prune_args() {
     local name
     DR_PRUNE=()
+    doctor_skip_args "$1"
     if [ "$DR_DEFAULT_ROOTS" -ne 1 ] || ! brew_is_macos; then return 0; fi
     for name in "${GSG_DOCTOR_MAC_SKIP[@]}" "${DR_TCC_SKIP[@]}"; do
         if [ -d "$1/$name" ]; then DR_PRUNE+=(-samefile "$1/$name" -prune -o); fi
@@ -100,9 +276,14 @@ doctor_unreadable() {
     local -a dirs=() bad=()
     doctor_only_permission_denied "$DR_WORK/find.err" || return 1
     doctor_prune_args "$1"
+    doctor_find_bound
     # ^ why a foreground command and a file, not mapfile < <(find ...); async children start with SIGINT ignored => find outlived Ctrl-C
-    LC_ALL=C find "$1" -maxdepth "$((GSG_DOCTOR_FIND_DEPTH - 1))" -mindepth 1 "${DR_PRUNE[@]}" "${GSG_DOCTOR_SKIP_DIRS[@]}" -type d -print0 >"$DR_WORK/find2.out" 2>"$DR_WORK/find2.err"
+    LC_ALL=C "${DR_FIND_BOUND[@]}" find "$1" -maxdepth "$((GSG_DOCTOR_FIND_DEPTH - 1))" -mindepth 1 "${DR_PRUNE[@]}" "${GSG_DOCTOR_SKIP_DIRS[@]}" -type d -print0 >"$DR_WORK/find2.out" 2>"$DR_WORK/find2.err"
     rc=$?
+    if doctor_find_timed_out "$rc"; then
+        DR_TIMED_OUT=1
+        return 1
+    fi
     if [ "$rc" -ne 0 ]; then doctor_only_permission_denied "$DR_WORK/find2.err" || return 1; fi
     if ! mapfile -d '' -t dirs <"$DR_WORK/find2.out"; then
         printf '%s: cannot read the directory list of %s\n' "$GSG_NAME" "$1" >&2
@@ -155,8 +336,8 @@ doctor_classify_dir() {
 }
 
 doctor_discover_reset() {
-    DR_KEYS=() DR_SORTED=() DR_UNREADABLE=() DR_NO_REPO=()
-    declare -gA DR_BAD_SEEN=()
+    DR_KEYS=() DR_SORTED=() DR_UNREADABLE=() DR_NO_REPO=() DR_TIMED_OUT=0
+    declare -gA DR_BAD_SEEN=() DR_SKIP_HIT=()
     declare -gA DR_FIRST=() DR_MAIN=() DR_LINKED=() DR_BROKEN=() DR_SHOW=() DR_KEY_OF=()
 }
 
@@ -183,6 +364,7 @@ doctor_finish_discovery() {
 
 # ^ invariant fills DR_KEYS (one per git common dir) and DR_SORTED (shown paths in order); rc 1 = bound hit or read failed
 # ^ invariant a linked worktree is grouped under its main repository by common dir; a repository git cannot open is kept unless git says it is none
+# ^ invariant a find stopped by DR_DEADLINE keeps its entries except the last (possibly cut); classification stops at the deadline too
 doctor_discover() {
     local root entry dir found=0 rc
     local -a entries=()
@@ -190,11 +372,16 @@ doctor_discover() {
     doctor_discover_reset
     for root in "${DR_ROOT_LIST[@]}"; do
         doctor_prune_args "$root"
+        doctor_find_bound
         # ^ why a foreground command and a file, not done < <(find ...); async children start with SIGINT ignored => find outlived Ctrl-C
-        LC_ALL=C find "$root" -maxdepth "$GSG_DOCTOR_FIND_DEPTH" -mindepth 1 "${DR_PRUNE[@]}" "${GSG_DOCTOR_SKIP_DIRS[@]}" -name .git -prune -print0 >"$DR_WORK/find.out" 2>"$DR_WORK/find.err"
+        LC_ALL=C "${DR_FIND_BOUND[@]}" find "$root" -maxdepth "$GSG_DOCTOR_FIND_DEPTH" -mindepth 1 "${DR_PRUNE[@]}" "${GSG_DOCTOR_SKIP_DIRS[@]}" -name .git -prune -print0 >"$DR_WORK/find.out" 2>"$DR_WORK/find.err"
         rc=$?
-        if [ "$rc" -ne 0 ] && doctor_unreadable "$root"; then rc=0; fi
-        if [ "$rc" -ne 0 ]; then
+        if doctor_find_timed_out "$rc"; then
+            DR_TIMED_OUT=1
+        elif [ "$rc" -ne 0 ] && doctor_unreadable "$root"; then
+            rc=0
+        fi
+        if [ "$rc" -ne 0 ] && [ "$DR_TIMED_OUT" -ne 1 ]; then
             first_message "$DR_WORK/find.err"
             printf '%s: could not read everything under %s (find exit %s%s); narrow --roots or fix the permissions\n' \
                 "$GSG_NAME" "$root" "$rc" "${REPLY:+: ${REPLY//[[:cntrl:]]/?}}" >&2
@@ -204,7 +391,12 @@ doctor_discover() {
             printf '%s: cannot read the repository list of %s\n' "$GSG_NAME" "$root" >&2
             return 1
         fi
+        if doctor_find_timed_out "$rc" && [ "${#entries[@]}" -gt 0 ]; then entries=("${entries[@]:0:${#entries[@]}-1}"); fi
         for entry in "${entries[@]}"; do
+            if [ -n "$DR_DEADLINE" ] && [ "$SECONDS" -ge "$DR_DEADLINE" ]; then
+                DR_TIMED_OUT=1
+                break
+            fi
             found=$((found + 1))
             if [ "$found" -gt "$GSG_DOCTOR_MAX_ENTRIES" ]; then
                 printf '%s: more than %s repositories or worktrees under the roots; narrow --roots\n' "$GSG_NAME" "$GSG_DOCTOR_MAX_ENTRIES" >&2
@@ -215,6 +407,11 @@ doctor_discover() {
             seen[$dir]=1
             doctor_classify_dir "$dir"
         done
+        if [ "$DR_TIMED_OUT" -eq 1 ]; then
+            printf '%s: the search for repositories under %s ran out of time; those it had not reached were not checked\n' "$GSG_NAME" "$root" >&2
+            doctor_finish_discovery
+            return 1
+        fi
     done
     doctor_finish_discovery
 }
@@ -553,10 +750,34 @@ doctor_repo_loop() {
     done
 }
 
+# ^ invariant CALLBACK level text per skip of this run, in C-locale order; a mount the user did not list is a WARNING, a listed folder is info
+doctor_skip_lines() {
+    local path hit file
+    local -a paths=()
+    doctor_skip_file
+    file="$REPLY"
+    if [ -n "$DR_SKIP_WHY" ]; then "$1" WARNING "$DR_SKIP_WHY"; fi
+    if [ "${#DR_SKIP_HIT[@]}" -gt 0 ]; then
+        mapfile -d '' -t paths < <(printf '%s\0' "${!DR_SKIP_HIT[@]}" | LC_ALL=C sort -z)
+    fi
+    for path in "${paths[@]}"; do
+        hit="${DR_SKIP_HIT[$path]}"
+        if [ "${hit%%$'\t'*}" = listed ]; then
+            "$1" info "$path is skipped: it is listed in $file"
+        else
+            "$1" WARNING "$path is a ${hit#*$'\t'} mount (network or FUSE); repositories on it are not checked; list it in $file to skip it on purpose"
+        fi
+    done
+}
+
 doctor_repos() {
     local dir queued
     doctor_bound_git "" || return 1
     doctor_discover || return 1
+    if [ "${#DR_SKIP_HIT[@]}" -gt 0 ] || [ -n "$DR_SKIP_WHY" ]; then
+        printf 'skipped:\n'
+        doctor_skip_lines doctor_machine_line
+    fi
     if [ "${#DR_UNREADABLE[@]}" -gt 0 ]; then
         printf 'not searched:\n'
         queued="${#DR_REC_NEW[@]}"

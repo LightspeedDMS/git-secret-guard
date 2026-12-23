@@ -396,20 +396,22 @@ foreach ($n in $ast.EndBlock.Statements) { if ($n.Extent.Text -cmatch "^(\`$(Run
 $RunPollMs = 10
 function Row([string]$Name, [int]$Limit, [scriptblock]$State, [scriptblock]$Result) {
     $script:n = 0
+    $script:p = 0
     $t = New-Object psobject
     $t | Add-Member ScriptProperty State $State
     $t | Add-Member ScriptProperty LastTaskResult $Result
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Wait-Run $t $Limit
-    # ^ external UtcNow moves in steps of about 15 ms => a wait of the whole second can read 0.99 on the stopwatch
-    "$Name $script:n $($clock.Elapsed.TotalSeconds -ge 0.9)"
+    # ^ external UtcNow moves in steps of about 15 ms => a wait of the whole limit can read 0.99 of it on the stopwatch
+    "$Name $script:n $($clock.Elapsed.TotalSeconds -ge ($Limit - 0.1))"
     }
 Row slow 30 { $script:n++; if ($script:n -in 31..33) { 4 } else { 3 } } { if ($script:n -le 30) { 0x41303 } elseif ($script:n -le 33) { 0x41301 } else { 0 } }
 Row refused 30 { $script:n++; 3 } { 0x80070569 }
-Row never 1 { $script:n = -1; 3 } { 0x41303 }' "$(cygpath -w "$GSG_PROJECT/bin/gsg-system.ps1")")"
+# ^ invariant 1 s holds < 101 polls of >= 10 ms on any machine => past 1000 the wait ignored its limit; a result ends it with a row that fails
+Row never 1 { if ($script:p -le 1000) { $script:n = -1 }; 3 } { $script:p++; if ($script:p -gt 1000) { $script:n = "ignored-its-limit"; 0 } else { 0x41303 } }' "$(cygpath -w "$GSG_PROJECT/bin/gsg-system.ps1")")"
     assert_eq "${out//$'\r'/}" "slow 34 False
 refused 1 False
-never -1 True" "polls until the wait ended, and whether it took the whole limit of one second"
+never -1 True" "polls until the wait ended, and whether it took its own whole limit"
 }
 
 # ^ invariant a check task with no result says why and gets no exec-block hint; the hint is for a check run blocked (#211 F1)

@@ -183,6 +183,10 @@ reen_three_on() {
     printf '%s' "$n"
 }
 
+# ^ why 24 s on Windows, not 6; each git call there is slow, and 3 s of loop re-enabled only one of the three repositories
+REEN_CUT_SECONDS=6
+if [ "$TEST_IS_WINDOWS" -eq 1 ]; then REEN_CUT_SECONDS=24; fi
+
 # ^ invariant install with --configure-smartgit and no SmartGit => its refusal shows the SmartGit step ran after the re-enable pass
 reen_install_cut() {
     local start
@@ -205,7 +209,7 @@ reen_assert_cut() {
 test_a_search_cut_by_the_limit_still_re_enables_every_repository_it_printed() {
     fresh_install || return 1
     reen_three_off && find_standin hang 1 || return 1
-    reen_install_cut 6
+    reen_install_cut "$REEN_CUT_SECONDS"
     reen_assert_cut
     assert_eq "$(reen_three_on)" 3 "every repository the cut search printed is re-enabled"
 }
@@ -216,7 +220,7 @@ test_a_second_search_cut_by_the_limit_still_re_enables_what_the_first_found() {
     fresh_install || return 1
     reen_three_off && mkdir -p -- "$LC_HOME/locked/inner" && chmod 000 "$LC_HOME/locked" || return 1
     find_standin hang 2 || return 1
-    reen_install_cut 6
+    reen_install_cut "$REEN_CUT_SECONDS"
     chmod 755 "$LC_HOME/locked"
     reen_assert_cut
     assert_eq "$(reen_three_on)" 3 "every repository find #1 printed is re-enabled"
@@ -226,7 +230,7 @@ test_a_second_search_cut_by_the_limit_still_re_enables_what_the_first_found() {
 test_an_entry_cut_in_the_middle_is_dropped_and_the_complete_ones_are_kept() {
     fresh_install || return 1
     reen_three_off && find_standin hang 1 "$LC_HOME/work/cu" || return 1
-    reen_install_cut 6
+    reen_install_cut "$REEN_CUT_SECONDS"
     reen_assert_cut
     assert_eq "$(reen_three_on)" 3 "every complete entry is re-enabled"
     assert_not_contains "$OUT" "$LC_HOME/work/cu" "the cut entry is never named"

@@ -127,3 +127,15 @@ test_doctor_skip::test_a_local_mount_a_hidden_mount_and_a_mount_that_is_the_root
 test_doctor_skip::test_a_mount_name_with_a_space_and_glob_characters_skips_only_itself | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
 test_doctor_skip::test_the_skip_list_skips_its_folders_with_an_info_line_and_a_listed_mount_gives_no_warning | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
 test_install_reenable::test_install_leaves_slow_mounts_and_listed_folders_alone | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_doctor_skip::test_a_dead_skipped_mount_is_a_warning_not_an_incomplete_search | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_doctor_skip::test_an_error_on_a_folder_no_skip_names_still_makes_the_search_incomplete | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_doctor_skip::test_recheck_leaves_a_recorded_repository_on_a_skipped_mount_alone | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_doctor_skip::test_recheck_still_checks_a_recorded_repository_on_a_mount_outside_home | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_doctor_skip::test_an_autofs_mount_is_skipped_like_a_fuse_mount | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_doctor_skip::test_a_fifo_as_the_mount_list_does_not_hang_doctor | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_doctor_skip::test_a_full_run_keeps_the_record_of_a_repository_on_a_dead_skipped_mount | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_install_reenable::test_a_failed_search_names_its_own_reason_not_a_test_announcement | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_install_reenable::test_recorded_repositories_stop_at_the_limit_too | Windows has no SIGTERM a process can ignore, so a find deaf to it cannot be built
+test_install_reenable::test_a_dead_skipped_mount_does_not_stop_the_search | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_install_reenable::test_a_recorded_repository_on_a_skipped_mount_is_left_alone | mounts are read from /proc/self/mountinfo, which Git for Windows does not have; Windows skips no mount
+test_install_reenable::test_a_second_search_cut_by_the_limit_still_re_enables_what_the_first_found | NTFS ignores chmod, so a folder cannot be made unreadable for find

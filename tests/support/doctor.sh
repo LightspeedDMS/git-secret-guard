@@ -58,3 +58,25 @@ deep_path() {
 # ^ external a socket on stdin makes the RHEL bash read ~/.bashrc even under env -i; HOME in the sandbox and stdin from /dev/null keep the lookup clean
 # shellcheck disable=SC2016
 dr_which() { env -i HOME="$SANDBOX/home" PATH="$SANDBOX/pathbin:$TEST_BASE_PATH" bash -c 'type -P "$1"' _ "$1" </dev/null; }
+
+# ^ invariant find_standin MODE ARG [TEXT]; a find first on PATH; a discovery find (a .git word) is changed, every other find is the real one
+# ^ invariant hang = the real result + a hang from discovery call ARG on, TEXT = a cut entry before it; stuck = hang deaf to SIGTERM (only -k ends it)
+# ^ invariant dead = an error for folder ARG, exit 1; see lib/inspect/doctor_repos.sh:doctor_discover, #215 (a cut find, a skipped mount left dead)
+find_standin() {
+    local real calls="$SANDBOX/findcalls"
+    real="$(standin_real_path find)" || return 1
+    rm -f -- "$calls"
+    {
+        printf '#!/bin/sh\n'
+        printf "case \" \$* \" in *' .git '*) ;; *) exec '%s' \"\$@\" ;; esac\n" "$real"
+        printf "n=\$((\$(cat '%s' 2>/dev/null || echo 0) + 1)); echo \"\$n\" >'%s'\n" "$calls" "$calls"
+        printf "'%s' \"\$@\"; rc=\$?\n" "$real"
+        case "$1" in
+            hang) printf "[ \"\$n\" -ge %s ] || exit \"\$rc\"\nprintf '%%s' '%s'\nexec sleep 300\n" "$2" "${3:-}" ;;
+            stuck) printf "[ \"\$n\" -ge %s ] || exit \"\$rc\"\ntrap '' TERM\nexec sleep 300\n" "$2" ;;
+            dead) printf "printf \"find: '%%s': Transport endpoint is not connected\\\\n\" '%s' >&2\nexit 1\n" "$2" ;;
+        esac
+    } >"$SANDBOX/pathbin/find" && chmod 755 "$SANDBOX/pathbin/find"
+}
+
+find_standin_off() { rm -f -- "$SANDBOX/pathbin/find" "$SANDBOX/findcalls"; }

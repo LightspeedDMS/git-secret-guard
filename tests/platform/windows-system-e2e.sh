@@ -369,7 +369,8 @@ prepare() {
     gitx clone -q "$ORIGIN" "$(mix "$SRC")" && step2
 }
 
-# ^ invariant accounts makes both accounts, each with a clean repository work and planted, whose commit-msg event is off; the audit must name it
+# ^ invariant accounts makes both accounts, each with a clean repository work and planted, whose commit-msg event is off
+# ^ invariant an audit row naming planted = a made-up result, neither account is started; test:check_not_started
 accounts() {
     local n
     E2E_PW="Aa1!$(head -c "$PW_BYTES" /dev/urandom | base64 | tr -d '/+=\n')"
@@ -488,10 +489,17 @@ commits() {
     done
 }
 
-# ^ invariant check_planted LABEL ACCOUNT; the output of the last run names the disabled event of the account's planted repository
-check_planted() {
-    local want="event-disabled (.*$2/planted"
-    if grep -Eq "event-disabled \\(.*$2/planted" "$OUTF"; then report ok "$1 ([$want] in ${OUTF##*/})"; else report bad "$1 (wanted [$want]; measured: $(excerpt "$OUTF"))"; fi
+# ^ invariant check_not_started LABEL ACCOUNT; the account's block of the last doctor run = an incomplete header and the S4U refusal, no other row
+# ^ see docs/system-install-windows.md#maintainer-notes; why Windows refuses these tasks, #211
+check_not_started() {
+    local block head why="Windows lets an administrator register a task of another account only with that account's password, and none is asked for"
+    why="  PROBLEM  incomplete: $why (0x80070005); run doctor --account-report as this account"
+    block="$(awk -v head="account $2 (SID " '/^[^ ]/ { on = index($0, head) == 1 } on' "$OUTF")"
+    head="${block%%$'\n'*}"
+    head="${head##*): }"
+    check_eq "${head%% \[*}" incomplete "$1: the account is incomplete"
+    check_eq "${block#*$'\n'}" "$why" "$1: its only row is the reason and what to run"
+    check_eq "$(grep -c "$2/planted" "$OUTF")" 0 "$1: no result is made up (lines naming its repository)"
 }
 
 # ^ invariant rights_naming ACCOUNT prints the user rights whose line names the account's SID, none without any, or why they cannot be read
@@ -504,9 +512,21 @@ rights_naming() {
     printf '%s' "${hit:-none}"
 }
 
+# ^ invariant #211 measurement only; one line per S4U registration variant for ACCT_BATCH in s4u-probe.txt, one PASS line once recorded
+s4u_probe() {
+    local out="$LOGS/s4u-probe.txt" rc=0 lines=0
+    mkdir -p -- "$WORK/s4u" && ps s4u-probe "$ACCT_BATCH" "$(win "$out")" "$(win "$WORK/s4u")" 2>"$LOGS/s4u-probe.err" || rc=$?
+    if [ -f "$out" ]; then lines="$(wc -l <"$out")"; fi
+    if [ "$rc" -eq 0 ] && [ "$lines" -gt 0 ]; then
+        report ok "the S4U registration probe recorded $lines lines in s4u-probe.txt"
+    else
+        report bad "the S4U registration probe ended with $rc after $lines lines (stderr: $(excerpt "$LOGS/s4u-probe.err"))"
+    fi
+}
+
 # ^ order loaded profile before unloaded; a process of ACCT_BATCH keeps it loaded for the first doctor run
 inspect() {
-    local pid rc held
+    local pid rc held n
     run status cli status --system
     check_rc 0 "status --system"
     check_has "$OUTF" "ours, generation $V1." "status names the generation of v$V1"
@@ -517,10 +537,9 @@ inspect() {
     pid=$!
     if ! wait_file "$STOP.ready" empty; then report bad "precondition: the account holding its profile started (no $STOP.ready after $FILE_POLLS polls)"; fi
     run doctor-loaded cli doctor --system --with-repos
-    check_rc 2 "doctor --system is incomplete, one account cannot be started"
-    check_planted "doctor audits the account with the batch right, its profile loaded" "$ACCT_BATCH"
-    check_has "$OUTF" "has no right to log on as a batch job" "doctor says why the other account is unknown"
-    check_eq "$(grep -c "$ACCT_PLAIN/planted" "$OUTF")" 0 "no result is made up for the account without the right (lines naming its repository)"
+    check_rc 2 "doctor --system is incomplete, both standard accounts cannot be started"
+    check_not_started "the account with the batch right, its profile loaded" "$ACCT_BATCH"
+    check_not_started "the account without the batch right" "$ACCT_PLAIN"
     check_eq "$(runs_left)" none "no task and no folder of a check is left"
     if kill -0 "$pid" 2>/dev/null; then held=running; else held=ended; fi
     check_eq "$held" running "the profile was still held"
@@ -531,16 +550,18 @@ inspect() {
     STOP=""
     run doctor-unloaded cli doctor --system --with-repos
     check_rc 2 "doctor --system with the profile unloaded"
-    check_planted "doctor audits the account with its profile unloaded" "$ACCT_BATCH"
+    check_not_started "the account with the batch right, its profile unloaded" "$ACCT_BATCH"
     check_eq "$(rights_naming "$ACCT_PLAIN")" none "the audit gave the account no user right (rights naming its SID)"
     if grep -qF -- "$RAW_MARK" "$LOGS/doctor-loaded.out" "$LOGS/doctor-unloaded.out" "$VAR/accounts"; then
         report bad "a raw config value reached the report or the machine record"
     else
         report ok "no raw config value in the report or the machine record"
     fi
-    acct "$ACCT_PLAIN" plain-report report "$OPT/releases/$(live_gen)/share/bin/$NAME"
-    check_rc 0 "the account without the right reports for itself"
-    check_has "$OUTF" "the system generation wins" "its report names the winning command"
+    for n in "$ACCT_BATCH" "$ACCT_PLAIN"; do
+        acct "$n" "$n-report" report "$OPT/releases/$(live_gen)/share/bin/$NAME"
+        check_rc 0 "$n: doctor --account-report covers the account the audit cannot start"
+        check_has "$OUTF" "the system generation wins" "$n: its report names the winning command"
+    done
 }
 
 # ^ invariant an audit stopped by TERM during a check task leaves no task, no channel folder and no process of the account
@@ -668,6 +689,7 @@ main() {
     check_rc 0 "the same install again"
     check_has "$OUTF" "already set up" "the task is not made twice"
     commits
+    s4u_probe
     inspect
     interrupted
     for n in "$ACCT_BATCH" "$ACCT_PLAIN"; do before[$n]="$(acct_state "$n")"; done

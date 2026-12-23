@@ -262,7 +262,31 @@ win_acl_read() {
 
 # ^ invariant win_acl_keep FILE SDDL gives FILE the access list of SDDL and a trusted owner, both read back by the helper; rc 1 sets REPLY
 win_acl_keep() {
-    win_canon "$1" && win_helper acl-write "acl"$'\t'"$2"$'\t'"$REPLY"
+    local c k kind
+    win_canon "$1" || return 1
+    c="$REPLY"
+    # ^ invariant a protection verdict cached for c is stale once its access list is written => judged again (#190 r9b N21)
+    # ^ why an empty value, not unset; unset expands a path in its subscript again => $( runs, ] keeps the verdict (#190 r9c N28)
+    for kind in file exec; do k="$kind|$c" && WIN_JUDGED["$k"]=""; done
+    win_helper acl-write "acl"$'\t'"$2"$'\t'"$c"
+}
+
+# ^ invariant win_acl_restore_text FILE [SDDL] sets REPLY = a Command Prompt line an administrator runs to give FILE back its protection; rc 1 = unnamed
+# ^ invariant no SDDL => owner Administrators, icacls /reset to the list of its folder; SDDL => its DACL, owner Administrators (both probed, #190 r9)
+# ^ security a path with " or % or an SDDL outside [A-Za-z0-9:;()-] is refused => the printed line holds no text cmd or PowerShell reads as code
+win_acl_restore_text() {
+    local w q="'" d="${2:-}"
+    win_canon "$1" || return 1
+    w="${REPLY//\//\\}"
+    if [[ $w == *[\"%]* ]]; then REPLY="the path $w cannot be written into a command line"; return 1; fi
+    if [ -z "$d" ]; then
+        REPLY="icacls \"$w\" /setowner *S-1-5-32-544 && icacls \"$w\" /reset"
+        return 0
+    fi
+    d="D:${d#*D:}"
+    if [[ $d == *[!A-Za-z0-9:\;\(\)-]* ]]; then REPLY="the recorded access list cannot be written into a command line"; return 1; fi
+    w="${w//$q/$q$q}"
+    REPLY="powershell -NoProfile -Command \"\$a = Get-Acl -LiteralPath '$w'; \$a.SetSecurityDescriptorSddlForm('O:BA$d'); Set-Acl -LiteralPath '$w' -AclObject \$a\""
 }
 
 # ^ invariant win_git_root PATH sets REPLY = the canonical folder of a Git for Windows, from the folder or a git.exe in cmd, bin or its native half
@@ -360,20 +384,21 @@ WIN_RUN_GRACE=60
 # ^ invariant the status of win_run_as for "it did not run or gave no complete answer", REPLY says why; no script started here ends with it
 WIN_RUN_FAILED=125
 
-# ^ invariant win_run_as SID service|s4u SECONDS SCRIPT ARGS... runs bash SCRIPT ARGS as the account SID, stdout passed on; rc = its status or WIN_RUN_FAILED
+# ^ invariant win_run_as SID service|s4u SECONDS ROOT SCRIPT ARGS... runs bash SCRIPT ARGS as SID, stdout passed on; rc = its status or WIN_RUN_FAILED
 # ^ why a task of its own, not runas; it needs no password and grants no right; bin/gsg-system.ps1 deletes the task and its folder in finally
-# ^ invariant a process without administrator rights cannot start another account => the script runs as the current one, as sys_drop_cmd for non-root
+# ^ invariant no administrator rights => the script runs as the current one; the task runs the worker of ROOT, never of GSG_ROOT (private, #211 F1)
 win_run_as() {
-    local sid="$1" kind="$2" seconds="$3" worker windir tag rc=0 line WIN_MAX_ANSWER="$WIN_RUN_MAX_LINES"
+    local sid="$1" kind="$2" seconds="$3" root="$4" worker windir tag rc=0 line WIN_MAX_ANSWER="$WIN_RUN_MAX_LINES"
     local WIN_HELPER_SECONDS="$(($3 + WIN_RUN_GRACE))"
-    shift 3
+    shift 4
     sys_privileged || rc=$?
     if [ "$rc" -eq 1 ]; then
         (cd / && exec /usr/bin/timeout -k 5 "$seconds" /usr/bin/env -i "${WIN_RUN_ENV[@]}" "$WIN_FLAVOUR" /usr/bin/bash --norc --noprofile "$@") </dev/null 2>/dev/null
         return
     fi
     if [ "$rc" -ne 0 ]; then return "$WIN_RUN_FAILED"; fi
-    if ! worker="$(/usr/bin/cygpath -u -- "$GSG_ROOT/lib/platform/win_task_worker.sh")" || ! windir="$(/usr/bin/cygpath -m -W)" || ! win_self_pid "$$"; then
+    worker="$root/lib/platform/win_task_worker.sh"
+    if ! windir="$(/usr/bin/cygpath -m -W)" || ! win_self_pid "$$"; then
         REPLY="the worker script or this process cannot be named"
         return "$WIN_RUN_FAILED"
     fi

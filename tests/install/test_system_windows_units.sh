@@ -85,6 +85,25 @@ D/none does not exist or cannot be read" "the good tree and the cache"
 an item not named is not judged"
 }
 
+# ^ external Windows maps an inherited CREATOR OWNER entry to the owner the file has when its access list is written (#190 r9, measured)
+test_the_access_list_is_kept_on_a_config_git_rewrote_as_another_owner() {
+    local d="$SANDBOX/m/co"
+    mkdir -p -- "$d" || return 1
+    wsu_ps '$s = New-Object Security.AccessControl.DirectorySecurity
+        $s.SetSecurityDescriptorSddlForm("D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;OICIIO;FA;;;CO)", "Access")
+        [IO.Directory]::SetAccessControl($args[0], $s)' "$(cygpath -w "$d")" || return 1
+    printf 'x\n' | tee "$d/orig" "$d/new" >/dev/null || return 1
+    wsu_icacls "$d/orig" /setowner '*S-1-5-32-544' && wsu_icacls "$d/orig" /reset && wsu_icacls "$d/new" /setowner "$WSU_USERS" && wsu_icacls "$d/new" /reset || return 1
+    wsu 'win_acl_read "$1" && want="$REPLY" || exit 1
+        win_acl_read "$2" && [[ $REPLY == *"(A;ID;FA;;;BU)"* ]] && echo "control: the inherited entry names the owner"
+        if win_acl_keep "$2" "$want"; then echo kept; else echo "$REPLY"; fi
+        win_acl_read "$2" && [ "${REPLY%%G:*}" = O:BA ] && [ "${REPLY#*D:}" = "${want#*D:}" ] && echo "owner Administrators, the access list of the original"' \
+        "$TEST_SANDBOX_MIXED/m/co/orig" "$TEST_SANDBOX_MIXED/m/co/new"
+    assert_eq "$OUT" "control: the inherited entry names the owner
+kept
+owner Administrators, the access list of the original" "the owner goes first, the access list follows it"
+}
+
 test_the_machine_folders_are_made_with_their_final_descriptor_and_a_foreign_one_is_refused() {
     local v="$SANDBOX/m/ProgramData/git-secret-guard"
     wsu 'sys_machine_dirs_check && sys_machine_dirs || exit 1
@@ -166,11 +185,15 @@ test_an_install_an_upgrade_and_an_uninstall_leave_the_foreign_config_bytes_and_a
     wsu "$WSU_LIFE"'GSG_SYSTEM_TEST_FAIL_AT=pre-commit; system_install_run'
     assert_rc 1 "stopped after the first event"
     assert_not_contains "$(<"$cfg")" "event = commit-msg"
+    # ^ hazard a failed step leaves another access list (#190 r9, the account's entry); a read entry stands in, a write entry fails the protection check
+    wsu_icacls "$cfg" /grant '*S-1-5-11:(RX)' || return 1
     wsu "$WSU_LIFE"'system_install_run'
     assert_rc 0 "the next install"
     assert_contains "$ERR" "rolling back the unfinished install of generation $v.1"
     assert_contains "$OUT" "installed generation $v.1"
     assert_contains "$OUT" 'share\bin\git-secret-guard.cmd'
+    wsu "$WSU_LIFE"'win_acl_read "$GIT_CONFIG_SYSTEM" && echo "$REPLY"'
+    assert_eq "$OUT" "$sddl" "the rollback gives back the access list recorded before the install"
     [ -f "$opt/releases/$v.1/libexec/jq.exe" ] && [ -f "$opt/releases/$v.1/share/jq" ] || fail "the generation holds its own jq and wrapper"
     assert_contains "$(<"$opt/releases/$v.1/share/settings")" "TASKKILL_BIN="
     assert_eq "$(git config --file "$cfg" --get-all hook.git-secret-guard.event | tr -d '\r' | paste -sd' ')" "pre-commit commit-msg" "both events"
@@ -200,6 +223,32 @@ no lock"
     wsu "$WSU_LIFE"'win_acl_read "$GIT_CONFIG_SYSTEM" && echo "$REPLY"; [ -e "$SYS_OPT" ] || [ -e "$SYS_VAR" ] || echo gone'
     assert_eq "$OUT" "$sddl
 gone" "the access list, the machine folders"
+}
+
+# ^ invariant a config found writable or not given back names the command restoring its access list (#190 r9; R3 refusal, R2 rollback)
+# ^ hazard a shared sandbox => only its own copy is weakened (#190 r9b B1); a ] in its folder name => a re-expanded path kept the verdict (r9c N28)
+# ^ why sys_target_resolve, not system_install_run; the refusal comes from it, no fixtures and no install (#190 r9c)
+test_a_weakened_system_config_names_the_command_that_gives_its_access_list_back() {
+    local cfg="$SANDBOX/m/we]ak/gitconfig" mixed="$TEST_SANDBOX_MIXED/m/we]ak/gitconfig" w
+    mkdir -p -- "$SANDBOX/m/we]ak" && printf '[core]\n\tautocrlf = true\n' >"$cfg" && w="$(cygpath -w "$cfg")" || return 1
+    wsu_icacls "$cfg" /grant "$WSU_USERS:(M)" || return 1
+    wsu 'export GIT_CONFIG_SYSTEM="$1"; SYS_GIT="$(command -v git)" && sys_target_resolve' "$mixed"
+    wsu_icacls "$cfg" /remove:g "$WSU_USERS" || return 1
+    assert_rc 1 "a writable config"
+    assert_contains "$ERR" "writable by S-1-5-32-545"
+    assert_contains "$ERR" "icacls \"$w\" /setowner *S-1-5-32-544 && icacls \"$w\" /reset"
+    wsu 'SYS_TARGET="$1" SYS_CFG_ACL="O:SYG:SYD:PAI(A;;FA;;;SY)"; win_acl_keep() { REPLY=no; return 1; }; sys_cfg_acl_restore' "$mixed"
+    assert_rc 1 "an access list the helper cannot give back"
+    assert_contains "$ERR" "cannot be given back: no"
+    assert_contains "$ERR" "powershell -NoProfile -Command \"\$a = Get-Acl -LiteralPath '$w'; \$a.SetSecurityDescriptorSddlForm('O:BAD:PAI(A;;FA;;;SY)'); Set-Acl -LiteralPath '$w' -AclObject \$a\""
+    # ^ invariant the start judged the config protected first (cached verdict); a recorded list granting Everyone write is judged again (#190 r9b N21)
+    wsu 'sys_path_protected "$1" file || exit 9; SYS_TARGET="$1" SYS_CFG_ACL="O:BAG:BAD:PAI(A;;FA;;;WD)(A;;FA;;;SY)(A;;FA;;;BA)"; sys_cfg_acl_restore' "$mixed"
+    wsu_icacls "$cfg" /reset || return 1
+    assert_rc 1 "a recorded list the protection check refuses"
+    assert_contains "$ERR" "leaves it unprotected"
+    assert_contains "$ERR" "writable by S-1-1-0"
+    assert_contains "$ERR" "icacls \"$w\" /setowner *S-1-5-32-544 && icacls \"$w\" /reset"
+    assert_not_contains "$ERR" "SetSecurityDescriptorSddlForm"
 }
 
 # ^ invariant the lock names a Windows pid and its creation time; a pid without a process or with another time is stale, a failed helper is a live holder
@@ -248,12 +297,14 @@ end abc 3" "the frame"
 }
 
 # ^ external #190 r8; env.exe started by cmd or Task Scheduler without MSYSTEM => uname MSYS_NT-*, gsg_is_windows false, the check probed setsid
+# ^ hazard a worker below the private state dir (the update child's export) => the account cannot read it, bash ends 126 = 0x7E (#211 F1)
 test_a_start_without_a_git_bash_parent_gets_the_git_for_windows_flavour() {
     local env out
     wsu 'sys_privileged() { return 0; }; win_self_pid() { REPLY=1:2; }
         win_helper() { printf "%s\n" "$2"; WIN_OUT=("exit"$'"'\t'"'0); }
-        win_run_as S-1-5-19 service 5 /x.sh a'
+        win_run_as S-1-5-19 service 5 /c/gen/share /x.sh a'
     assert_contains "$OUT" $'\tMSYSTEM=MINGW64\t' "the task's environment names the Git for Windows flavour"
+    assert_contains "$OUT" $'\t/c/gen/share/lib/platform/win_task_worker.sh\t@OUT@' "the task runs the worker of the generation it was given"
     env="$(cygpath -w /usr/bin/env.exe)" || return 1
     out="$(wsu_ps 'Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; & $args[0] -i /usr/bin/uname -s; & $args[0] -i MSYSTEM=MINGW64 /usr/bin/uname -s' \
         "$env" | tr -d '\r')"
@@ -359,6 +410,37 @@ Row never 1 { $script:n = -1; 3 } { 0x41303 }' "$(cygpath -w "$GSG_PROJECT/bin/g
     assert_eq "${out//$'\r'/}" "slow 34 False
 refused 1 False
 never -1 True" "polls until the wait ended, and whether it took the whole limit of one second"
+}
+
+# ^ invariant a check task with no result says why and gets no exec-block hint; the hint is for a check run blocked (#211 F1)
+test_an_execution_check_that_did_not_run_names_its_reason_and_no_block() {
+    wsu 'GSG_STAGE="$1"; win_run_as() { REPLY="the Windows check helper failed: the task ended with status 126 before it wrote a result"; return "$WIN_RUN_FAILED"; }
+        sys_gen_exec_check 1.0.0.1' "$SANDBOX"
+    assert_rc 1 "a check task with no result"
+    assert_contains "$ERR" "the execution check did not run: the Windows check helper failed: the task ended with status 126"
+    assert_not_contains "$ERR" "AppLocker" "a check that did not run gets no exec-block hint"
+    assert_not_contains "$ERR" "printed nothing"
+}
+
+# ^ invariant the real Get-TaskFault of bin/gsg-system.ps1; no task is made
+# ^ external #211 r2 run 8; an S4U task of another account => RegisterTaskDefinition 0x80070005 for an administrator without its password
+test_a_check_task_failure_names_its_stage_and_cause() {
+    local out
+    out="$(wsu_ps 'param($helper)
+$ast = [Management.Automation.Language.Parser]::ParseFile($helper, [ref]$null, [ref]$null)
+foreach ($n in $ast.EndBlock.Statements) { if ($n.Extent.Text -cmatch "^(\`$(NoBatchRight|S4uRefusedHResult) =|function Get-TaskFault\()") { . ([scriptblock]::Create($n.Extent.Text)) } }
+Get-TaskFault register 0x80070005 s4u
+Get-TaskFault register 0x80070005 service
+Get-TaskFault start 0x80070005 s4u
+Get-TaskFault result 0x80070005 s4u
+Get-TaskFault result 126 service
+Get-TaskFault start 0x80070569 s4u' "$(cygpath -w "$GSG_PROJECT/bin/gsg-system.ps1")")"
+    assert_eq "${out//$'\r'/}" "Windows lets an administrator register a task of another account only with that account's password, and none is asked for (0x80070005)
+Windows refused the task (0x80070005)
+the task could not be started (0x80070005)
+the task did not run (0x80070005)
+the task ended with status 126 before it wrote a result
+the account has no right to log on as a batch job" "each failure names its stage; the S4U refusal names its cause"
 }
 
 run_file_tests

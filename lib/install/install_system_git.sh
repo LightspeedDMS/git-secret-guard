@@ -105,7 +105,14 @@ sys_target_resolve() {
     fi
     if ! sys_path_protected "$dir" dir; then sys_say "the folder of the system config is not protected: $REPLY"; return 1; fi
     if [ -e "$t" ] || [ -L "$t" ]; then
-        if ! sys_path_protected "$t" file; then sys_say "the system config is not protected: $REPLY"; return 1; fi
+        if ! sys_path_protected "$t" file; then
+            sys_say "the system config is not protected: $REPLY"
+            # ^ security refused, never repaired here; a weakening of ours and a foreign one look alike => the person runs the line (#190 r9 R3)
+            if sys_is_windows && win_acl_restore_text "$t"; then
+                sys_say "if it was protected before, an administrator's Command Prompt gives it the owner and access list of its folder back: $REPLY"
+            fi
+            return 1
+        fi
         # ^ invariant a linked target is written, identified and compared by its resolved path, never through the link (review R7)
         t="$REPLY"
     fi

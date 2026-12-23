@@ -76,8 +76,23 @@ under `env -i`. From Git Bash, start it by its absolute path. A `GSG_SYSTEM_TEST
 | updater | the Task Scheduler task `git-secret-guard-system-update`, run by SYSTEM |
 
 The two folders come from Windows' own settings, not from the environment. **The access list of the system config is kept**: after each
-write, install compares it with the one from before and puts it back when Git changed it. An `include.path` in that file must have
-the form `C:/...`.
+write, install compares it with the one from before and puts it back when Git changed it. An install that fails half way gives the config
+back the access list it had before the install began, or says that it could not and prints the command that does. An `include.path` in
+that file must have the form `C:/...`.
+
+### When the system config is not protected
+
+Every `--system` command refuses a system config that another account may change: `the system config is not protected: <path> is writable
+by <SID>`. It never repairs it itself, since it cannot tell a weakening of its own from somebody else's. If the file was protected before,
+an administrator's Command Prompt gives it back the owner Administrators and the access list its folder hands down (as Git's Setup left
+it), and the refusal prints the line with its path:
+
+```bat
+icacls "C:\Program Files\Git\etc\gitconfig" /setowner *S-1-5-32-544 && icacls "C:\Program Files\Git\etc\gitconfig" /reset
+```
+
+`/reset` drops the entries somebody added to the file by hand. A failed install that cannot restore the list prints a PowerShell line
+instead, with the exact list it recorded before the install.
 
 The execution check of a new generation runs as `LOCAL SERVICE`, through a short-lived task. What a failed check says:
 [Hardened machines](system-install.md#hardened-machines).
@@ -124,8 +139,14 @@ The results and exit codes are those of [the account audit](system-install.md#th
 - **Accounts** are the local ones and every account with a profile on the machine, each shown with its SID. An account without a profile is
   `complete`: it has no config of its own. SYSTEM is `privileged, machine baseline only`.
 - **Running as the account.** Each report runs as that account, in a one-time task without a password (S4U) and without
-  elevation. Nothing is asked for, and **no user right is granted**. The task and its folder are removed afterwards.
+  elevation. Nothing is asked for, and **no user right is granted**. The task and its folder are removed afterwards. Only SYSTEM and
+  Administrators can change the task.
 - **An account Windows does not start** is `incomplete`, so the audit ends with exit 2. No result is made up. The reasons:
+  - `Windows lets an administrator register a task of another account only with that account's password, and none is asked for`.
+    **Known limit (#211):** Task Scheduler
+    lets an administrator register such a task for another account only with that account's password
+    ([Security Contexts for Tasks](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)), so
+    today every standard account ends here;
   - `the account has no right to log on as a batch job`. By default only some groups, such as Administrators, have it;
   - the account is disabled, or belongs to a service;
   - `the account ran with full administrator rights`: the built-in Administrator;
@@ -158,6 +179,24 @@ changes no `PATH`, no SmartGit and no GitHub Desktop settings.
 - **Files an elevated process creates** belong to the Administrators group (measured: the default owner of an elevated token).
   The machine folders do not rely on it: they carry an `OWNER RIGHTS` entry with read control only, so another owner could not change the
   access list. Such an owner is accepted only below a folder with this entry.
+- **The system config's access list, owner first.** Git writes `etc/gitconfig` through a lock file and a rename, so the new file belongs to
+  whoever ran git. Run from Git Bash or by the built-in Administrator, that is the account itself, and the file inherits Program Files'
+  `CREATOR OWNER` entry as an entry for that account. Windows maps `CREATOR OWNER` to the owner the file has *when its access list is
+  written*, so `acl-write` (`Invoke-AclWrite`) sets an untrusted owner to Administrators first and writes the list after it. The other
+  order brought the account's entry back and failed the first runner install (#190 r9). It was measured on a file the account made under a
+  folder with Git's `etc` list: account-made fails, then holds; SYSTEM- and Administrators-owned files are unchanged. The unit
+  (`test_the_access_list_is_kept_on_a_config_git_rewrote_as_another_owner`) gives a file the owner Users with `icacls /setowner` plus `/reset`.
+  Only the runner shows it on the real Program Files file, written by an account whose token makes itself the owner. `win_seal` sets owner and list in one call,
+  which maps the entry to the new owner.
+- **The pending record keeps the config's access list.** On Windows it holds `target_acl=<SDDL>` (`sys_cfg_owner_plan`, read back through
+  `sys_pending_load`; letters, digits and `:;()-` only). Each undo step keeps the list it finds, which a failed step may already have changed,
+  so `sys_rollback_pending` ends with `sys_cfg_acl_restore`, after its keys check: a run that keeps its pending record (a failed undo step,
+  keys neither this install's nor the previous ones) writes no list, it only names the PowerShell line (`sys_cfg_acl_restore tell`). A restore
+  is judged again like the start judged the config (`win_acl_keep` drops the verdict `win_protected` cached for that path). A recorded list the
+  check refuses keeps the record, and its line is never printed; the `icacls /setowner` plus `/reset` line is printed instead, as in the
+  protection refusal, which has no record of the list. A failed restore keeps the record and prints `win_acl_restore_text`'s PowerShell
+  line. .NET writes an access list in canonical order (an Everyone entry first, measured), so a hand-written list in another order never
+  reads back as the same key; a recorded list comes from a read-back and is canonical already.
 - **The lock** names `<Windows pid>:<creation time>`. A holder the helper cannot read counts as alive.
 - **Temporary files.** `/tmp` of an elevated Git Bash is the person's own Temp, where that person's other programs can swap a file. The start of
   every privileged command therefore sets `TMPDIR` before the first program that needs one (`win_private_tmp`): to the private state folder,
@@ -181,6 +220,21 @@ changes no `PATH`, no SmartGit and no GitHub Desktop settings.
 - **A one-time task is waited for until it has a result of its own** (`Wait-Run` of `bin/gsg-system.ps1`): neither queued nor running, and
   `LastTaskResult` no longer `0x41303` (not run yet), `0x41301` (running) or `0x41325` (queued). The limit is the request's seconds plus
   `WIN_RUN_GRACE`; a slow start on a busy machine is no failure. A launch failure is a result too and ends the wait at once.
+- **A one-time task runs the worker of a share** (`win_run_as SID KIND SECONDS ROOT ...`): the generation under check, or the live one for
+  the audit, never `GSG_ROOT`. In the update child `GSG_ROOT` is its export below the private state folder, which the account cannot read:
+  bash ended with 126, shown as `0x0000007E` (#211). The task's access list names SYSTEM and Administrators only, no entry for its account.
+  A failure names its stage (`Get-TaskFault`): `Windows refused the task`, `the task could not be started`, or, without a result, the
+  program's exit status for 1 to 255 and the code otherwise. A check that did not run says that reason alone, never the AppLocker hint.
+- **An S4U task of another account is refused at registration** with `0x80070005` when an administrator gives no password: the rule of
+  [Security Contexts for Tasks](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks) and of
+  [MS-TSCH 3.2.5.1.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tsch/d90eccec-83e9-450c-b144-17633c47be9a).
+  Runner run 8 of #211 measured it for both test accounts, the one without the batch right too; an entry of the account on the task
+  (round 1) changed nothing. `Get-TaskFault` names it for the kind `s4u` only. The e2e's `s4u_probe` records each registration variant
+  (flags, access list, user forms, the caller's own S4U, `schtasks /NP`, and the same variants from a SYSTEM task) in `s4u-probe.txt`,
+  each row as its variant ends. `schtasks /NP` may ask for a password, so it runs with stdin closed and is killed after 20 s (`timeout`);
+  a last sweep deletes every `gsg-e2e-s4u-probe-*` task, those of a SYSTEM task stopped at its limit too.
+  Run 9 (`windows-2025`): each registration for the account with the batch right was refused with `0x80070005`, from the administrator and
+  from SYSTEM, and `schtasks` asked for its password. The e2e therefore expects `incomplete` with this reason for both accounts.
 - **Tests:**
   - `tests/install/test_system_windows_units.sh` and `test_system_windows_update.sh`, `tests/inspect/test_system_windows_audit.sh`: Windows only,
     on scratch folders, without a task, an account or a write to a machine folder;

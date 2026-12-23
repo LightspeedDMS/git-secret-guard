@@ -69,7 +69,7 @@ win_audit_launch() {
     cli="$(/usr/bin/cygpath -u -- "$SYS_AUDIT_CLI")" || { REPLY="the command of the generation cannot be named"; return 1; }
     (
         rc=0
-        win_run_as "${SYS_ACCT_UID[i]}" "$kind" "$SYS_AUDIT_SECONDS" "$cli" "${report[@]}" >"$rows" || rc=$?
+        win_run_as "${SYS_ACCT_UID[i]}" "$kind" "$SYS_AUDIT_SECONDS" "${cli%/bin/*}" "$cli" "${report[@]}" >"$rows" || rc=$?
         if [ "$rc" -eq "$WIN_RUN_FAILED" ]; then
             printf '%s; run doctor --account-report as this account\n' "${REPLY#the Windows check helper failed: }" >"$why"
         fi

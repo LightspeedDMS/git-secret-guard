@@ -92,7 +92,8 @@ hook: commits made with it are not scanned.
 - **An execution check that fails for another reason.** The refusal shows the check's own first lines (at most three, each cut at 200
   characters, a TAB as a space, other control characters as `?`), for example an error of bash itself. The cause of a blocked program (noexec, SELinux, an
   application allowlist, AppLocker on Windows) is named only when a program of the check (a scanner, jq, timeout, setsid or
-  taskkill) did not start or the check printed nothing.
+  taskkill) did not start or the check printed nothing. On Windows a check task that gave no result at all says the reason Windows
+  gave (`the execution check did not run: ...`) and names no blocked program.
 - **SELinux.** Each generation is relabelled with `restorecon -R -F` after it is renamed into place, and the execution check as `nobody`
   is the proof that an ordinary account can run it. Commits by a confined `user_u` account were tested
   ([platform-testing.md](platform-testing.md#system-install-rocky-vm)).
@@ -514,7 +515,9 @@ phases), and every later lifecycle run reads it under the lock:
 - **An unfinished install is rolled back** (`rolling back the unfinished install of generation <id>`): the keys this run wrote are
   removed (an upgrade's command switched back), a system config it created is deleted while empty, and the new generation is removed.
   Each undo runs only while the live values are still the ones the run left; otherwise `kept the pending record: ...` and exit 1,
-  changing nothing more. `install --system` then installs again; `uninstall --system` goes on to remove.
+  changing nothing more. `install --system` then installs again; `uninstall --system` goes on to remove. On Windows the config also gets
+  back the access list recorded before the install, or the run keeps the pending record and prints the command that restores it
+  ([system-install-windows.md](system-install-windows.md#when-the-system-config-is-not-protected)).
 - **An install killed after its machine state was written** is finished, not undone: `finishing the install of generation <id> (its
   state was written); nothing to roll back`.
 - **An unfinished uninstall is finished** by `uninstall --system` (`finishing the pending uninstall`); `install --system` refuses until

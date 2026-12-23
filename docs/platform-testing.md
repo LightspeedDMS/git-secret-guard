@@ -495,17 +495,19 @@ and not part of `tests.yml`. It runs only by `workflow_dispatch`.
   - **Two standard accounts**, one with the batch logon right given by the test, one without.
   - **The run:** refusals (a source a person owns, a foreign task of our name, whose refusal must name the commands to look at it and delete
     it, a changed `SYSTEMROOT`), `install --system --auto-update`, clean and blocked commits of both accounts and their attempts to write machine
-    files, `status --system`, `doctor --system --with-repos` with the profile loaded, then unloaded, and with the logon denied, an audit stopped
-    by TERM during its check task (started by its MSYS path with spaces; no task, folder or process of the account may be left), a release
-    installed through the task, an uninstall blocked by an open file and its retry, and an install where Git has no system config.
+    files, an S4U registration probe (#211: each variant as administrator and from a SYSTEM task, one line each in `s4u-probe.txt`, one
+    PASS line), `status --system`, `doctor --system --with-repos` with the profile loaded, then unloaded (exit 2; both accounts must be
+    `incomplete` with the reason of the [known limit](system-install-windows.md#the-account-audit-doctor---system), with the batch right too, and
+    no other row), `doctor --account-report` run as each of the two accounts, an audit stopped by TERM during its check task (started by its
+    MSYS path with spaces; no task, folder or process of the account may be left), a release installed through the task, an uninstall blocked by an open file and its retry, and an install where Git has no system config.
   - **Compared before and after:** user rights, tasks outside `\Microsoft\`, group members, the machine `Path`, the bytes and access list of the
     system config, and each account's `.gitconfig` and git-secret-guard state across the update and the uninstall.
 
   A failed precondition is a `FAIL` and ends the run; every check prints `PASS` or `FAIL` with the measured value, and a `FAIL` the wanted one
   too. The teardown is checked as well (each step, then no folder, task, account, CA or private temporary folder left) before the verdict.
   Read `launcher.log` (every PASS and FAIL line), `summary.txt`, `facts.txt`, `update.log`, the task as XML (`task-installed.xml`, `task-updated.xml`), the access lists (`acl-*.txt`),
-  `gitconfig.before`, `.installed`, `.updated`, `.uninstalled` and `.after`, and each step's output in the `windows-system` artifact. Pinned by
-  `test_the_windows_system_job_runs_the_e2e_and_uploads_its_logs`.
+  `gitconfig.before`, `.installed`, `.updated`, `.uninstalled` and `.after`, `s4u-probe.txt`, and each step's output in the `windows-system`
+  artifact. Pinned by `test_the_windows_system_job_runs_the_e2e_and_uploads_its_logs`.
 
 ### What had to change for the runner (and what did not)
 

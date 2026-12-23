@@ -277,8 +277,9 @@ function Invoke-AclWrite($Request) {
         $path = $r[2].Replace('/', '\')
         $want = New-Object Security.AccessControl.RawSecurityDescriptor($r[1])
         $key = Get-AclKey $want
-        if ((Get-AclKey (Get-Raw $path)) -ne $key) { Set-Descriptor $path $r[1] 'Access' }
+        # ^ order owner before the access list; Windows maps an inherited CREATOR OWNER entry to the owner at write time => the account came back (#190 r9)
         if (-not $Trusted.ContainsKey((Get-Raw $path).Owner.Value)) { Set-Descriptor $path 'O:BA' 'Owner' }
+        if ((Get-AclKey (Get-Raw $path)) -ne $key) { Set-Descriptor $path $r[1] 'Access' }
         $now = Get-Raw $path
         if ((Get-AclKey $now) -ne $key) { throw "the access list of $(Show $path) cannot be kept" }
         if (-not $Trusted.ContainsKey($now.Owner.Value)) { throw "the owner of $(Show $path) cannot be kept" }
@@ -370,6 +371,8 @@ $RegisterFlags = 0x12
 $ActiveStates = @(2, 4)
 # ^ external ERROR_LOGON_TYPE_NOT_GRANTED as an HRESULT; the account has no batch logon right
 $NoBatchRight = 0x80070569
+# ^ external E_ACCESSDENIED of RegisterTaskDefinition; an administrator registers an S4U task of another account only with its password (MS-TSCH 3.2.5.1.1)
+$S4uRefusedHResult = 0x80070005
 
 # ^ security a task action expands %NAME% and $(Arg0), a quote ends the argument => a word holding one is refused, never escaped
 function Join-Arguments([string[]]$Words) {
@@ -445,8 +448,16 @@ function Read-Frame([string]$File, [string]$Sid, [string]$Nonce, [int]$MaxBytes)
     Say 'exit' $status
 }
 
-function Get-TaskFault([int]$Code) {
+# ^ invariant Stage = register, start or result; the first two are HRESULTs of Task Scheduler, a result of 1 to 255 is the exit status of the program (#211)
+# ^ invariant Kind = s4u or service; only an S4U registration names the password rule
+function Get-TaskFault([string]$Stage, [int]$Code, [string]$Kind) {
     if ($Code -eq $NoBatchRight) { return 'the account has no right to log on as a batch job' }
+    if ($Stage -ceq 'register' -and $Kind -ceq 's4u' -and $Code -eq $S4uRefusedHResult) {
+        return "Windows lets an administrator register a task of another account only with that account's password, and none is asked for (0x{0:X8})" -f $Code
+    }
+    if ($Stage -ceq 'register') { return 'Windows refused the task (0x{0:X8})' -f $Code }
+    if ($Stage -ceq 'start') { return 'the task could not be started (0x{0:X8})' -f $Code }
+    if ($Code -ge 1 -and $Code -le 255) { return "the task ended with status $Code before it wrote a result" }
     return 'the task did not run (0x{0:X8})' -f $Code
 }
 
@@ -460,7 +471,7 @@ function Wait-Run($Task, [int]$Seconds) {
 }
 
 # ^ invariant request run SID KIND SECONDS MAXBYTES VAR TAG PROGRAM WORDS...; @OUT@ and @NONCE@ among the words become the result file and the nonce
-# ^ security no right is granted and no password asked; the task has no trigger, runs with least privilege and only SYSTEM and Administrators may touch it
+# ^ security no right is granted and no password asked; no trigger, least privilege; only SYSTEM and Administrators may touch it
 function Invoke-RunAs($Request) {
     if ($Request.Count -ne 1 -or $Request[0].Length -lt 9) { throw 'the run request is not complete' }
     $r = $Request[0]
@@ -496,16 +507,16 @@ function Invoke-RunAs($Request) {
         $act.Arguments = $line
         $act.WorkingDirectory = [Environment]::SystemDirectory
         try { $task = $root.RegisterTaskDefinition($name, $def, $RegisterFlags, $sid, $null, $LogonTypes[$r[2]], 'O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)') } catch {
-            throw (Get-TaskFault $_.Exception.GetBaseException().HResult)
+            throw (Get-TaskFault 'register' $_.Exception.GetBaseException().HResult $r[2])
         }
         $xml = [xml]$task.Xml
         $who = Get-PrincipalSid ([string]$xml.Task.Principals.Principal.UserId)
         if ($who -ne $sid -or [string]$xml.Task.Actions.Exec.Command -cne $program -or [string]$xml.Task.Actions.Exec.Arguments -cne $line) {
             throw 'Windows did not keep the task as it was given'
         }
-        try { [void]$task.Run($null) } catch { throw (Get-TaskFault $_.Exception.GetBaseException().HResult) }
+        try { [void]$task.Run($null) } catch { throw (Get-TaskFault 'start' $_.Exception.GetBaseException().HResult $r[2]) }
         Wait-Run $task ($seconds + $RunGraceSeconds)
-        if (-not [IO.File]::Exists("$folder\out")) { throw (Get-TaskFault $root.GetTask($name).LastTaskResult) }
+        if (-not [IO.File]::Exists("$folder\out")) { throw (Get-TaskFault 'result' $root.GetTask($name).LastTaskResult $r[2]) }
         Read-Frame "$folder\out" $sid $nonce ([int]$r[4])
     } finally { Remove-Run $root $name $folder }
 }

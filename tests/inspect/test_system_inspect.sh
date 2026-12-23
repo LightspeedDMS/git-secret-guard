@@ -149,7 +149,7 @@ sys_view_coexist() {
     assert_contains "$OUT" "then check with $SYS_OPT/releases/$id/share/bin/git-secret-guard status" "D4: the note names the generation CLI"
 }
 
-# ^ invariant sys_audit_fixture_accounts ID DIR; alice = repo + worktree overrides; bob = include clears events; carol = per-user copy; dave = relative home
+# ^ invariant sys_audit_fixture_accounts ID DIR; alice = repo, wt overrides, skip list; bob = include clears events; carol = own copy; dave = relative home
 sys_audit_fixture_accounts() {
     local a="$2" share="$SYS_OPT/releases/$1/share" cmd
     mkdir -p -- "$a/alice" "$a/bob" "$a/carol/.local/share" && cp -a -- "$share" "$a/carol/.local/share/git-secret-guard" || return 1
@@ -158,6 +158,8 @@ sys_audit_fixture_accounts() {
     gitx init -q "$a/alice/proj" && gitx -C "$a/alice/proj" worktree add -q --orphan "$a/alice/wt" && gitx -C "$a/alice/proj" config extensions.worktreeConfig true &&
         gitx -C "$a/alice/proj" config hook.git-secret-guard.command "gsg-audit-mark-cmd" && gitx -C "$a/alice/proj" config remote.origin.url "https://gsg-audit-mark.example/r" &&
         gitx -C "$a/alice/wt" config --worktree hook.commit-msg.enabled false || return 1
+    # ^ security alice's skip list names her repository; the audit applies no skip => an account cannot hide a repository from root (#215)
+    mkdir -p -- "$a/alice/.config/git-secret-guard" && printf '%s\n' "$a/alice/proj" >"$a/alice/.config/git-secret-guard/doctor-skip" || return 1
     printf '[hook "git-secret-guard"]\n\tevent =\n\tevent = pre-commit\n' >"$a/bob/inc.gitconfig" && gitx config --file "$a/bob/.gitconfig" include.path "$a/bob/inc.gitconfig" || return 1
     # shellcheck disable=SC2016 # expanded by the child bash
     sys_inspect_bash 'hook_command_text "$1" "$(share_recorded_bash "$1")"' "$a/carol/.local/share/git-secret-guard"

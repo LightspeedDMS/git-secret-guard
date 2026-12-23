@@ -39,12 +39,13 @@ install_reenable() {
 }
 
 # ^ invariant sets REEN_BUDGET = GSG_REEN_SECONDS, or <n> from GSG_TEST_REENABLE_SECONDS (tests only, announced); a bad value is refused, never guessed
+# ^ why below 1800, not up to 999999; the update stops its install child after 1800 s, the pass must end before it (#207)
 reen_budget() {
     local n="${GSG_TEST_REENABLE_SECONDS:-}"
     REEN_BUDGET="$GSG_REEN_SECONDS"
     if [ -z "$n" ]; then return 0; fi
-    if [[ ! $n =~ ^[1-9][0-9]{0,5}$ ]]; then
-        printf '%s: GSG_TEST_REENABLE_SECONDS must be a whole number from 1 to 999999; the limit stays %s s\n' "$GSG_NAME" "$GSG_REEN_SECONDS" >&2
+    if [[ ! $n =~ ^[1-9][0-9]{0,3}$ ]] || [ "$n" -ge 1800 ]; then
+        printf '%s: GSG_TEST_REENABLE_SECONDS must be a whole number from 1 to 1799; the limit stays %s s\n' "$GSG_NAME" "$GSG_REEN_SECONDS" >&2
         return 0
     fi
     printf '%s: TEST OVERRIDE active (GSG_TEST_REENABLE_SECONDS=[%s]); the re-enable pass stops after that many seconds\n' "$GSG_NAME" "$n" >&2
@@ -58,9 +59,10 @@ reen_pass() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     reen_budget
-    # ^ invariant one deadline for discovery and the repository loop; each git call keeps its own DOCTOR_TIMEOUT_SECONDS on top
+    # ^ invariant one deadline for the whole pass; each git call keeps its own DOCTOR_TIMEOUT_SECONDS on top
+    # ^ why the finds get half, not all of it; a find cut at the deadline left no time to check what it printed (#215)
     # shellcheck disable=SC2034 # read by lib/inspect/doctor_repos.sh
-    DR_DEADLINE=$((SECONDS + REEN_BUDGET)) DR_SKIP_ON=1
+    DR_DEADLINE=$((SECONDS + REEN_BUDGET)) DR_FIND_DEADLINE=$((SECONDS + (REEN_BUDGET + 1) / 2)) DR_SKIP_ON=1
     REEN_DID="re-enabled by the $(<"$GSG_ROOT/VERSION") install:" || REEN_DID="re-enabled by this install:"
     REEN_NOT="not $REEN_DID"
     reen_llm
@@ -346,7 +348,7 @@ reen_classify_recorded() {
 }
 
 reen_recorded() {
-    local key path tree
+    local key path tree i
     for key in "${DR_KEYS[@]}"; do
         reen_known_add "${DR_FIRST[$key]}"
         if [[ -n ${DR_MAIN[$key]:-} ]]; then reen_known_add "${DR_MAIN[$key]}"; fi
@@ -360,7 +362,12 @@ reen_recorded() {
         return 0
     fi
     doctor_rec_recorded
-    for path in "${DR_REC_REPOS[@]}"; do
+    for i in "${!DR_REC_REPOS[@]}"; do
+        if [ "$SECONDS" -ge "$DR_DEADLINE" ]; then
+            reen_warn "$((${#DR_REC_REPOS[@]} - i)) of the ${#DR_REC_REPOS[@]} repositories of doctor's findings record were not checked: the pass stops after $REEN_BUDGET s"
+            return 0
+        fi
+        path="${DR_REC_REPOS[i]}"
         reen_classify_recorded "$path"
         if [[ -z ${DR_REC_TREES[$path]:-} ]]; then continue; fi
         split_lines "${DR_REC_TREES[$path]}"
@@ -418,6 +425,8 @@ reen_skip_line() {
 # ^ invariant a deadline reached = one WARNING with the count left; the record and the later install steps still run (#207)
 reen_repos() {
     local dir i
+    # ^ order the skips are read before stderr goes to a file; a test override's announcement is never taken for a reason
+    doctor_skip_read
     if ! doctor_resolve_roots 2>"$DR_WORK/roots.err"; then
         first_message "$DR_WORK/roots.err"
         reen_warn "the repositories under your home were not searched: ${REPLY#"$GSG_NAME: "}"

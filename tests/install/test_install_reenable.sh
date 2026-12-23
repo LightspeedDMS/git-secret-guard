@@ -3,6 +3,8 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lib.sh"
 # shellcheck source=tests/support/lifecycle.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../support/lifecycle.sh"
+# shellcheck source=tests/support/doctor.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../support/doctor.sh"
 
 # ^ coupled lib/install/install_reenable.sh:GSG_REEN_KEYS_RE; git prints each key in this canonical form
 REEN_KEYS=(hook.git-secret-guard.enabled hook.pre-commit.enabled hook.commit-msg.enabled gsg.llmscan)
@@ -161,6 +163,158 @@ test_a_search_that_runs_out_of_time_is_a_warning_and_install_still_finishes() {
     assert_contains "$(cat -- "$LC_STATE/reenabled")" "the search ran out of the pass's 3 s" "the record was written after the stop"
     if [ "$took" -ge 60 ]; then fail "install took $took s; the hung search was not stopped at its limit"; fi
     assert_eq "$(gitx -C "$repo" config --local hook.git-secret-guard.enabled)" false "a repository the search never reached is left as it was"
+}
+
+# ^ invariant reen_three_off makes three repositories below HOME with the hook switched off; REEN_THREE = their folders
+reen_three_off() {
+    local f
+    REEN_THREE=("$LC_HOME/work/a" "$LC_HOME/work/b" "$LC_HOME/proj/c")
+    for f in "${REEN_THREE[@]}"; do
+        reen_repo "$f" && gitx -C "$f" config hook.git-secret-guard.enabled false || return 1
+    done
+}
+
+# ^ invariant prints how many of REEN_THREE have no hook.git-secret-guard.enabled left in their local config
+reen_three_on() {
+    local f n=0
+    for f in "${REEN_THREE[@]}"; do
+        if ! gitx -C "$f" config --local --get hook.git-secret-guard.enabled >/dev/null; then n=$((n + 1)); fi
+    done
+    printf '%s' "$n"
+}
+
+# ^ invariant install with --configure-smartgit and no SmartGit => its refusal shows the SmartGit step ran after the re-enable pass
+reen_install_cut() {
+    local start
+    set_env GSG_TEST_REENABLE_SECONDS="$1"
+    start=$SECONDS
+    gsg install --configure-smartgit
+    REEN_TOOK=$((SECONDS - start))
+    find_standin_off
+}
+
+reen_assert_cut() {
+    assert_rc 1 "the refusal of --configure-smartgit, the step after the pass"
+    assert_contains "$ERR" "--configure-smartgit: no SmartGit installation or settings directory was found" "the steps after the re-enable pass ran"
+    if [ "$REEN_TOOK" -ge 60 ]; then fail "install took $REEN_TOOK s; the hung search was not stopped at its limit"; fi
+    assert_contains "$OUT" "ran out of" "one WARNING names the limit"
+    assert_not_contains "$OUT" "git cannot open it" "no cut entry was taken for a repository"
+}
+
+# ^ invariant a discovery find cut by the deadline after printing every repository => each one is still re-enabled (#215)
+test_a_search_cut_by_the_limit_still_re_enables_every_repository_it_printed() {
+    fresh_install || return 1
+    reen_three_off && find_standin hang 1 || return 1
+    reen_install_cut 6
+    reen_assert_cut
+    assert_eq "$(reen_three_on)" 3 "every repository the cut search printed is re-enabled"
+}
+
+# ^ invariant find #1 stops at an unreadable folder (the #207 path), find #2 is cut => the repositories of find #1 are still re-enabled (#215)
+test_a_second_search_cut_by_the_limit_still_re_enables_what_the_first_found() {
+    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then skip_test "a mode-000 folder is still readable on Windows"; fi
+    fresh_install || return 1
+    reen_three_off && mkdir -p -- "$LC_HOME/locked/inner" && chmod 000 "$LC_HOME/locked" || return 1
+    find_standin hang 2 || return 1
+    reen_install_cut 6
+    chmod 755 "$LC_HOME/locked"
+    reen_assert_cut
+    assert_eq "$(reen_three_on)" 3 "every repository find #1 printed is re-enabled"
+}
+
+# ^ invariant an entry the deadline cut in the middle (no NUL after it) is dropped; a complete last entry is kept
+test_an_entry_cut_in_the_middle_is_dropped_and_the_complete_ones_are_kept() {
+    fresh_install || return 1
+    reen_three_off && find_standin hang 1 "$LC_HOME/work/cu" || return 1
+    reen_install_cut 6
+    reen_assert_cut
+    assert_eq "$(reen_three_on)" 3 "every complete entry is re-enabled"
+    assert_not_contains "$OUT" "$LC_HOME/work/cu" "the cut entry is never named"
+}
+
+# ^ invariant a skipped mount find cannot stat (left dead) is no failed search; the repositories beside it are re-enabled (#215)
+test_a_dead_skipped_mount_does_not_stop_the_search() {
+    local home f
+    if [ "$TEST_IS_WINDOWS" -eq 1 ] || [ "$(uname -s)" != Linux ]; then skip_test "mounts are read from mountinfo on Linux only"; fi
+    fresh_install || return 1
+    home="$(realpath -- "$LC_HOME")" || return 1
+    reen_three_off && mkdir -p -- "$LC_HOME/drives" || return 1
+    {
+        printf '22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n'
+        printf '40 22 0:40 / %s rw,nosuid shared:40 - fuse.xrdp-chansrv xrdp rw\n' "$home/drives"
+    } >"$SANDBOX/mountinfo" || return 1
+    set_env GSG_TEST_MOUNTINFO="$SANDBOX/mountinfo"
+    find_standin dead "$home/drives" || return 1
+    gsg install
+    find_standin_off
+    assert_rc 0 "install succeeds"
+    assert_eq "$(reen_three_on)" 3 "the repositories beside the dead mount are re-enabled"
+    assert_contains "$OUT" "$home/drives is a fuse.xrdp-chansrv mount (network or FUSE)" "the mount is named"
+    assert_not_contains "$OUT" "not every repository under your home was checked" "a dead skipped mount is no failed search"
+    for f in "${REEN_THREE[@]}"; do assert_contains "$OUT" "for $f" "re-enabled: $f"; done
+}
+
+# ^ invariant a repository doctor recorded, on a mount skipped later, is never opened by install (doctor_skip_covers before any stat)
+test_a_recorded_repository_on_a_skipped_mount_is_left_alone() {
+    local home rec
+    if [ "$TEST_IS_WINDOWS" -eq 1 ] || [ "$(uname -s)" != Linux ]; then skip_test "mounts are read from mountinfo on Linux only"; fi
+    fresh_install || return 1
+    home="$(realpath -- "$LC_HOME")" || return 1
+    rec="$LC_HOME/drives/c/rec"
+    reen_repo "$rec" && gitx -C "$rec" config hook.git-secret-guard.enabled false || return 1
+    gsg doctor
+    assert_rc 1 "doctor records the switched-off repository"
+    {
+        printf '22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n'
+        printf '40 22 0:40 / %s rw,nosuid shared:40 - fuse.xrdp-chansrv xrdp rw\n' "$home/drives"
+    } >"$SANDBOX/mountinfo" || return 1
+    set_env GSG_TEST_MOUNTINFO="$SANDBOX/mountinfo"
+    gsg install
+    assert_rc 0 "install succeeds"
+    assert_eq "$(gitx -C "$rec" config --local hook.git-secret-guard.enabled)" false "the recorded repository on the mount is left as it was"
+    assert_not_contains "$OUT" "for $rec" "it is never named as re-enabled"
+}
+
+# ^ invariant a search failing for its own reason names it; a test override's announcement on stderr is never taken for the reason (#215)
+test_a_failed_search_names_its_own_reason_not_a_test_announcement() {
+    local home
+    if [ "$TEST_IS_WINDOWS" -eq 1 ] || [ "$(uname -s)" != Linux ]; then skip_test "mounts are read from mountinfo on Linux only"; fi
+    fresh_install || return 1
+    home="$(realpath -- "$LC_HOME")" || return 1
+    mkdir -p -- "$LC_HOME/other" || return 1
+    printf '22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n' >"$SANDBOX/mountinfo" || return 1
+    set_env GSG_TEST_MOUNTINFO="$SANDBOX/mountinfo"
+    find_standin dead "$home/other" || return 1
+    gsg install
+    find_standin_off
+    assert_rc 0 "install succeeds"
+    assert_contains "$OUT" "not every repository under your home was checked: could not read everything under $home" "the reason is the search's own"
+    assert_not_contains "$OUT" "TEST OVERRIDE" "the announcement is no reason"
+}
+
+# ^ invariant the deadline also stops the repositories of doctor's findings record; none is opened past it, one WARNING counts them (#215)
+test_recorded_repositories_stop_at_the_limit_too() {
+    if [ "$TEST_IS_WINDOWS" -eq 1 ]; then skip_test "a find deaf to SIGTERM needs POSIX signals"; fi
+    fresh_install || return 1
+    reen_three_off || return 1
+    gsg doctor
+    assert_rc 1 "doctor records the three switched-off repositories"
+    find_standin stuck 1 || return 1
+    reen_install_cut 2
+    assert_rc 1 "the refusal of --configure-smartgit, the step after the pass"
+    if [ "$REEN_TOOK" -ge 60 ]; then fail "install took $REEN_TOOK s; the stuck search was not killed"; fi
+    assert_contains "$OUT" "repositories of doctor's findings record were not checked: the pass stops after 2 s" "one WARNING counts the recorded ones left"
+    assert_eq "$(reen_three_on)" 0 "no recorded repository is touched past the deadline"
+}
+
+# ^ invariant the test limit stays below the 1800 s the update gives its install child; 1800 is refused, the 600 s limit kept
+test_a_test_limit_of_1800_seconds_is_refused() {
+    fresh_install || return 1
+    set_env GSG_TEST_REENABLE_SECONDS=1800
+    gsg install
+    assert_rc 0 "install succeeds"
+    assert_contains "$ERR" "GSG_TEST_REENABLE_SECONDS must be a whole number from 1 to 1799; the limit stays 600 s" "refused, never guessed"
+    assert_not_contains "$ERR" "TEST OVERRIDE active (GSG_TEST_REENABLE_SECONDS" "not applied"
 }
 
 # ^ invariant a repository on a FUSE mount below HOME is not opened, one WARNING names the mount; a folder of the skip list is skipped silently

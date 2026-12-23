@@ -164,7 +164,8 @@ commands:
   doctor [--roots DIR...]
         Coverage report: the machine (install, hook config, tools, core.hooksPath, old git)
         and every repository under the roots (default: your home directory, on macOS without ~/Library;
-        at most 31 levels deep, node_modules and hidden directories below a root skipped).
+        at most 31 levels deep, node_modules and hidden directories below a root skipped; on Linux also network
+        and FUSE mounts, and the folders listed in ~/.config/git-secret-guard/doctor-skip).
         Lists only the repositories with findings. Exit 0 = no PROBLEM, 1 = a PROBLEM, 2 = doctor error
         (a CLI startup failure exits 1 with no report).
         Changes nothing except its findings record (plus its lock and the state dir if missing),
@@ -189,6 +190,7 @@ commands:
   doctor --recheck
         Re-check only what the findings record holds (the machine and each recorded repository), no search.
         Prints what is still a PROBLEM, drops what was fixed or no longer exists (said on stderr), rewrites the record.
+        A recorded repository in a folder doctor skips under your home is kept, not checked (said on stderr).
         No record or an empty one: prints nothing, exit 0. Exit 0 = nothing remains, 1 = a PROBLEM remains,
         2 = could not run (also an invalid record: run doctor to replace it). Takes no --roots.
   update

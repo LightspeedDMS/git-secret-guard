@@ -383,6 +383,8 @@ doctor_rec_precompute_gone() {
         if [[ $line != repo$'\t'* ]]; then continue; fi
         rest="${line#*$'\t'}"
         path="${rest%%$'\t'*}"
+        # ^ invariant a path in a folder this run skips is never gone; a dead mount fails every stat, its record is held as it is (#215)
+        if doctor_skip_covers "$path"; then continue; fi
         for root in "${DR_REC_REPLACE_ROOTS[@]}"; do
             if { [ "$path" = "$root" ] || [[ $path == "${root%/}"/* ]]; } && doctor_rec_proven_gone "$path"; then DR_REC_GONE[$path]=1; fi
         done
@@ -485,10 +487,12 @@ doctor_rec_state() {
     return 2
 }
 
-# ^ invariant keeps the recorded lines of repository $1 (or worktree $2 only) unchanged; queued for the new record, listed open, counted as PROBLEMs
-# ^ order doctor_rec_print_machine ran before the repository phase; the queued kept lines are not printed twice
-doctor_rec_keep() {
-    local path="$1" tree="${2:-}" line rest p t label
+DR_REC_HOLD=()
+
+# ^ invariant queues the recorded lines of repository $1 (or worktree $2 only) unchanged for the new record; DR_REC_HOLD = those lines
+doctor_rec_hold() {
+    local path="$1" tree="${2:-}" line rest p t
+    DR_REC_HOLD=()
     for line in "${DR_REC_OLD[@]}"; do
         if [[ $line != repo$'\t'* ]]; then continue; fi
         rest="${line#*$'\t'}"
@@ -498,11 +502,25 @@ doctor_rec_keep() {
         if [ "$p" != "$path" ]; then continue; fi
         if [ -n "$tree" ] && [ "$t" != "$tree" ]; then continue; fi
         DR_REC_NEW+=("$line")
-        DR_REC_KEPT+=("$line")
-        DR_PROBLEMS=$((DR_PROBLEMS + 1))
+        DR_REC_HOLD+=("$line")
     done
-    label="${tree:-$path}"
+}
+
+# ^ invariant keeps the recorded lines of repository $1 (or worktree $2 only) unchanged; queued for the new record, listed open, counted as PROBLEMs
+# ^ order doctor_rec_print_machine ran before the repository phase; the queued kept lines are not printed twice
+doctor_rec_keep() {
+    local label="${2:-$1}"
+    doctor_rec_hold "$1" "${2:-}"
+    DR_REC_KEPT+=("${DR_REC_HOLD[@]}")
+    DR_PROBLEMS=$((DR_PROBLEMS + ${#DR_REC_HOLD[@]}))
     printf '%s: %s cannot be reached; kept in the findings record\n' "$GSG_NAME" "${label//[[:cntrl:]]/?}" >&2
+}
+
+# ^ invariant a recorded path in a folder doctor skips is held unchanged, never opened nor counted; doctor says nothing of it either (#215)
+doctor_rec_skipped() {
+    local label="${2:-$1}"
+    doctor_rec_hold "$1" "${2:-}"
+    printf '%s: %s is skipped; kept in the findings record, not checked\n' "$GSG_NAME" "${label//[[:cntrl:]]/?}" >&2
 }
 
 # ^ invariant prints the kept lines in the shape of the repository phase, under the shared 'repos with findings:' header
@@ -540,14 +558,21 @@ doctor_rec_print_machine() {
 
 # ^ invariant no discovery; only recorded repositories and worktrees are looked at, each with the full per-repository checks
 # ^ invariant every recorded repository is replaced in the record, also a gone one; no count or total-time limit, git calls keep DOCTOR_TIMEOUT_SECONDS
+# ^ invariant the skips are those a default doctor run applies (its roots, its list, its mounts); a skipped path is held, see doctor_rec_skipped
 doctor_recheck_repos() {
     local path tree rc
     local -a trees=()
     doctor_bound_git "" || return 1
     doctor_discover_reset
+    DR_SKIP_ON=1
+    if doctor_resolve_roots 2>/dev/null; then doctor_skip_hits; fi
     doctor_rec_recorded
     for path in "${DR_REC_REPOS[@]}"; do
         DR_REC_REPLACE_REPOS[$path]=1
+        if doctor_skip_covers "$path"; then
+            doctor_rec_skipped "$path"
+            continue
+        fi
         rc=0
         doctor_rec_state "$path" || rc=$?
         if [ "$rc" -eq 1 ]; then
@@ -564,6 +589,10 @@ doctor_recheck_repos() {
         split_lines "${DR_REC_TREES[$path]}"
         trees=("${SPLIT_LINES[@]}")
         for tree in "${trees[@]}"; do
+            if doctor_skip_covers "$tree"; then
+                doctor_rec_skipped "$path" "$tree"
+                continue
+            fi
             rc=0
             doctor_rec_state "$tree" || rc=$?
             case "$rc" in

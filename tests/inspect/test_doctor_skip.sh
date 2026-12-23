@@ -69,6 +69,7 @@ test_a_mount_name_with_a_space_and_glob_characters_skips_only_itself() {
     assert_contains "$OUT" "summary: 1 repos, 1 covered" "the sibling the pattern would match is still searched"
 }
 
+# ^ why an old git on PATH, not only the host's own; doctor warns about it on every host, a check for any WARNING would fail (#214)
 test_the_skip_list_skips_its_folders_with_an_info_line_and_a_listed_mount_gives_no_warning() {
     linux_only
     dr_begin && dr_repo near && dr_repo old/r && dr_repo drives/x && dr_disable old/r && dr_disable drives/x || return 1
@@ -76,11 +77,15 @@ test_the_skip_list_skips_its_folders_with_an_info_line_and_a_listed_mount_gives_
     mount_add cifs "$DR_REAL/drives" || return 1
     mkdir -p -- "${LC_HOME}/.config/git-secret-guard" || return 1
     printf '# folders doctor and install leave alone\n\n%s/old/\n  %s/drives\r\n' "$DR_REAL" "$DR_REAL" >"$(skip_file)" || return 1
+    mkdir -p -- "$SANDBOX/oldgit" || return 1
+    printf '#!/bin/sh\necho "git version 2.47.3"\n' >"$SANDBOX/oldgit/git" && chmod 755 "$SANDBOX/oldgit/git" || return 1
+    set_env PATH="$SANDBOX/pathbin:$TEST_BASE_PATH:$SANDBOX/oldgit"
     doctor
     assert_rc 0 "neither disabled repository was opened"
     assert_contains "$OUT" "info     $DR_REAL/old is skipped: it is listed in $(skip_file)" "a listed folder, with a trailing slash"
     assert_contains "$OUT" "info     $DR_REAL/drives is skipped: it is listed in $(skip_file)" "a listed mount, with CRLF and leading spaces"
-    assert_not_contains "$OUT" "WARNING" "a mount the user listed is no warning"
+    assert_contains "$OUT" "  WARNING  git: $SANDBOX/oldgit/git is git 2.47.3" "the old git is a warning of its own"
+    assert_not_contains "$OUT" "WARNING  $DR_REAL/" "a mount the user listed is no warning"
     assert_contains "$OUT" "summary: 1 repos, 1 covered" "the rest was searched"
 }
 

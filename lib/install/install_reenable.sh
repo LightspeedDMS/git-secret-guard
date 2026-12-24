@@ -61,8 +61,9 @@ reen_pass() {
     reen_budget
     # ^ invariant one deadline for the whole pass; each git call keeps its own DOCTOR_TIMEOUT_SECONDS on top
     # ^ why the finds get half, not all of it; a find cut at the deadline left no time to check what it printed (#215)
+    # ^ invariant DR_SKIP_ON=2 => listed folders are searched and re-enabled; the list only quiets a mount skipped anyway (#220, #148)
     # shellcheck disable=SC2034 # read by lib/inspect/doctor_repos.sh
-    DR_DEADLINE=$((SECONDS + REEN_BUDGET)) DR_FIND_DEADLINE=$((SECONDS + (REEN_BUDGET + 1) / 2)) DR_SKIP_ON=1
+    DR_DEADLINE=$((SECONDS + REEN_BUDGET)) DR_FIND_DEADLINE=$((SECONDS + (REEN_BUDGET + 1) / 2)) DR_SKIP_ON=2
     REEN_DID="re-enabled by the $(<"$GSG_ROOT/VERSION") install:" || REEN_DID="re-enabled by this install:"
     REEN_NOT="not $REEN_DID"
     reen_llm
@@ -415,7 +416,7 @@ reen_repo() {
     for tree in "${trees[@]}"; do reen_checkout "$tree" "$key"; done
 }
 
-# ^ invariant a mount the user did not list is a WARNING; a folder of the skip list was skipped on purpose and says nothing here
+# ^ invariant a mount not listed at exactly its path is a WARNING; a listed mount is info and says nothing here (#220)
 reen_skip_line() {
     if [ "$1" = WARNING ]; then reen_warn "$2"; fi
 }

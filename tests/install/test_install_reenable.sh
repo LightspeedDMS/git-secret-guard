@@ -321,32 +321,43 @@ test_a_test_limit_of_1800_seconds_is_refused() {
     assert_not_contains "$ERR" "TEST OVERRIDE active (GSG_TEST_REENABLE_SECONDS" "not applied"
 }
 
-# ^ invariant a repository on a FUSE mount below HOME is not opened, one WARNING names the mount; a folder of the skip list is skipped silently
-test_install_leaves_slow_mounts_and_listed_folders_alone() {
-    local home v mine drive old f
+# ^ invariant install searches the skip list's folders like any other (#220); a mount is never searched and warns unless listed at exactly its path
+# ^ why a repository in a hidden folder, not a second plain one; discovery never enters it => only doctor's findings record names it to the pass
+test_install_searches_listed_folders_and_warns_only_for_unlisted_mounts() {
+    local home v mine drive old hid f
     if [ "$TEST_IS_WINDOWS" -eq 1 ] || [ "$(uname -s)" != Linux ]; then skip_test "mounts are read from mountinfo on Linux only"; fi
     fresh_install || return 1
     v="$(reen_version)"
     home="$(realpath -- "$LC_HOME")" || return 1
-    mine="$LC_HOME/work/mine" drive="$LC_HOME/drives/c/proj" old="$LC_HOME/archive/old"
-    for f in "$mine" "$drive" "$old"; do
+    mine="$LC_HOME/work/mine" drive="$LC_HOME/drives/c/proj" old="$LC_HOME/archive/old" hid="$LC_HOME/archive/.hid/rec"
+    for f in "$mine" "$drive" "$old" "$hid"; do
         reen_repo "$f" && gitx -C "$f" config hook.git-secret-guard.enabled false || return 1
     done
+    gsg doctor --roots "$LC_HOME/archive/.hid"
+    assert_contains "$(cat -- "$LC_STATE/findings")" "$home/archive/.hid/rec" "doctor recorded the repository discovery cannot reach"
     {
         printf '22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n'
         printf '40 22 0:40 / %s rw,nosuid shared:40 - fuse.xrdp-chansrv xrdp rw\n' "$home/drives"
         printf '41 22 0:41 / %s rw,nosuid shared:41 - fuse.gvfsd-fuse gvfs rw\n' "$home/.gvfs"
+        printf '42 22 0:42 / %s rw,nosuid shared:42 - fuse.sshfs share rw\n' "$home/share"
+        printf '43 22 0:43 / %s rw,nosuid shared:43 - nfs4 nas rw\n' "$home/mnt/nas"
     } >"$SANDBOX/mountinfo" || return 1
     # shellcheck disable=SC2088 # a literal ~/ is the skip list's own syntax
-    mkdir -p -- "$LC_HOME/.config/git-secret-guard" && printf '~/archive\n' >"$LC_HOME/.config/git-secret-guard/doctor-skip" || return 1
+    mkdir -p -- "$LC_HOME/.config/git-secret-guard" && printf '~/archive\n~/share\n~/mnt\n' >"$LC_HOME/.config/git-secret-guard/doctor-skip" || return 1
     set_env GSG_TEST_MOUNTINFO="$SANDBOX/mountinfo"
     gsg install
     assert_rc 0 "install"
     assert_eq "$(gitx -C "$mine" config --local --get-all hook.git-secret-guard.enabled)" "" "the repository on the home disk was re-enabled"
     assert_eq "$(gitx -C "$drive" config --local hook.git-secret-guard.enabled)" false "the repository on the mount was not touched"
-    assert_eq "$(gitx -C "$old" config --local hook.git-secret-guard.enabled)" false "the listed repository was not touched"
+    assert_eq "$(gitx -C "$old" config --local --get-all hook.git-secret-guard.enabled)" "" "the listed repository was re-enabled"
+    assert_eq "$(gitx -C "$hid" config --local --get-all hook.git-secret-guard.enabled)" "" "the listed repository only the findings record names was re-enabled"
+    for f in "$home/archive/old" "$home/archive/.hid/rec"; do
+        assert_contains "$OUT" "re-enabled by the $v install: hook.git-secret-guard.enabled=false removed from the local config ($f/.git/config) for $f" "the output names the change and the repository: $f"
+        assert_contains "$(cat -- "$LC_STATE/reenabled")" "for $f" "the record names the repository: $f"
+    done
     assert_contains "$OUT" "WARNING: not re-enabled by the $v install: $home/drives is a fuse.xrdp-chansrv mount (network or FUSE); repositories on it are not checked; list it in $LC_HOME/.config/git-secret-guard/doctor-skip to skip it on purpose" "the mount is named once"
-    assert_not_contains "$OUT" "archive" "a listed folder says nothing"
+    assert_contains "$OUT" "WARNING: not re-enabled by the $v install: $home/mnt/nas is a nfs4 mount (network or FUSE)" "a listed parent folder does not silence a mount below it"
+    assert_not_contains "$OUT" "$home/share" "a mount listed at its own path says nothing"
     assert_not_contains "$OUT" ".gvfs" "a hidden mount is never searched, so never named"
 }
 

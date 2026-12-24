@@ -150,15 +150,20 @@ looked at (a redirected drive left dead after its RDP session ended: `Transport 
 WARNING and does not make the search incomplete; the same error on a folder nothing skips still does (exit 2)
 ([#215](https://github.com/LightspeedDMS/git-secret-guard/issues/215)). macOS and Windows skip no mount.
 
-**The skip list** names folders doctor and install's [re-enable pass](install.md#what-install-does) leave out on purpose:
+**The skip list** names folders doctor leaves out on purpose:
 `~/.config/git-secret-guard/doctor-skip` (`$XDG_CONFIG_HOME/git-secret-guard/doctor-skip` when that is set), one folder
 per line, absolute or starting with `~/`; blank lines and lines starting with `#` are ignored.
 
 ```text
-# folders doctor and install do not search
+# folders doctor does not search
 ~/shared-drives
 /home/me/archive
 ```
+
+The list is doctor's alone ([#220](https://github.com/LightspeedDMS/git-secret-guard/issues/220)): install's
+[re-enable pass](install.md#what-install-does) searches a listed folder like any other and turns scanning back on in the
+repositories there. Its one effect on the pass: a network or FUSE mount the pass skips anyway gives no WARNING when it is
+listed at exactly its own path; a listed folder above such a mount does not silence it.
 
 Each listed folder below a root is skipped and listed under `skipped:` as `info     <folder> is skipped: it is listed in
 <skip list>`; a listed mount gets that line instead of the WARNING. Write the real path (`realpath`): links are not
@@ -493,8 +498,12 @@ starts with a bare environment). Stdout and stderr go to `doctor.log` in the sta
 `autoupdate_report_age` (prints nothing; needs `autoupdate_report_interval` first): it sets `AR_AGE_WHY`, `AR_AGE_SEE` and `AR_AGE_STALE`
 (1 = past the limit, 0 = not judged), `autoupdate_doctor_age` prints `timer inactive: <AR_AGE_WHY><AR_AGE_SEE>` byte for byte as before #94,
 and `autoupdate_status_lines` turns the same result into `auto-update: installed` plus one `update job:` WARNING. The older check is `autoupdate_needs_install` of `lib/autoupdate/autoupdate.sh` on `<checkout>/VERSION`, so `update` and doctor share one version-gap rule and one strict `x.y.z` test. `checked_at` must match `^YYYY-MM-DDTHH:MM:SSZ$` before `date -u -d` sees it (GNU `date -d` accepts free text such as `next year`). The linger file is `$GITUP_ROOT/var/lib/systemd/linger/<id -un>`, so tests move it with `GSG_GITUP_ROOT` like the other system paths; "now" is the real clock, and the stale cases write an old `checked_at` or `touch -d` the timer unit. The systemctl stand-in does not write the `timers.target.wants` link: `ar_begin` in the test makes it. Tests: `tests/autoupdate/test_autoupdate_report.sh` (`ar_no_tool_calls` proves no `systemctl` or `loginctl` call). `<checkout>/VERSION` is read by `autoupdate_first_line`, which opens only a regular file (a link counts when its target is one) and reads at most `GSG_UPDATE_LINE_MAX` (1024) characters of line 1: a FIFO or a device there is "no version", never a hang (`test_a_fifo_as_the_checkout_version_does_not_hang_doctor`, bounded by `timeout`). Version parts are 1 to 9 digits (`GSG_UPDATE_VERSION_RE`), so a huge one-line VERSION is no version and is never printed. A checkout path is printed cut at `GSG_UPDATE_PATH_SHOW_MAX` (200) characters with `…` (`AR_CO_SHOW`); `-d` and the VERSION read use the path as recorded.
-- **Mounts, the skip list and the deadline** (#207, #215, `lib/inspect/doctor_repos.sh`): `DR_SKIP_ON=1` only in `doctor_run`,
-  `doctor_recheck_repos` and `reen_pass`; the system audit keeps 0, so `doctor_skip_read` reads nothing there. `doctor_skip_mounts_read` parses
+- **Mounts, the skip list and the deadline** (#207, #215, #220, `lib/inspect/doctor_repos.sh`): `DR_SKIP_ON=1` only in
+  `doctor_run` and `doctor_recheck_repos`, `2` only in `reen_pass`; the system audit keeps 0, so `doctor_skip_read` reads
+  nothing there. In mode 2 `doctor_skip_keep_mounts` keeps a `listed` entry only at exactly the path of an `auto` one, so
+  the pass searches every listed folder and a listed mount stays silent (the listed skip wins over the mount in
+  `doctor_skip_args`, `doctor_skip_lines` reports it as info, which the pass drops). A list that is not applied
+  (`DR_SKIP_WHY`) is the same WARNING in the pass: its mounts then warn, and the line says why. `doctor_skip_mounts_read` parses
   mountinfo like `sys_exec_cause` (field 5 after four skips, the type after the lone ` - `; `doctor_mount_unescape` undoes
   `\040 \011 \012 \134`, backslash last); `doctor_slow_fstype` holds the types. `doctor_skip_args` prunes with `-path`
   and `doctor_find_literal` (a backslash before `\ * ? [`), never `-samefile`, which would stat the slow mount it avoids;

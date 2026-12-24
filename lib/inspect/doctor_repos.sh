@@ -81,7 +81,7 @@ DR_TCC_SKIP=()
 # ^ invariant both discovery finds skip node_modules and every hidden directory below a root except .git; a root is never pruned (-mindepth 1)
 GSG_DOCTOR_SKIP_DIRS=(-name node_modules -type d -prune -o -name '.*' ! -name .git -type d -prune -o)
 
-# ^ invariant 1 in doctor, its recheck and install's re-enable pass; the system audit keeps 0 => an account cannot widen what the audit skips (#207)
+# ^ invariant 1 in doctor and its recheck, 2 in install's re-enable pass (the list only quiets a mount, #220); the system audit keeps 0 (#207)
 DR_SKIP_ON=0
 # ^ invariant DR_SKIPS[i] = "auto|listed TAB folder TAB fstype"; read once per process by doctor_skip_read
 DR_SKIPS=()
@@ -99,7 +99,7 @@ DR_FIND_BOUND=()
 GSG_DOCTOR_MOUNTS_MAX=5000
 GSG_DOCTOR_SKIP_LINES_MAX=200
 
-# ^ invariant REPLY = the user's skip list; one absolute folder per line, doctor and install's re-enable pass skip each one below a root
+# ^ invariant REPLY = the user's skip list, one absolute folder per line; doctor skips each below a root, install's pass only quiets a mount (#220)
 doctor_skip_file() { REPLY="${XDG_CONFIG_HOME:-$HOME/.config}/git-secret-guard/doctor-skip"; }
 
 # ^ external FUSE (fuse.<name>, fuseblk), network, automount and host-share types; WSL 2 mounts the Windows drives as 9p, WSL 1 as drvfs
@@ -180,12 +180,29 @@ doctor_skip_list_read() {
     for line in "${dirs[@]}"; do DR_SKIPS+=("listed"$'\t'"$line"$'\t'); done
 }
 
+# ^ invariant mode 2 keeps a listed entry only at exactly the folder of an auto mount => a listed parent of a mount does not silence it (#220)
+doctor_skip_keep_mounts() {
+    local entry rest
+    local -a kept=()
+    local -A mounts=()
+    for entry in "${DR_SKIPS[@]}"; do
+        rest="${entry#*$'\t'}"
+        if [ "${entry%%$'\t'*}" = auto ]; then mounts[${rest%$'\t'*}]=1; fi
+    done
+    for entry in "${DR_SKIPS[@]}"; do
+        rest="${entry#*$'\t'}"
+        if [ "${entry%%$'\t'*}" = auto ] || [[ -n ${mounts[${rest%$'\t'*}]:-} ]]; then kept+=("$entry"); fi
+    done
+    DR_SKIPS=("${kept[@]}")
+}
+
 doctor_skip_read() {
     if [ "$DR_SKIP_READ" -eq 1 ]; then return 0; fi
     DR_SKIP_READ=1 DR_SKIPS=() DR_SKIP_WHY=""
-    if [ "$DR_SKIP_ON" -ne 1 ]; then return 0; fi
+    if [ "$DR_SKIP_ON" -eq 0 ]; then return 0; fi
     doctor_skip_list_read
     doctor_skip_mounts_read
+    if [ "$DR_SKIP_ON" -eq 2 ]; then doctor_skip_keep_mounts; fi
 }
 
 # ^ invariant rc 0 = folder $2 lies below root $1 where find would reach it (not the root, no hidden or node_modules part, within the depth)

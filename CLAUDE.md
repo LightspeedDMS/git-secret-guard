@@ -211,9 +211,10 @@ This file is an index: each topic states what must not break and links the doc h
   false are unset only as that exact key and value in the file `--show-origin` names (`--fixed-value --unset-all`), never the system scope, never a
   file outside HOME and the repository (global config files excepted); repositories = doctor's discovery plus its findings record, every git call
   through doctor's bounded shim; a skip is a WARNING, never install's status; the pass stops at `GSG_REEN_SECONDS` (600, below the update child's 1800;
-  `DR_DEADLINE` bounds both finds and the repository loop, #207) and skips network and FUSE mounts and the user's `doctor-skip` list like doctor
-  (`DR_SKIP_ON`, never in the system audit); the record `<state dir>/reenabled` is replaced by every install and
-  listed by `status` and `doctor`. The harness lifts its `enabled=0` seed before each `gsg install` (`tests/support/lifecycle.sh`):
+  `DR_DEADLINE` bounds both finds and the repository loop, #207) and skips network and FUSE mounts like doctor but
+  searches the folders of doctor's `doctor-skip` list (`DR_SKIP_ON=2`, #220: a listed mount only loses its WARNING); the record
+  `<state dir>/reenabled` is replaced by every install and listed by `status` and `doctor`.
+  The harness lifts its `enabled=0` seed before each `gsg install` (`tests/support/lifecycle.sh`):
   [install.md#what-install-does](docs/install.md#what-install-does).
 - **One verdict, git's:** `status` and doctor share `hooklist_probe_line` (a bare repo written by hand, never `git init`; one `git hook list` per
   event of `GSG_HOOK_EVENTS`, `pre-commit` and `commit-msg`); `status` exits 1 on any `MISMATCH`/`MISSING`, also a missing or disabled `commit-msg`;

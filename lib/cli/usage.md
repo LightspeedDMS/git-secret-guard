@@ -14,7 +14,8 @@ commands:
         ${XDG_DATA_HOME:-~/.local/share}/git-secret-guard, and sets the global hook.git-secret-guard.* config.
         Every install then turns disabled scanning back on: llm-scan disable, and a hook.git-secret-guard.enabled,
         hook.pre-commit.enabled, hook.commit-msg.enabled or gsg.llmScan set to false in the global config or a
-        repository doctor knows. Each change, and each switch it may not change (a WARNING), is one line of its
+        repository doctor knows (doctor's skip list does not keep a folder out of this). Each change, and each
+        switch it may not change (a WARNING), is one line of its
         output, listed by status and doctor until the next install; it never changes the exit status.
         Exit 0 = installed, 1 = refused or failed, 2 = usage error, 3 = a git upgrade was handed off (below).
         --replace-hooks-path: a global core.hooksPath is refused without it; with it the value is recorded

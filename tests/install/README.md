@@ -24,5 +24,5 @@ Git binding, folders, config, lock, uninstall) and `test_system_windows_update.s
 `tests/support/windows_system.sh`, on scratch folders and without a real task. Both Linux update files use the recording `systemctl` stand-in `sys_job_standin` of `tests/support/system.sh`.
 
 - **Covers:** `lib/install/`.
-- **Helpers owned:** none. The tests load `tests/support/lib.sh` and `tests/support/lifecycle.sh`; `test_ui_restore.sh` also loads the gitup, smartgit and Windows helpers of `tests/support/`, and the two files above load `gitup.sh` and `product_call.sh`; the `test_system_*.sh` files load `tests/support/system.sh`.
+- **Helpers owned:** none. The tests load `tests/support/lib.sh` and `tests/support/lifecycle.sh`; `test_ui_restore.sh` also loads the gitup, smartgit and Windows helpers of `tests/support/`, `test_install_written_files.sh` loads `gitup.sh` and `product_call.sh`, `test_install_other_gits.sh` only `product_call.sh`; the `test_system_*.sh` files load `tests/support/system.sh`.
 - **Runs:** `tests/run.sh tests/install`.

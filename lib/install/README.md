@@ -12,8 +12,8 @@ public release key or keys, which install records and checks a release tag at HE
 installed release was verified, when install or update decides it, and holds its reader and the `release key:` and `installed release` lines
 of `status` and `doctor`. `install_llm_notice.sh` holds `install_llm_notice` (the first-use notice of the LLM check, printed while the
 settings file records an older revision, nothing written) and `uninstall_llm_files` (removes only the LLM check's settings file and outcome record; a lock folder or temp file is kept, [rarities.md](../../docs/rarities.md) says why). `install_reenable.sh` (#148) holds `install_reenable`, the
-last step of a successful install: it turns a machine-wide `llm-scan disable` back on (cooldowns kept) and removes every disabling switch git reads
-as false from the global config and the repositories doctor knows (reusing doctor's discovery, findings record and bounded git), writes
+end of install's summary line, before the timer, auto-update, SmartGit and Desktop steps: after a success it turns a machine-wide `llm-scan disable` back on (cooldowns kept) and removes the disabling switches git reads
+as false from the global config and the repositories doctor knows, within its time bound and the files it may change (reusing doctor's discovery, findings record and bounded git), writes
 `<state dir>/reenabled`, and holds its reader for `status` and `doctor` and `uninstall_reenable_record`
 ([install.md](../../docs/install.md#what-install-does), Re-enable).
 

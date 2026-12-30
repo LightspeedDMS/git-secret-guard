@@ -1,7 +1,7 @@
 # System install: `install --system` (Linux, macOS and Windows)
 
-A machine-wide install for an administrator: root installs git-secret-guard once, and every account's commits are scanned through
-the **system** git config, with no per-user install. The hook, the scan and its output are the same as for a per-user install
+A machine-wide install for an administrator: root installs git-secret-guard once, and every account's commits made with a git of
+2.54 or newer are scanned through the **system** git config, with no per-user install ([exceptions](#what-an-account-sees)). The hook, the scan and its output are the same as for a per-user install
 ([scan.md](scan.md)). This page is the admin's guide; the per-user install is in [install.md](install.md).
 
 Supported: Linux, as root; macOS with Homebrew Git, as root; and Windows with Git for Windows installed for all users, as administrator.
@@ -17,18 +17,19 @@ cd / && env -i /usr/bin/bash /opt/src/git-secret-guard/bin/git-secret-guard unin
 
 ## Requirements
 
-- Linux, bash 4.4 or newer at `/usr/bin/bash` or `/bin/bash`, a git 2.54 or newer at `/usr/local/bin/git`, `/usr/bin/git` or
-  `/bin/git`, and the tools of the per-user install (`jq`, `setsid`, `timeout`; `curl` unless the scanners come from
+- Linux, bash 4.4 or newer at `/usr/bin/bash` or `/bin/bash`, a git 2.54 or newer in one of the trusted folders below (the
+  first protected one wins), and the tools of the per-user install (`jq`, `setsid`, `timeout`; `curl` unless the scanners come from
   [`--tools-from`](#offline-install---tools-from)). Also `setpriv` (util-linux, the package that ships `setsid`), `sha256sum`, `tar`,
   `gzip`, `ls`, `stat` and the other coreutils; `restorecon` when SELinux is enabled. Every one is looked up only in the trusted folders
   `/usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin`, and only a **protected** one is used (below).
 - **Protected** means: owned by root, not writable by group or other, no ACL (an `ls -l` mode ending in `+`), and for the source tree,
   the machine folders and the tools, no link on the way. A trusted folder that is not protected is skipped with
-  `note: <folder> is not searched: <reason>`; a git that is too old or not protected is named with `note: <git> is not used: <reason>`.
+  `note: <folder> is not searched: <reason>`; a git after the selected one that is too old or not protected is named with
+  `note: <git> is not used: <reason>`.
 - The source: a root-owned copy of a release (a checkout at a release tag, or its archive) outside every account home of the passwd
   database, started by its absolute, physical path. Root's own home is accepted ([decisions](#maintainer-decisions)).
-- The system config is the file `git var GIT_CONFIG_SYSTEM` of the selected git names (usually `/etc/gitconfig`; a git built from
-  source with the default prefix reads `/usr/local/etc/gitconfig`). Its folder must exist; the file may be missing (install creates it).
+- The system config is the file `git var GIT_CONFIG_SYSTEM` of the selected git names (usually `/etc/gitconfig`; a git built with
+  `prefix=/usr/local` reads `/usr/local/etc/gitconfig`). Its folder must exist; the file may be missing (install creates it).
 
 ## The clean start
 
@@ -58,7 +59,7 @@ A non-root account that passes `--system` gets `install --system must be run as 
 | System config | three keys, each its own `git config --file` write, checked before and after (the file's mode, owner and group must stay, and while SELinux is active its SELinux role, type and level too, not the SELinux user; when a write changed only the type, as a write inside the update service does, `restorecon` puts the policy's type back and the check runs again; with SELinux off, as on Ubuntu or Debian, only mode, owner and group are compared): `hook.git-secret-guard.command`, then `hook.git-secret-guard.event` `pre-commit`, then `commit-msg`. Before the first write a dry run on a scratch copy proves Git can add and later remove them without changing another byte; otherwise `Git cannot write the managed keys into <file> without changing other bytes; tidy the file`. |
 | Live probe | `git hook list pre-commit` and `commit-msg` in the system scope, with no global or local config: both must list the hook as effective and the winning command must be ours, or the run rolls back. |
 | Records | the release keys (`allowed_signers`), the release record of this generation (`generations/<id>/release`), then the machine state (`state`), all in `/var/lib/git-secret-guard`, mode 0600. |
-| Prune | the active and the previous generation are kept, every other one is removed (`removed generation <id>`); a failed removal is a warning, retried by the next run. |
+| Prune | the active and the previous generation and the one the live command names are kept, every other one is removed (`removed generation <id>`); a failed removal is a warning, retried by the next run. |
 
 The output names the git, the system config, then `installed generation <id> (version <x.y.z>) for every account through <file>`,
 `CLI: /opt/git-secret-guard/releases/<id>/share/bin/git-secret-guard`, one line per scanner with its source (`downloaded`,
@@ -71,13 +72,14 @@ auto-update and `--no-auto-update` turns it off ([below](#auto-update---auto-upd
 `--dont-change-path` print `<flag> has no effect with --system`. None of the per-user steps run: no `~/.local`, no `PATH` change, no
 timers, no SmartGit or Desktop change, no re-enable pass, no LLM notice, no state of root's own account.
 
-**Git:** install never upgrades git. Packaged git is older than 2.54 on most LTS distributions; build one first (git's default
-`make install` puts it in `/usr/local/bin`, and its hard links are accepted). An older git elsewhere on the machine still ignores the
+**Git:** install never upgrades git. Where the packaged git is older than 2.54, build one first (into `/usr/local`, for example;
+the hard links of git's `make install` are accepted). An older git elsewhere on the machine still ignores the
 hook: commits made with it are not scanned.
 
 ### Rerun and upgrade
 
-- A rerun from the same source changes nothing: `already installed: generation <id> unchanged` (the system config stays byte for byte).
+- A rerun from the same source reuses the healthy generation: `already installed: generation <id> unchanged` (the system config
+  stays byte for byte; recovery, pruning and the auto-update job steps still run).
 - A source that differs in any shipped file (a new release, one changed byte) publishes a new generation, switches the command to it in
   one write (the events stay) and keeps the old one as `previous`. Scanners whose binary equals the pin are kept from the active
   generation, not downloaded again.
@@ -116,7 +118,7 @@ rollback removes the refused generation before the step is shown, and every upgr
 
 The [auto-update job](#the-job) runs as root; fapolicyd's default rule for root (`allow perm=any uid=0 trust=1 : all` in
 fapolicyd 2.0.1) lets it run trusted programs only, as for any account. The install it starts checks the new generation as `nobody`
-like a manual upgrade, so it needs the same `releases/` rule. Under SELinux the service runs in the `initrc_t` domain. A machine
+like a manual upgrade, so it needs the same `releases/` rule. A machine
 that cannot reach its origin keeps its generation: each run ends `skipped (fetch-failed)` and the next tries again.
 
 A git built from source must be trusted too, for root as well as for the accounts, or come from a trusted package: an untrusted git
@@ -128,7 +130,7 @@ fapolicyd-cli --file add /usr/local/bin/ && fapolicyd-cli --file add /usr/local/
   fapolicyd-cli --file add /usr/local/share/git-core/ && fapolicyd-cli --update
 ```
 
-`fapolicyd-cli --update` returns about 2 seconds before the new trust applies.
+`fapolicyd-cli --update` can return before the new trust applies (seen on the test VM): wait a moment before the next run.
 
 ## Offline install: `--tools-from`
 
@@ -228,7 +230,8 @@ neither does the install an update starts.
 | `/etc/systemd/system/git-secret-guard-system-update.timer` | `OnActiveSec=5min`, `OnUnitActiveSec=1h`, `RandomizedDelaySec=10min`: the first run 5 to 15 minutes after the timer starts (at boot, or at enrolment; the `job` row of `status --system` gives the next run), then hourly |
 
 Each file starts with the line `# generated by git-secret-guard install --system --auto-update; uninstall --system removes this file`.
-Its SHA-256 is in the `autoupdate` record; a file that differs from it is never overwritten or removed. Output goes to the journal:
+Its SHA-256 is in the `autoupdate` record; a file that differs from it (and, when install writes, from the text it would write) is
+never overwritten or removed. Output goes to the journal:
 `journalctl -u git-secret-guard-system-update.service`. The outcome of the last run is in `/var/lib/git-secret-guard/update`;
 [`status --system`](#status---system) and `doctor --system` show it with the job's state. On macOS the job is a LaunchDaemon:
 [system-install-macos.md](system-install-macos.md#the-launchdaemon---auto-update); on Windows a Task Scheduler task:
@@ -260,7 +263,7 @@ one line, `git-secret-guard: update --system: <result>`:
 | `updated <from> -> <to> (generation <id>)` | 0 | the child installed the release, its config names the new generation, nothing is pending |
 | `current, <version> is installed (generation <id>)` | 0 | no newer signed release on the recorded origin |
 | `skipped (<reason>): ...` | 0 | nothing was installed; the next run tries again |
-| `failed (<reason>): ...` | 1 | an error; the live generation stays and keeps scanning |
+| `failed (<reason>): ...` | 1 | an error; the generation the config names keeps scanning (an unfinished install is rolled back by the next run) |
 | `auto-update is off (...)` | 0 | no `autoupdate` record; nothing is written |
 
 Reasons: `locked` (another lifecycle command runs), `pending` (an unfinished uninstall, or an unfinished install with nothing newer, or
@@ -330,8 +333,8 @@ summary: 0 problems, 0 warnings
 - The `generation` row judges the share tree and `libexec/` with each scanner in it: a scanner writable by group or other is
   `PROBLEM generation: <id> (not protected: <reason>)`. Plain `status` and `doctor` recognise a generation only on the same check.
 
-- The `git` row names the selected git alone; the other candidates get no row (install names each one it does not use in a `note:`
-  line, and an account's plain `doctor` warns about an older git on its `PATH`).
+- The `git` row names the selected git alone; the other candidates get no row (install notes a later one it rejects, and an
+  account's plain `doctor` warns about an older git on its `PATH`).
 - The events come from git's own `git hook list` in the system scope; the command row says only its class (`ours, generation <id>`,
   `MISMATCH (ours, other generation ...)`, foreign, missing), never the value.
 - As root also the machine state, an unfinished run (`PROBLEM pending: pending recovery: install stopped after <phase>; the live
@@ -490,7 +493,8 @@ cd / && env -i /usr/bin/bash /opt/src/git-secret-guard/bin/git-secret-guard unin
   install created it and it is empty again (otherwise `kept <file>: it holds other settings now`); then every generation, the records
   (the account snapshot too), the state, and the machine folders when empty.
 - A managed key changed by hand refuses, with nothing removed: `the managed keys in <file> differ from the machine state (a command or
-  an event changed by hand); nothing changed`. Keys that no system install recorded are never taken as ours.
+  an event changed by hand); nothing changed` (with auto-update the job is already paused then; on Linux `systemctl enable --now
+  git-secret-guard-system-update.timer` resumes it). Keys that no system install recorded are never taken as ours.
 - With [auto-update](#the-job): before any change it checks the job's files as [turning it off](#turning-it-off-pausing) does (a
   changed or foreign unit, a drop-in: refused, nothing stopped, exit 1). Then it stops the timer and takes the lock; while an update
   holds the lock it refuses (`another lifecycle command (pid N) holds ...` and `the auto-update timer is stopped; run uninstall
@@ -522,8 +526,8 @@ phases), and every later lifecycle run reads it under the lock:
   state was written); nothing to roll back`.
 - **An unfinished uninstall is finished** by `uninstall --system` (`finishing the pending uninstall`); `install --system` refuses until
   then: `finish the pending uninstall first: run uninstall --system`.
-- While a run is pending, the live command always names a generation that is on disk, so commits are still scanned (by the old or the
-  new generation). `status --system` shows the pending run as a PROBLEM.
+- While a run is pending, the live command always names a generation that is on disk, so the events the config still lists are
+  scanned (a first install or an uninstall cut mid-way can list fewer than two). `status --system` shows the pending run as a PROBLEM.
 
 ## Maintainer decisions
 
@@ -550,7 +554,7 @@ The design is in `lib/install/install_system*.sh` (lifecycle), `lib/cli/system_c
   missing on macOS; #189 D1; `test_a_system_run_sources_each_library_once`). Without `--system`
   every command behaves byte for byte as before.
 - **Seams only for non-root** (`GSG_SYSTEM_TEST_ROOT`, `GSG_SYSTEM_TEST_PATH`, `GIT_CONFIG_SYSTEM`, `GSG_SYSTEM_TEST_FAIL_AT`): root that
-  sees one refuses, exit 2, before the re-exec; every seam run prints `TEST OVERRIDE active (...)`. They move the machine paths below a
+  sees one of the three `GSG_SYSTEM_TEST_*` refuses, exit 2, before the re-exec, which drops an inherited `GIT_CONFIG_SYSTEM`; every seam run prints `TEST OVERRIDE active (...)`. They move the machine paths below a
   root, let the current user count as root and run the execution check as the current user, so the whole lifecycle runs in
   `tests/run.sh` without root. Under the seam both protection walks (the clean start's in `bin/git-secret-guard` and
   `sys_path_protected`) judge from the seam's sandbox (the folder holding `GSG_SYSTEM_TEST_ROOT`) down and skip the folders above it
@@ -595,10 +599,8 @@ The design is in `lib/install/install_system*.sh` (lifecycle), `lib/cli/system_c
   through system-scope records of git's scoped listing (`sv_detect`), so under `GIT_CONFIG_NOSYSTEM=1`, which every other test sets, no
   new branch is reached. Each plain command runs that listing at most once (`sv_coexist_lines` reads its caller's detection; in doctor
   that is `sv_adopt_share`), and off Linux, macOS and Git for Windows not at all: `--system` refuses there, so `sv_detect` and
-  `sv_adopt_share` return before any git lookup (`sv_platform_off`). On Windows this costs each plain `status` or `doctor` one git run,
-  about 110 ms.
-- **One edit to `lib/install/install.sh`**: `system_coexist_note` on the existing summary line of `install_run` (the file stays at 997
-  lines); it prints only when the scoped listing has a recognised system generation.
+  `sv_adopt_share` return before any git lookup (`sv_platform_off`). On Windows this costs each plain `status` or `doctor` one git run.
+- **One edit to `lib/install/install.sh`**: `system_coexist_note` on the existing summary line of `install_run`; it prints only when the scoped listing has a recognised system generation.
 - **Locks and leftovers**: the lock is a symlink naming `pid:starttime` (a reused pid is caught by its start time), 31 tries one second
   apart (about 30 s); `sys_stage_prune` removes `gsg-stage.*` folders other than the run's own, never through a link. Uninstall releases the lock
   before it removes the empty folders ([rarities](rarities.md#system-install-an-install-started-while-an-uninstall-removes-the-folders)).

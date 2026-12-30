@@ -18,21 +18,17 @@ git -C $src checkout v<x.y.z>
 # 2. the access list of the copy and the folder holding it: owner Administrators, only the entries Program Files gives
 icacls $top /setowner *S-1-5-32-544 /T /Q
 icacls $top /reset /T /Q
-# 3. the release: "Good "git" signature" with a fingerprint you know
+# 3. the release: exit 0 and "Good "git" signature" with a fingerprint you know
 git -C $src -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=lib/install/allowed_signers verify-tag v<x.y.z>
 # 4. the install
 & "$src\bin\git-secret-guard.cmd" install --system
 & "$src\bin\git-secret-guard.cmd" status --system
 ```
 
-- **Step 2** gives the copy, and the `gsg-src` folder `git clone` made above it, the Administrators group as owner and only the
-  entries Program Files gives. Program Files' `CREATOR OWNER` entry gives the owner of each new file and folder full control.
-  In an elevated PowerShell the owner is the Administrators group, and step 2 changes nothing. A copy made from Git Bash (its
-  `mkdir`, `cp` or `tar`, or `git clone` typed there, elevated or not) belongs to the account, so the account gets full control
-  of every file; a copy unpacked without elevation and then moved belongs to the person in the same way. `/setowner` comes
-  first, so that `/reset` gives the `CREATOR OWNER` entry to the Administrators group; in the other order the account keeps it.
-  With either one left out, the account's programs could change the source from a terminal that is not elevated, so the install
-  refuses it: `the source tree is not protected: ...`.
+- **Step 2** makes the Administrators group the owner of the copy and of `gsg-src`, with only the entries Program Files gives.
+  A copy the account owns (made from Git Bash, or unpacked without elevation and moved) gets full control for the account
+  through Program Files' `CREATOR OWNER` entry, and install refuses it: `the source tree is not protected: ...`. `/setowner`
+  comes first, so that `/reset` gives the `CREATOR OWNER` entry to the Administrators group; in the other order the account keeps it.
 - **Step 3.** Compare the fingerprint it prints with the ones [published for the release key](auto-update.md#signed-releases), read
   somewhere else than in this copy. Stop if it is another one.
 
@@ -64,7 +60,7 @@ An access list decides, not a mode. A file or folder is protected when:
 `HKLM\SOFTWARE\GitForWindows` (`InstallPath`, 64-bit view; without that value it refuses and names it, never an environment value such as
 `%ProgramFiles%`) and starts its bash in an empty environment. `bin/git-secret-guard` then asks
 `bin/gsg-system.ps1` who is running and whether the source tree is protected, before it loads any library, and starts over once
-under `env -i`. From Git Bash, start it by its absolute path. A `GSG_SYSTEM_TEST_*` variable is refused, exit 2.
+under `env -i`. From Git Bash, start it by its absolute path. A test override (`GSG_SYSTEM_TEST_ROOT`, `_PATH` or `_FAIL_AT`) is refused, exit 2.
 
 ## Machine paths
 
@@ -82,8 +78,8 @@ that file must have the form `C:/...`.
 
 ### When the system config is not protected
 
-Every `--system` command refuses a system config that another account may change: `the system config is not protected: <path> is writable
-by <SID>`. It never repairs it itself, since it cannot tell a weakening of its own from somebody else's. If the file was protected before,
+Every `--system` command that changes the machine refuses a system config that another account may change: `the system config is not
+protected: <path> is writable by <SID>` (run as an administrator, `status --system` shows `system config: refused`). It never repairs it itself, since it cannot tell a weakening of its own from somebody else's. If the file was protected before,
 an administrator's Command Prompt gives it back the owner Administrators and the access list its folder hands down (as Git's Setup left
 it), and the refusal prints the line with its path:
 
@@ -99,8 +95,8 @@ The execution check of a new generation runs as `LOCAL SERVICE`, through a short
 
 ## When Git for Windows changes
 
-Git's Setup replaces its own files. The state records which Git the install was made for (version and file ids). After an upgrade the hook keeps
-scanning, and `status --system` warns: `changed since the install (git ... then, git ... now)`. `install --system` and
+Git's Setup replaces its own files. The state records which Git the install was made for (version and file ids). After an upgrade that keeps
+`etc\gitconfig` the hook keeps scanning, and `status --system` warns: `changed since the install (git ... then, git ... now)`. `install --system` and
 `update --system` refuse until an administrator accepts the change:
 
 ```powershell
@@ -122,14 +118,14 @@ scanning, and `status --system` warns: `changed since the install (git ... then,
   make, or one changed afterwards, is refused and never replaced or removed. For a task the refusal names the commands to look at it and to
   delete it ([rarities.md](rarities.md#system-install-on-windows-a-task-of-the-updaters-name-made-by-another-account-first)).
 - **Off and uninstall.** `--no-auto-update` and `uninstall --system` turn the task off, wait up to 90 seconds for a running
-  update, then delete the task before any file. If the update is still running they refuse with `nothing changed` and turn the task on again.
+  update, then delete the task before any file. If the update is still running they refuse with `nothing changed` and turn the task back on if it was on.
 - **Status.** The job row reads `task git-secret-guard-system-update, every hour; last result 0x00000000, next run <time>`. `0x00000000` means the last
   run ended well.
 
 ## A file in use
 
 Windows does not remove a file that a program has open. When a commit or an editor holds an old generation, `uninstall --system` stops
-with `cannot remove ...; kept the pending record`: the generation stays whole, the task is already gone, and the same command finishes
+with `cannot remove ...; kept the pending record`: the generation may be partly removed, the task is already gone, and the same command finishes
 later. An update that cannot drop an old generation says so and the next one tries again.
 
 ## The account audit: `doctor --system`
@@ -138,16 +134,16 @@ The results and exit codes are those of [the account audit](system-install.md#th
 
 - **Accounts** are the local ones and every account with a profile on the machine, each shown with its SID. An account without a profile is
   `complete`: it has no config of its own. SYSTEM is `privileged, machine baseline only`.
-- **Running as the account.** Each report runs as that account, in a one-time task without a password (S4U) and without
-  elevation. Nothing is asked for, and **no user right is granted**. The task and its folder are removed afterwards. Only SYSTEM and
+- **Running as the account.** Each report runs as that account, in a one-time task without a password (S4U; LOCAL SERVICE and
+  NETWORK SERVICE as services) and without elevation. Nothing is asked for, and **no user right is granted**. The task and its folder are removed afterwards. Only SYSTEM and
   Administrators can change the task.
 - **An account Windows does not start** is `incomplete`, so the audit ends with exit 2. No result is made up. The reasons:
   - `Windows lets an administrator register a task of another account only with that account's password, and none is asked for`.
     **Known limit (#211):** Task Scheduler
     lets an administrator register such a task for another account only with that account's password
     ([Security Contexts for Tasks](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)), so
-    today every standard account ends here;
-  - `the account has no right to log on as a batch job`. By default only some groups, such as Administrators, have it;
+    a standard account ends here (measured on the runner, see the maintainer notes);
+  - `the account has no right to log on as a batch job`;
   - the account is disabled, or belongs to a service;
   - `the account ran with full administrator rights`: the built-in Administrator;
   - its profile folder does not exist, or its path holds characters outside ASCII.
@@ -183,10 +179,8 @@ changes no `PATH`, no SmartGit and no GitHub Desktop settings.
   whoever ran git. Run from Git Bash or by the built-in Administrator, that is the account itself, and the file inherits Program Files'
   `CREATOR OWNER` entry as an entry for that account. Windows maps `CREATOR OWNER` to the owner the file has *when its access list is
   written*, so `acl-write` (`Invoke-AclWrite`) sets an untrusted owner to Administrators first and writes the list after it. The other
-  order brought the account's entry back and failed the first runner install (#190 r9). It was measured on a file the account made under a
-  folder with Git's `etc` list: account-made fails, then holds; SYSTEM- and Administrators-owned files are unchanged. The unit
-  (`test_the_access_list_is_kept_on_a_config_git_rewrote_as_another_owner`) gives a file the owner Users with `icacls /setowner` plus `/reset`.
-  Only the runner shows it on the real Program Files file, written by an account whose token makes itself the owner. `win_seal` sets owner and list in one call,
+  order brought the account's entry back and failed the first runner install (#190 r9;
+  `test_the_access_list_is_kept_on_a_config_git_rewrote_as_another_owner`). `win_seal` sets owner and list in one call,
   which maps the entry to the new owner.
 - **The pending record keeps the config's access list.** On Windows it holds `target_acl=<SDDL>` (`sys_cfg_owner_plan`, read back through
   `sys_pending_load`; letters, digits and `:;()-` only). Each undo step keeps the list it finds, which a failed step may already have changed,
@@ -208,12 +202,10 @@ changes no `PATH`, no SmartGit and no GitHub Desktop settings.
   that environment for an elevated `cmd` (`HKCU\Environment`) already reaches it through `HKCU\Software\Microsoft\Command Processor\AutoRun`, which
   no launcher can defend: the elevated terminal itself is trusted. In its `for /f` command the redirection is a plain `2>nul` inside the quotes
   (a caret there reached `reg.exe` as an argument: `ERROR: Invalid syntax`).
-- **A non-MSYS flavour.** `env.exe` started without a Git Bash parent and without `MSYSTEM` runs as MSYS: `uname -s` says `MSYS_NT-...`,
-  `gsg_is_windows` is false, and the execution check of the first runner install probed `setsid`. Git sets `MSYSTEM` for the hooks it starts, and
-  a Git Bash parent hands its flavour to every child, `env -i` included. Every start without such a parent therefore names `MSYSTEM=MINGW64`
-  (`WIN_FLAVOUR` of `lib/platform/win_system.sh`; any value but `MSYS` makes `uname` say `MINGW64_NT`, and it changes nothing else, measured): the run-as task line (execution check, account audit), the SYSTEM update task's wrapper, the
-  `:system` part of `git-secret-guard.cmd` and the printed `--git` command. Tests start these from PowerShell with `MSYSTEM` removed: MSYS
-  gives a `cmd.exe` it starts its flavour back.
+- **A non-MSYS flavour.** Without a Git Bash parent and without `MSYSTEM`, `uname -s` says `MSYS_NT-...` and `gsg_is_windows` is false
+  (#190). Every start without such a parent therefore names `MSYSTEM=MINGW64` (`WIN_FLAVOUR` of `lib/platform/win_system.sh`): the run-as
+  task line (execution check, account audit), the SYSTEM update task's wrapper, the `:system` part of `git-secret-guard.cmd` and the
+  printed `--git` command. Tests start these from PowerShell with `MSYSTEM` removed.
 - **The helper runs before it is judged**, as `bin/git-secret-guard` does: both lie in the tree the administrator chose to start.
 - **The task's hash** is taken from the definition as Windows gives it back, without its date and its on/off switch. A changed hash of a task that is
   otherwise ours is accepted only while the record says `job=pending`.
@@ -228,13 +220,10 @@ changes no `PATH`, no SmartGit and no GitHub Desktop settings.
 - **An S4U task of another account is refused at registration** with `0x80070005` when an administrator gives no password: the rule of
   [Security Contexts for Tasks](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks) and of
   [MS-TSCH 3.2.5.1.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tsch/d90eccec-83e9-450c-b144-17633c47be9a).
-  Runner run 8 of #211 measured it for both test accounts, the one without the batch right too; an entry of the account on the task
-  (round 1) changed nothing. `Get-TaskFault` names it for the kind `s4u` only. The e2e's `s4u_probe` records each registration variant
-  (flags, access list, user forms, the caller's own S4U, `schtasks /NP`, and the same variants from a SYSTEM task) in `s4u-probe.txt`,
-  each row as its variant ends. `schtasks /NP` may ask for a password, so it runs with stdin closed and is killed after 20 s (`timeout`);
-  a last sweep deletes every `gsg-e2e-s4u-probe-*` task, those of a SYSTEM task stopped at its limit too.
-  Run 9 (`windows-2025`): each registration for the account with the batch right was refused with `0x80070005`, from the administrator and
-  from SYSTEM, and `schtasks` asked for its password. The e2e therefore expects `incomplete` with this reason for both accounts.
+  Runner runs 8 and 9 of #211 (`windows-2025`) measured it for both test accounts, with and without the batch right, from the
+  administrator and from SYSTEM; the e2e therefore expects `incomplete` with this reason for both. `Get-TaskFault` names it for the kind
+  `s4u` only. The e2e's `s4u_probe` records each registration variant in `s4u-probe.txt`; `schtasks /NP` may ask for a password, so it
+  runs with stdin closed under a 20 s `timeout`, and a last sweep deletes every `gsg-e2e-s4u-probe-*` task.
 - **Tests:**
   - `tests/install/test_system_windows_units.sh` and `test_system_windows_update.sh`, `tests/inspect/test_system_windows_audit.sh`: Windows only,
     on scratch folders, without a task, an account or a write to a machine folder;

@@ -11,7 +11,7 @@ context hit coordinates directly to exercise withholding, citations, and chunk b
 C2 filters over a sandboxed Git payload, and report masking.
 
 - **Covers:** `hooks/secret-scan`, `lib/scan/`, and `lib/core/` as the hook loads it.
-  [test_llm_catalogue.sh](test_llm_catalogue.sh) checks the benchmark prompt, rule catalogue and output schema against contracts C1 and C4.
+  [test_llm_catalogue.sh](test_llm_catalogue.sh) checks the shipped prompt, rule catalogue and output schema against contracts C1 and C4.
   [test_claude_stub.sh](test_claude_stub.sh) checks the `claude` stand-in (below) against the envelopes the real CLI printed.
   [test_llm_run.sh](test_llm_run.sh) (classification of each envelope), [test_llm_run_process.sh](test_llm_run_process.sh) (deadline
   kill, process cleanup, argv, environment, private cwd, registry) and [test_llm_cli_claude.sh](test_llm_cli_claude.sh) (version gate,
@@ -32,10 +32,11 @@ the LLM check in both the hook sandbox and the installed lifecycle state fixture
 the HEAD allow-file order, and the dispatch deadline. Installed-hook cases cover the
 first-use notice and the cooldown across commits. Direct context tests check the withholding list at the deadline and the
 failed private scope after a scanner hit without a readable row. [test_llm_hook_signals.sh](test_llm_hook_signals.sh) holds the
-signal cleanup cases: TERM during four jobs, during the version probe and during a slow launch. The worker only ever gets TERM from the
-supervisor, so INT and HUP add no LLM path; [test_hook_signals.sh](test_hook_signals.sh) pins each supervisor trap. Each case points the
-hook's `TMPDIR` at its own folder under the sandbox `HOME` (`llm_hook_own_base`) and checks only that folder for a leftover work dir;
-a foreign `git-secret-guard.*` dir it plants in the shared base must survive (`llm_hook_foreign_kept`).
+signal cleanup cases: TERM during four jobs, during the version probe and during a slow launch. The supervisor relays HUP, INT
+and TERM to the worker as one TERM, so INT and HUP add no LLM path; [test_hook_signals.sh](test_hook_signals.sh) pins each
+supervisor trap. Each case points the hook's `TMPDIR` at its own folder under the sandbox `HOME` (`llm_hook_own_base`) and checks
+only that folder for a leftover work dir; a foreign `git-secret-guard.*` dir it plants in the shared base must survive
+(`llm_hook_foreign_kept`).
 A test whose hook outlives its bound still fails, and stops the hook's whole process tree, worker included (`llm_hook_give_up`: a `ps`
 walk off Windows, `proc_windows_tree` plus `taskkill` on Windows), and removes only its own leftover, so the next test starts clean (#160).
 [test_llm_cooldown.sh](test_llm_cooldown.sh) commits through the hook
@@ -54,8 +55,9 @@ fixture, the stand-in wrapper and the check that no stand-in and no work dir is 
 
 ## The `claude` stand-in
 
-`tests/stubs/claude` emulates the Claude Code CLI's output for the LLM step (#132). It reports what the CLI does (exit status,
-stdout, stderr, timing) and nothing about what the hook should make of it.
+`tests/stubs/claude` emulates the Claude Code CLI's output for the LLM step (#132): exit status, stdout, stderr and timing, nothing
+about what the hook should make of it. Shapes come from the T0 fact check of #132 (CLI 2.1.339) plus synthetic cases; its coded
+comments name each capture and what was not seen (a real usage limit, an expired token, a usage limit with exit 0, the placeholder's text).
 
 - **Install:** `claude_standin_install` copies it into a private 0755 folder (the locator refuses `tests/stubs/`), with the recorded bash
   as shebang; on Windows it writes `claude.cmd`, which runs the copy with that bash.
@@ -68,7 +70,8 @@ stdout, stderr, timing) and nothing about what the hook should make of it.
   the others play the scenario's mode (`tests/audit/test_audit_llm.sh`). No scenario, an unknown key or mode, or a bad value: exit 2 with one `claude stand-in:` line, before
   any output (`--version` included).
 - **Log:** each call writes `<log_dir>/<pid>.log` (`argc=`, one `argv=` per argument with `\` and newlines escaped, `cwd=`, `env=` per
-  variable name, `secret=<name> set|unset` for the login variables, never a value) and `<log_dir>/<pid>.stdin`. Nothing else is left.
+  variable name, `secret=<name> set|unset` for the login variables, never a value) and, unless it is `--version`,
+  `<log_dir>/<pid>.stdin`. Nothing else is left.
 - **Delay:** the stand-in waits in its own shell, with no child process (a Windows tree kill misses one), on a FIFO whose name it
   removes before the wait; a stop during the wait leaves only the two files above. The log then ends with `wait=start`, a test's sign
   that the wait has begun.
@@ -91,9 +94,6 @@ stdout, stderr, timing) and nothing about what the hook should make of it.
 | `connection-failed` | 1 | `is_error` true, status null, `api_error` `connection_failed` (captured from CLI 2.1.340 with a refused proxy) |
 | `retry-429` | 1 | nothing for `delay` (default 181 s, the CLI's own retries), then a 429 envelope |
 | `error-exit` | 1 | empty stdout, one `Error:` line on stderr |
-| `broken-install` | 1 | empty stdout, npm's placeholder line on stderr, also for `--version` |
+| `broken-install` | 1 | empty stdout, a provisional placeholder line on stderr, also for `--version` |
 | `hang` | killed | no output; waits as one process until a group stop |
 | `raw` | `exit` | `stdout` bytes, `stderr` line, after `delay`; with `hang=1` it waits after the output |
-
-The shapes come from the T0 fact check of #132 (CLI 2.1.339); the stand-in's coded comments name each capture and what was not seen
-(a real usage limit, an expired token, a usage limit with exit 0, the placeholder's exact text).

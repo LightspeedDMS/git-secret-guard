@@ -7,7 +7,7 @@ see the [LLM exemption cookbook](exemptions-llm.md).
 
 ## Example `.sensitive-info-allow`
 
-The names below are placeholders. Replace entries with the narrowest scope that fits your repository.
+The names below are placeholders.
 
 ```text
 # Additional settings locations. Each entry is a path or glob.
@@ -74,13 +74,13 @@ matches only new-name rows.
   claim is treated as a finding with `exception rejected`, subject to the ordinary finding filters.
 
 For a literal to drop a candidate, the full literal must appear in the cited row and the reported value must be wholly
-inside that literal. The hook checks the row as sent. With the example above:
+inside that literal. The hook checks the row as sent. Literal matching with the example above:
 
 | Cited row or name | Reported value | Result |
 |---|---|---|
 | `Use sample-host.example.invalid` in `docs/guide.md` | `sample-host.example.invalid` | Dropped by the full literal |
-| `Use sample-host.example.invalid.suffix` in `docs/guide.md` | `sample-host.example.invalid.suffix` | Reported because the value extends past the allowed literal |
-| `Use example.invalid` in `docs/guide.md` | `example.invalid` | Reported because the full literal is absent |
+| `Use sample-host.example.invalid.suffix` in `docs/guide.md` | `sample-host.example.invalid.suffix` | Not dropped: the value extends past the literal |
+| `Use example.invalid` in `docs/guide.md` | `example.invalid` | Not dropped: the full literal is absent |
 | `docs/runbooks/sample-host.example.invalid/a.md` as a new name | `sample-host.example.invalid` | Dropped by the `:paths` literal |
 
 Organization matches can drop before literal matching. Git author and committer identity matches are also filtered
@@ -95,7 +95,7 @@ This marker is separate from the [pattern scanners' inline markers](exemptions.m
 | Example | Expected handling |
 |---|---|
 | `host = <node>  # gsg:sensitive-ok Sample node name for this walkthrough` | An accurate reason can be accepted for a reported sample node |
-| `host = <node>  # gsg:sensitive-ok approved` | A vague reason is rejected |
+| `host = <node>  # gsg:sensitive-ok approved` | The model is told to reject a vague reason |
 | `host = <node>  # gsg:sensitive-ok` | No reason, so the marker has no effect |
 | `# gsg:sensitive-ok Sample node name` on the line above the value | No marker on the cited row, so the marker has no effect |
 
@@ -107,7 +107,7 @@ This marker is separate from the [pattern scanners' inline markers](exemptions.m
    `T1590` finding. Declare a variable without a default and set it in each environment's `.auto.tfvars`, build the
    identifier from injected variables, or read it from a data source, remote state, SSM or Secrets Manager.
 3. Move a legacy value when editing the line that contains it. If migration must wait, review and commit a
-   path-scoped exception first, such as the `T1590.005` entry above. Untouched legacy lines cannot produce findings.
+   path-scoped exception first, such as the `T1590.005` entry above. The hook reports only lines a commit adds.
    A repository-wide migration can use the [local opt-out](llm-scan.md#notice-and-controls).
 4. Supply a person's email, any IAM principal built from one, or a literal secret reference ID from outside the
    repository, such as Secrets Manager, SSM or a variable set in the run platform. These can be reported even in

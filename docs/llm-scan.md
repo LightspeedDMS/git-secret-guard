@@ -26,14 +26,12 @@ entries and reasons from the allow file are used locally. Only description entri
 request.
 
 The [repository scan](audit.md#the-llm-pass) (`git-secret-guard scan`) reuses this step for every commit of a history and also
-sends each commit's message, as a section `=== :message <commit>`. The shared prompt describes that section; the hook never writes
-one, so a commit check sends exactly what it sent before (the prompt's pinned digest in `llm_scan_assets_ok` changed, the notice
-revision `GSG_LLM_NOTICE_REV` did not).
+sends each commit's message, as a section `=== :message <commit>`; the hook never writes that section.
 
-The adapter starts in an empty private directory and receives the commit data on stdin. Claude Code runs with tools,
-ordinary setting sources, slash commands, session persistence and auto-memory disabled, and with strict MCP configuration.
-The child gets a restricted environment for login and connectivity, without Git variables or exported functions. Its
-launch configuration governs what the CLI can load. Claude Code still has access to its own login and can write its own
+The adapter starts in an empty private directory and receives the commit data on stdin. Claude Code is started with flags and
+variables that turn off tools, ordinary setting sources, slash commands, session persistence and auto-memory, and with strict
+MCP configuration. The child gets a restricted environment for login and connectivity, without Git variables or exported
+functions. Its launch configuration governs what the CLI can load. Claude Code still has access to its own login and can write its own
 operational files. See [environment and login](#environment-and-login), [isolation](#isolation) and
 [what the CLI writes](#what-the-cli-writes) for the adapter details.
 
@@ -52,9 +50,9 @@ git-secret-guard llm-scan cli claude
 ```
 
 `enable` turns the check on and clears cooldowns. `disable` turns it off across repositories until the next install:
-every install, the automatic update's included, turns it back on, keeps the cooldowns and lists the change in its
-output, `status` and `doctor` ([install.md](install.md#what-install-does)). The timeout defaults to 60 seconds
-and accepts whole seconds from 10 to 600. `cli` takes a registered adapter name. The default and only registered name is
+every install of your own (the automatic update's included) turns it back on, keeps the cooldowns and lists the change, or a
+WARNING when it cannot, in its output, `status` and `doctor` ([install.md](install.md#what-install-does)). The timeout defaults
+to 60 seconds and accepts whole seconds from 10 to 600. `cli` takes a registered adapter name. The default and only registered name is
 `claude`. An unregistered name exits 1 and lists the registered names. A setting that cannot be saved exits 1 and reports
 the write failure.
 
@@ -77,28 +75,23 @@ boolean or remove it.
 
 ## Limits and commit outcomes
 
-One LLM timeout bounds each wait of the LLM step. The first deadline starts when the step begins, after the pattern scan
-passes and the payload is prepared, and covers the allow-file and CLI checks. It restarts after the TruffleHog check before
-dispatch (a scan only when TruffleHog was [left to `commit-msg`](scan.md#trufflehog-at-commit-msg), run before anything is
-sent; otherwise the check returns at once), and then covers the wait for the context scan; context not scanned by then is
-withheld. Dispatch gets its own deadline, which starts after the context scan. So the lookup, the context wait and dispatch
-each have up to one LLM timeout, and that TruffleHog scan takes time from none of them. That TruffleHog scan and the
-context scanners stop at the scanner time limit (`SCAN_TIMEOUT_SECONDS`), as the pattern scan does. The hook can finish validating
-returned answers after it stops dispatch. A chunk closes after the row that reaches 100 KiB or 2,000 added rows. A continued ordinary hunk repeats up to three of its own preceding rows as context. Up to four chunks run at once. Rows larger than 256 KiB are withheld and identified as unchecked.
-At the dispatch deadline the hook stops active jobs and accounts for pending work. Findings returned before the deadline still block.
-Each commit costs the pattern scan's few seconds, mostly TruffleHog's start-up, plus the LLM step. In the benchmark of
-the earlier prompt (issue #133), a held-out commit took 8.6 to 9.7 s at the 95th percentile. Each deadline is 60 s by
-default, 10 to 600 s with `llm-scan timeout`.
+The LLM timeout (60 s by default, 10 to 600 s with `llm-scan timeout`) bounds three waits, each up to one timeout: the
+allow-file and CLI checks, the wait for the context scan (context not scanned by then is withheld) and dispatch. A TruffleHog
+scan [left to `commit-msg`](scan.md#trufflehog-at-commit-msg) runs before anything is sent and takes time from none of them;
+it and the context scanners stop at the scanner time limit (`SCAN_TIMEOUT_SECONDS`), as the pattern scan does
+([the clocks](#orchestrator)). At the dispatch deadline the hook stops active jobs and reports the rest as not checked;
+findings returned before the deadline still block. A chunk closes after the row that reaches 100 KiB or 2,000 added rows. A
+continued ordinary hunk repeats up to three of its own preceding rows as context. Up to four chunks run at once. Rows larger
+than 256 KiB are withheld and identified as unchecked. Each commit costs the pattern scan's few seconds, mostly TruffleHog's
+start-up, plus the LLM step. In the #133 benchmark of the earlier prompt, a held-out commit took 8.6 to 9.7 s at the 95th percentile.
 
-The model reports a value only when it is real and specific to the organization, not public, and useful to an attacker or
-harmful to a person ([`lib/scan/llm-prompt.md`](../lib/scan/llm-prompt.md)). When it is unsure of any of the three, it
-leaves the value out. A name, handle or address that only says who wrote, owns, maintains or reviews the code is not reported,
-so ownership files such as `CODEOWNERS` normally pass. An allow entry covers a model finding there
-([ownership files](exemptions-llm.md#ownership-and-attribution-files)).
-
-The step does not report a bare security control setting, such as a disabled certificate check or an open firewall
-rule. It reports a written note that ties a security gap to the organization's systems, in a comment or in a prose string
-inside JSON or YAML.
+The model is told to report a value only when it is real and specific to the organization, not public, and useful to an
+attacker or harmful to a person ([`lib/scan/llm-prompt.md`](../lib/scan/llm-prompt.md)), and to leave it out when unsure of
+any of the three. A name, handle or address that only says who wrote, owns, maintains or reviews the code is not to be
+reported, so ownership files such as `CODEOWNERS` normally pass. An allow entry covers a model finding there
+([ownership files](exemptions-llm.md#ownership-and-attribution-files)). A bare security control setting, such as a disabled
+certificate check or an open firewall rule, is not to be reported; a written note that ties a security gap to the
+organization's systems is, in a comment or in a prose string inside JSON or YAML.
 
 An unavailable check normally lets the commit proceed with one warning, such as:
 
@@ -124,25 +117,22 @@ own warning.
 | CLI failed or returned no usable answer object | `did not run correctly`, sometimes with `(exit <n>)` | None |
 | Local preparation or launch failure | `local problem`, with a detail when available (`scratch`, `jq`) | None |
 
-Cooldowns apply per adapter. If an adapter reports a future reset time, the hook uses it, capped at 24 hours. While the
-cooldown holds, the hook skips discovery and dispatch and appends `retrying after <HH:MM>, or now with git-secret-guard llm-scan enable`
-to the warning. A cooldown that ends on another local day shows its date, `<YYYY-MM-DD HH:MM>`, here and in status. A missing CLI is the exception: its warning appears on the first eligible commit and then at most once a day,
-and while its cooldown holds a commit passes without a warning. `git-secret-guard llm-scan disable` silences it until the next install,
-and `llm-scan enable` clears the cooldown: run it after [installing Claude Code](#status-and-doctor). If
-the hook cannot save that cooldown, it says `could not save the LLM cooldown`, leaves out the once-a-day hint and warns
-again on the next commit. A malformed or out-of-range cooldown is ignored.
+Cooldowns apply per adapter. If an adapter reports a future reset time, the hook uses it, capped at 24 hours. While the cooldown
+holds, the hook skips discovery and dispatch and appends `retrying after <HH:MM>, or now with git-secret-guard llm-scan enable` to
+the warning. A cooldown that ends on another local day shows its date, `<YYYY-MM-DD HH:MM>`, here and in status. A missing CLI is
+the exception: its warning appears on the first eligible commit and then at most once a day, and while its cooldown holds a commit
+passes without a warning. `git-secret-guard llm-scan disable` silences it until the next install, and `llm-scan enable` clears the
+cooldown: run it after [installing Claude Code](#status-and-doctor). If the hook cannot save that cooldown, it says
+`could not save the LLM cooldown`, leaves out the once-a-day hint and warns again on the next commit. A malformed or out-of-range
+cooldown is ignored.
 
-The hook prepares the payload and the context scope in its scratch folder before the pattern scan. If it cannot create
-that folder or write its files there (a full disk, for example), the check is unavailable with `local problem: scratch`
-and the commit passes once the pattern scan does. The scanners of the context scope start only once a usable CLI is found
-outside a cooldown, so a commit that sends nothing starts none. If they cannot start, nothing is sent: the check is
-unavailable with `local problem: context scan`. A Git or parsing failure while preparing the payload blocks as an
-internal failure, `the LLM check failed inside git-secret-guard (payload preparation)`, because it may be a defect in the
-hook rather than in the machine. The Claude adapter reads an error with no HTTP status and a cause of `connection_failed`
-or none as a network failure (Claude Code 2.1.340 behind a dead proxy reports `connection_failed`). It reports no reset time.
-It treats HTTP 429 as rate limiting. See [engine health](#engine-health-limits-outages-expired-login).
-A plan usage limit also says `rate limited` with the 5-minute cooldown, because Claude Code reports it with the same
-engine fields ([a known limit](rarities.md#claude-code-a-plan-usage-limit-reads-as-a-rate-limit)).
+If the hook cannot create its scratch folder or write its files there (a full disk, for example), the check is
+unavailable with `local problem: scratch` and the commit passes once the pattern scan does. The context scanners start only
+once a usable CLI is found outside a cooldown, so a commit without one starts none; if they cannot start, nothing is sent
+(`local problem: context scan`). A Git or parsing failure while preparing the payload blocks as
+`the LLM check failed inside git-secret-guard (payload preparation)`, because it may be a defect in the hook. How the Claude
+adapter maps engine errors to these causes: [engine health](#engine-health-limits-outages-expired-login); a plan usage limit
+can read as `rate limited` ([a known limit](rarities.md#claude-code-a-plan-usage-limit-reads-as-a-rate-limit)).
 
 Findings use the shipped rule catalogue and report paths, lines, rule IDs and codes, with values kept private. Below
 each finding, an indented line gives the rule's plain-language summary from the catalogue. Every block by
@@ -171,10 +161,8 @@ To bypass this check for one commit: git commit --no-verify
 ```
 
 A row ends in `exception rejected` when a [marker or `~` description](llm-allow.md) claim for it failed. A
-warning about unchecked work comes before the header. The steps are the [inline marker](llm-allow.md#inline-markers), an
-[allow entry](llm-allow.md#example-sensitive-info-allow) and the [opt-outs](#notice-and-controls). The other blocks below
-print the pass line first too, then their own lines. An invalid HEAD
-allow file blocks before dispatch when the commit has eligible material. See [the allow-file limits](llm-allow.md#walkthrough).
+warning about unchecked work comes before the header. The other blocks below also start with the pass line. An invalid HEAD
+allow file blocks before dispatch when the commit has eligible material ([the allow-file limits](llm-allow.md#walkthrough)).
 A returned answer object that breaks the contract blocks with:
 
 ```text
@@ -214,19 +202,15 @@ Claude Code found only inside them reads `on, claude not found`. Doctor lists re
 `llm-scan: claude is not found when this repository's folders are excluded`, or
 `llm-scan: claude cannot be located here; git cannot name this repository's folders` when git cannot name them.
 
-The missing-Claude warning in `status` and `doctor` is standing while the check is enabled and the locator cannot find
-Claude Code; at commit time it appears at most once a day. Install Claude Code in a trusted location available to the
-locator, or turn off the check machine-wide with `git-secret-guard llm-scan disable`. A repository opt-out leaves the
-machine setting enabled.
+`status` and `doctor` show the missing-Claude warning while the check is enabled and the locator cannot find Claude Code; at
+commit time it follows the [cooldown rules](#limits-and-commit-outcomes). Install Claude Code in a trusted location available
+to the locator, then run `git-secret-guard llm-scan enable` to clear the 24-hour cooldown so the next commit tries again; or
+turn the check off machine-wide with `git-secret-guard llm-scan disable` (a repository opt-out leaves it enabled).
 
-If you install Claude Code while the 24-hour cooldown of a missing CLI holds, your commits get no LLM check and no
-message until that cooldown ends. Run `git-secret-guard llm-scan enable` after installing it: that clears the cooldown,
-so the next commit is checked.
-
-On an Intel Mac, Homebrew leaves `/usr/local/bin` writable by the `admin` group. A Claude Code installed there with
-`npm install -g` is refused on every commit with a `refused: ... is group-writable` reason, because the locator cannot tell
-on macOS who else is in that group; a refusal starts no cooldown. Install Claude Code with its native installer, which
-puts it in `~/.local/bin`, or remove the group write bit from the folder the reason names (`chmod g-w <folder>`, with
+A Claude Code in a group-writable folder is refused on every commit with a `refused: ... is group-writable` reason (on macOS
+the locator cannot tell who else is in the group); a refusal starts no cooldown. On an Intel Mac, an `npm install -g` into a
+Homebrew `/usr/local/bin` writable by the `admin` group was seen to hit this. Install Claude Code with its native installer,
+which puts it in `~/.local/bin`, or remove the group write bit from the folder the reason names (`chmod g-w <folder>`, with
 `sudo` when you do not own it).
 
 ## Maintainer notes
@@ -241,13 +225,14 @@ and fails the whole scope when a scanner's `<scanner>.found` marker exists witho
 `_report_cross_check` blocks on in the primary scope. The primary scanner verdict uses its own reports.
 
 `llm_scan_prepare` builds the payload and the context tree only. `llm_scan_step` calls `llm_context_start` after
-`llm_scan_before_dispatch` returns 0 (CLI located, version accepted, no cooldown), so no context scanner starts for a commit
-that dispatches nothing (#161). A start failure is `unavailable:local` (detail `context scan`) and returns before dispatch; a
-started scope that fails or times out still withholds the whole scope. Then `trufflehog_before_dispatch` (`hooks/secret-scan`)
-runs a TruffleHog scan [left to `commit-msg`](scan.md#trufflehog-at-commit-msg) on the added lines; its block returns 1 with
-no outcome recorded. Right before `llm_scan_schedule`, a `GSG_TRUFFLEHOG_CLEAN` other than 1 is a `hook-error`: only a clean
-primary run with TruffleHog in it sets the flag. Tests: `tests/scan/test_trufflehog_deferral.sh`; no context scan without a CLI or
-in its cooldown: `test_missing_and_refused_clis_warn_without_dispatch` (`tests/scan/test_llm_hook.sh`).
+`llm_scan_before_dispatch` returns 0 (CLI located, version accepted, no cooldown), so a commit without a usable CLI outside a
+cooldown starts no context scanner (#161); a TruffleHog block after the start still ends a commit that sent nothing. A start
+failure is `unavailable:local` (detail `context scan`) and returns before dispatch; a started scope that fails or times out still
+withholds the whole scope. Then `trufflehog_before_dispatch` (`hooks/secret-scan`) runs a TruffleHog scan
+[left to `commit-msg`](scan.md#trufflehog-at-commit-msg) on the added lines; its block returns 1 with no outcome recorded. Right
+before `llm_scan_schedule`, a `GSG_TRUFFLEHOG_CLEAN` other than 1 is a `hook-error`: only a clean primary run with TruffleHog in it
+sets the flag. Tests: `tests/scan/test_trufflehog_deferral.sh`; no context scan without a CLI or in its cooldown:
+`test_missing_and_refused_clis_warn_without_dispatch` (`tests/scan/test_llm_hook.sh`).
 
 `llm_payload_collect` and `llm_payload_context` return 2 only when their scratch folder or empty scratch files cannot be
 made; `llm_scan_prep_failed` turns that into `unavailable:local` (detail `scratch`), which `llm_scan_step` reports right
@@ -269,26 +254,25 @@ the notice, identity, cooldown, CLI discovery and version checks. It checks the 
 against the expected SHA-256 digests in `llm_scan_assets_ok`. Update the digest when changing any of those assets.
 
 The suite's `GSG_ENV` sets `LC_ALL=C`, so only `test_utf8_commit_locales_preserve_payload_bytes` catches a missing export, and
-each byte-sensitive command on the LLM path must set `LC_ALL=C` on the command itself or inherit it from `local -x`
-since a plain `local` does not export the variable to child processes.
+each byte-sensitive command on the LLM path must set `LC_ALL=C` on the command itself or inherit it from `local -x` since a plain
+`local` does not export the variable to child processes.
 
-The first deadline starts when the LLM step begins after the primary scanners return a clean verdict. It bounds the CLI
-lookup and the version probe. `llm_scan_rearm` restarts it right after `trufflehog_before_dispatch` returns 0 (at once when
-TruffleHog already ran at `pre-commit`, so the re-arm happens with and without deferral), and from there it
-bounds the wait for the private context scanners (`llm_context_finish` withholds the whole private scope when it runs out); the
-context scanners keep running during the TruffleHog run. A second `llm_scan_rearm` starts the dispatch deadline after
-`llm_context_finish` and `llm_context_stop`. So the lookup, the context wait and dispatch each have up to one
-`LLM_SCAN_TIMEOUT`, the deferred TruffleHog run takes time from no LLM deadline, and the context scan takes none from dispatch (#161). Both stay bounded without it: each scanner runs under `timeout` with `SCAN_TIMEOUT_SECONDS` and a kill
-grace, `run_scanners` waits for that runner as for the primary scan, and `llm_context_stop` ends the context groups.
-Staged extraction and primary scanning happen before the first clock starts. The hook and runner use Bash's whole-second
-`$SECONDS`. The hook stops dispatch when it observes a backward reading, also one before either re-arm (`llm_scan_rearm`
-never clears `LLM_SCAN_EXPIRED`), and classifies unfinished work as a timeout. A forward jump can expire the deadline early.
-Chunk launch reserves two seconds before the deadline. The launcher records its PID
-before starting the CLI. At the dispatch break, the worker checks whether any
-remaining jobs have completed before it stops their groups. Signal and EXIT cleanup passes the scanner, reminder and
-LLM groups to one shared stop and reap operation. The worker removes temporary files before updating stopped state.
-Exit cleanup releases only a settings lock held by that worker and records a stop by atomic rename without acquiring the lock.
-On Windows, a chunk launcher waits outside the job directory until the worker records its PID and releases it.
+The first deadline starts when the LLM step begins after the primary scanners return a clean verdict. It bounds the CLI lookup and
+the version probe. `llm_scan_rearm` restarts it right after `trufflehog_before_dispatch` returns 0 (at once when TruffleHog already
+ran at `pre-commit`, so the re-arm happens with and without deferral), and from there it bounds the wait for the private context
+scanners (`llm_context_finish` withholds the whole private scope when it runs out); the context scanners keep running during the
+TruffleHog run. A second `llm_scan_rearm` starts the dispatch deadline after `llm_context_finish` and `llm_context_stop`. So the
+lookup, the context wait and dispatch each have up to one `LLM_SCAN_TIMEOUT`, the deferred TruffleHog run takes time from no LLM
+deadline, and the context scan takes none from dispatch (#161). Both stay bounded without it: each scanner runs under `timeout`
+with `SCAN_TIMEOUT_SECONDS` and a kill grace, `run_scanners` waits for that runner as for the primary scan, and `llm_context_stop`
+ends the context groups. Staged extraction and primary scanning happen before the first clock starts. The hook and runner use
+Bash's whole-second `$SECONDS`. The hook stops dispatch when it observes a backward reading, also one before either re-arm
+(`llm_scan_rearm` never clears `LLM_SCAN_EXPIRED`), and classifies unfinished work as a timeout. A forward jump can expire the
+deadline early. Chunk launch reserves two seconds before the deadline. The launcher records its PID before starting the CLI. At
+the dispatch break, the worker checks whether any remaining jobs have completed before it stops their groups. Signal and EXIT
+cleanup passes the scanner, reminder and LLM groups to one shared stop and reap operation. The worker removes temporary files
+before updating stopped state. Exit cleanup releases only a settings lock held by that worker and records a stop by atomic rename
+without acquiring the lock. On Windows, a chunk launcher waits outside the job directory until the worker records its PID and releases it.
 
 Each finished result is checked against its own chunk. The report sorts findings by raw path bytes, numeric line and rule.
 It suppresses repeated path, line, rule and value combinations and keeps a rejected exception annotation if any copy
@@ -338,12 +322,12 @@ commit.
   `PATH` = the CLI's folder plus the system folders, the adapter's set pairs and its pass-through names when set, nothing else:
   no `GIT_*`, no exported function, and no inherited entry bash cannot hold as a variable (`EXTRA.NAME`). Only the fixed pairs
   are on a command line; the pass-through `NAME=value` pairs go NUL-separated through a pipe on fd 3 to a small bash, which exports
-  them and runs the CLI under `env -u SHLVL` (bash's `exec` writes `SHLVL` itself). No pass-through value enters an argv, a file,
-  a log or the output, nor a trace file: every launcher stage starts without `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS` and
-  `BASH_XTRACEFD` and turns xtrace off first, and so does the feeder, even when the caller traces
-  (`test_no_pass_through_value_reaches_an_xtrace_file`). On Windows a native program also gets the names the MSYS runtime adds for it (`SYSTEMROOT`, `WINDIR`,
-  `MSYSTEM`) and, through `cmd.exe`, its own (`COMSPEC`, `PATHEXT`, `PROMPT`), all set by the platform, none inherited (Windows
-  Server 2019, Git for Windows 2.56).
+  them and runs the CLI under `env -u SHLVL` (bash's `exec` writes `SHLVL` itself). The launcher puts no pass-through value in an
+  argv, a file, a log, the output or a trace file (what the CLI does with its environment is its own): every launcher stage
+  starts without `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS` and `BASH_XTRACEFD` and turns xtrace off first, and so does the
+  feeder, even when the caller traces (`test_no_pass_through_value_reaches_an_xtrace_file`). On Windows a native program also
+  gets the names the MSYS runtime adds for it (`SYSTEMROOT`, `WINDIR`, `MSYSTEM`) and, through `cmd.exe`, its own (`COMSPEC`,
+  `PATHEXT`, `PROMPT`), all set by the platform, none inherited (observed on Windows Server 2019, Git for Windows 2.56).
 - **Files:** cwd `JOB/cwd` (empty), stdin the chunk file, stdout `JOB/out`, stderr `JOB/err`, each through `head -c` of
   `LLM_RUN_STORE_CAP` (16 MiB), so neither file grows past it and jq never reads more. Each `head` sink's exit status is
   checked apart from the CLI's (stopping at the cap is no failure): a failed sink (write error, file-size limit, disk full)
@@ -381,8 +365,9 @@ for a NUL argument and stop at a NUL in the input. git-secret-guard 1.7.0 refuse
 `test_no_jq_program_of_the_hook_calls_contains_or_inside` (`tests/project/test_llm_gates.sh`) refuses `contains(` and `inside(`
 in the hook and in `lib/`. Those builds also drop a trailing NUL byte under `jq -R -s`, and the byte comparison before decoding
 refuses that answer. String `index`, the regex functions with `\u0000` in a class, `gsub`, `ltrimstr`, `@tsv`, `--stream`,
-`--rawfile`, `--slurpfile`, `$ARGS` and `halt_error` behave the same on that jq and on 1.7.1. One more 1.6 difference: `try` (and `?`)
-around a generator swallows an error raised later in the pipeline. No shipped program raises one there.
+`--rawfile`, `--slurpfile`, `$ARGS` and `halt_error` behaved the same on that jq and on 1.7.1 (checked for #143, 2026-12-09).
+One more 1.6 difference: `try` (and `?`) around a generator swallows an error raised later in the pipeline. No shipped program
+raises one there.
 
 For reporting, call `llm_verdict_rules_load CATALOGUE` and `llm_verdict_mask_load PAYLOAD CLEAN_UNION`. The union contains the
 clean indices from completed chunks. Both loaders return 2 on local failure. Use `llm_verdict_display_path RAW_PATH` to set
@@ -396,7 +381,8 @@ the rows across chunks.
 "Isolated run" means the command line of #132 (`-p --model sonnet --effort low --tools "" --setting-sources "" --strict-mcp-config
 --disable-slash-commands --no-session-persistence --output-format json --system-prompt-file <file> --json-schema <schema>`), a
 3-line synthetic diff on stdin, from an empty private folder, under `env -i` with only the variables named. The probes used a
-small findings-only schema, not the shipped C4 schema: how the CLI handles the shipped schema is still to be checked.
+small findings-only schema, not the shipped C4 schema. Everything below is an observation of the #132 fact check (T0, 2026-12-08;
+the dead proxy T15, 2026-12-09) for the CLI versions named, not re-run since.
 
 #### Where it was checked
 
@@ -502,11 +488,10 @@ Nothing real was exhausted.
 - **Dead proxy (CLI 2.1.340, #132 T15):** with a refused proxy the envelope has `api_error_status` null, `api_error`
   `connection_failed`, exit 1 and an empty stderr; the result names `ECONNREFUSED` (`ENOTFOUND` for a host that does not
   resolve). The CLI took about 19 s to give up. The stand-in's `connection-failed` mode replays it.
-- **Retries:** with the default, the 429, 529 and API-key 401 runs made 11 requests, the later ones about 36 s apart (one 429 run:
-  requests at 0.4, 1.6, 2.7, 4.9, 9.0, 18.6, 37.6, 73.7, 110.7, 142.9 and 181.0 s); in these runs a 60 s deadline would have met
-  the call still retrying. `CLAUDE_CODE_MAX_RETRIES=1` made two requests (429). The variable cuts the number of requests; it does
-  not bound the time, so the runner's deadline stays. **Decided (T3b):** `LLM_CLI_ENV_SET` sets `CLAUDE_CODE_MAX_RETRIES=0`, so a
-  429, 529 or 401 ends after one request instead of retrying past the deadline.
+- **Retries:** with the default, the 429, 529 and API-key 401 runs made 11 requests over about 180 s; in these runs a 60 s
+  deadline would have met the call still retrying. `CLAUDE_CODE_MAX_RETRIES=1` made two requests (429). The variable cuts the
+  number of requests; it does not bound the time, so the runner's deadline stays. **Decided (T3b):** `LLM_CLI_ENV_SET` sets
+  `CLAUDE_CODE_MAX_RETRIES=0`, so a 429, 529 or 401 ends after one request instead of retrying past the deadline.
 - **No reset time** reaches the envelope in any case, not even when the 429 carried `anthropic-ratelimit-unified-reset`.
 - **Only documented** (strings in the 2.1.339 binary, not run): `api_error_type` is the response body's `error.type`, copied when
   it is a plain identifier, and after the retries of a 529 it is the type of the last response; `API_TIMEOUT_MS` and
@@ -555,8 +540,8 @@ Nothing real was exhausted.
   `CLAUDE_CONFIG_DIR` to an empty folder gives `no_credential`; a closed proxy port gives no output for at least 150 s (Linux),
   which the runner's deadline ends.
 - **Unsupported: Bedrock, Vertex and gateway logins.** `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `ANTHROPIC_BASE_URL`,
-  `ANTHROPIC_AUTH_TOKEN` and every other CLI or API override stay out. A user who logs in only that way gets `no_credential`,
-  which fails open: `unavailable login`, the commit unscanned by this step.
+  `ANTHROPIC_AUTH_TOKEN` and every other CLI or API override stay out. A login only that way does not reach the child; the run
+  fails open (`unavailable login` when the CLI reports `no_credential`), the commit unscanned by this step.
 
 #### Install forms and the child `PATH`
 
@@ -645,7 +630,7 @@ made no network connection, started no process, wrote no file under `HOME`, and 
 **Decided (T3b): the gate is a minimum version, 2.1.336,** not a pin of the checked versions (the CLI updates almost daily).
 `llm_cli_claude_version_ok` runs `<cli> --version` through the runner's version check ([The CLI runner](#the-cli-runner): an
 empty environment plus `HOME`, a private `TMPDIR` and the child `PATH`, cwd `JOB/cwd`), bounded by `LLM_RUN_VERSION_SECONDS`
-(10 s) and 256 bytes, with no network. The line must be exactly `<x.y.z> (Claude Code)`. Anything
+(10 s) and 256 bytes. The line must be exactly `<x.y.z> (Claude Code)`. Anything
 else, an older version, a failure or a hang is refused with `version <x.y.z> not supported` or `version unknown not supported`.
 Isolation and effort behaviour were observed only on the checked versions: a later version that changes them is a known risk.
 

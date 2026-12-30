@@ -25,9 +25,8 @@ Narrowest first. Pick the first one that fits.
 | `[skip]` | `generated/**` | nothing on matching paths is sent | the hook | the commit after it is committed |
 | `.secret-scan-ignore` | `tests/fixtures/**  # reason` | every scanner and the LLM step | the hook | the commit after it is committed |
 
-Prefer content over line numbers: line numbers move. Every form here matches content or paths. None names a line number.
-Literal, `*`, `:paths`, `[organization]`, `[settings]` and `[skip]` are decided by the hook alone, so they hold on every run. A
-marker or a `~description` is judged by the model each time.
+Every form here matches content or paths, never a line number, so it survives edits. A form the hook decides holds on every
+run; a marker or a `~description` is judged by the model each time.
 
 ## What you see
 
@@ -46,12 +45,12 @@ The scope column tells you what can drop the finding:
 
 - `hard-coded; move it to configuration` is a **settings-only** rule. In a [settings path](llm-allow.md#walkthrough) the value is
   expected and the finding is dropped.
-- `must not be in a repository` is a **never** rule. `[settings]` does not drop it. Only an `[allow]` entry, a marker or a skip does.
+- `must not be in a repository` is a **never** rule. `[settings]` does not drop it; the other forms of
+  [Which mechanism?](#which-mechanism) can.
 
 **The rule field of a literal does not narrow it.** A literal drops every finding whose value lies inside it on the matching
-paths, whatever rule the model chose. Verified: a literal written for `net-internal-domain` dropped the same host reported as
-`host-name`. So you do not have to guess the rule the model will pick for a literal. For `*` and `~` entries the rule or code does
-matter.
+paths, whatever rule the model chose, so you do not have to guess the rule the model will pick for a literal. For `*` and `~`
+entries the rule or code does matter.
 
 ## Inline marker: good and bad reasons
 
@@ -59,8 +58,8 @@ matter.
 HOST = "<node>"  # gsg:sensitive-ok made-up host name for this unit test, not a real server
 ```
 
-The marker works in the same commit. The model reads the reason and accepts it only if it explains why this value is safe here.
-Verified on Claude:
+The marker works in the same commit. The model is told to accept the reason only if it explains why this value is safe here.
+Observed with Claude on 2026-12-09:
 
 | Line | Result |
 |---|---|
@@ -84,12 +83,9 @@ config/services.json   # service endpoint map read at start-up
 envs/**                # per-environment settings, owned by the platform team
 ```
 
-Verified: an internal URL in `config/services.json` and an IP address in `envs/prod/network.hcl` were blocked, then dropped
-after this entry. JSON cannot hold a marker, so `[settings]` or an `[allow]` entry is the way for a JSON file.
-
-The built-in settings paths need no entry: `*.tfvars`, `*.auto.tfvars`, `*.tfvars.json`, `values*.yaml`, `values*.yml`,
-`global.yaml`, `configs/**` and `overlays/*/**` ([walkthrough](llm-allow.md#walkthrough)). Never rules still apply in settings
-files: a person's email, an account name or a secret's storage location stay findings there.
+JSON cannot hold a marker, so `[settings]` or an `[allow]` entry is the way for a JSON file. The
+[built-in settings paths](llm-allow.md#walkthrough) need no entry. Never rules still apply in settings files: a person's
+email, an account name or a secret's storage location stay findings there.
 
 ## JSON that is not configuration (`package.json`, `composer.json`, API samples)
 
@@ -103,16 +99,14 @@ id-email-personal package.json "<Maintainer Name> <maintainer@example.invalid>" 
 
 ## Lockfiles, minified and generated files
 
-Never sent: the root allow file and, at any depth, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.sum`,
-`Cargo.lock`, `poetry.lock`, `Gemfile.lock`, `composer.lock`, `*.min.js` and `*.min.css`. For other generated code:
+Common lockfiles and minified files are never sent ([the built-in list](llm-allow.md#walkthrough)). For other generated code:
 
 ```text
 [skip]
 generated/**  # generated from the reviewed OpenAPI spec
 ```
 
-Verified: an internal URL in `generated/client_config.py` blocked, then passed after the entry. `[skip]` sends nothing from those
-paths, neither content nor new names. The pattern scanners still check them.
+`[skip]` sends nothing from those paths, neither content nor new names. The pattern scanners still check them.
 
 ## CSV, TSV and other data files
 
@@ -123,8 +117,7 @@ No comment syntax. Use `*` entries for the rules that fire, scoped to the data f
 host-name tests/fixtures/** *  # synthetic host names for the parser tests
 ```
 
-Verified: two host names in `tests/fixtures/hosts.txt` blocked, then passed. For data that should never leave your machine at
-all, use `[skip]`.
+For data that should never leave your machine at all, use `[skip]`.
 
 ## Test fixtures and sample data with made-up people
 
@@ -147,8 +140,8 @@ Keep the path to the fixture folder. `T1589 tests/** *` would also pass a real c
 | Network diagrams | `T1590 docs/network/** *  # reviewed network diagrams` (the parent code covers addresses, ranges, VLANs and routes) |
 | A page named after a host | `host-name :paths cache.example.invalid  # page named after the documented host` |
 
-Verified: each of these blocked without its entry and passed with it. Names under reserved domains (`example.com`, `.invalid`,
-`.test`) were not reported in these runs, so they are the safer choice for new docs.
+In runs of 2026-12-09, names under reserved domains (`example.com`, `.invalid`, `.test`) were not reported, so they are the
+safer choice for new docs.
 
 ## Vendored code, third-party SDK samples, OpenAPI specs
 
@@ -162,10 +155,8 @@ api/openapi/**       # upstream specs with sample servers
 
 ## CI/CD and infrastructure
 
-- Variable references (`${{ secrets.X }}`, `var.x`, `{{ .Values.x }}`) are not values.
-- A hard-coded account ID, IP address or host in `main.tf` is a finding by design. Move it to a variable set in `.auto.tfvars` or
-  a data source ([infrastructure repositories](llm-allow.md#working-with-infrastructure-repositories)).
-- A workspace registry or variable-set folder that is your configuration: add it to `[settings]`.
+Variable references (`${{ secrets.X }}`, `var.x`, `{{ .Values.x }}`) are not values. A hard-coded account ID, IP address or
+host in `main.tf` is a finding by design: see [infrastructure repositories](llm-allow.md#working-with-infrastructure-repositories).
 
 ## Ownership and attribution files
 
@@ -178,11 +169,6 @@ api/openapi/**       # upstream specs with sample servers
 The `CODEOWNERS` entry also covers names, handles and emails in the comments of every `CODEOWNERS` file, the root one included:
 a comment that ties a named person to access then passes unless another rule, such as `host-name`, reports it.
 
-Verified: without entries, `CODEOWNERS` files at the root, under `.gitlab/` and in a subfolder passed on every run, with no
-finding from the model; a comment in one that tied a person to access was still reported. With the earlier prompt and
-without entries, the model reported the emails in `AUTHORS` and `package.json` on one run and not on another; with the
-entries, both runs passed. The entries remain cheap insurance.
-
 ## The organization's public names
 
 ```text
@@ -192,7 +178,6 @@ public-host status.example.invalid    # the public status page only
 public-email help@example.invalid     # the published support mailbox
 ```
 
-Verified: a role mailbox and an admin URL on a domain blocked, then passed after `public-domain`. Note what that means:
 **`public-domain` covers every subdomain**, including an admin or internal host on it. If only some hosts are public, list them
 with `public-host` and the mailboxes with `public-email`.
 
@@ -205,36 +190,34 @@ with `public-host` and the mailboxes with `public-email`.
 | One value everywhere | a literal with `**`: `host-name ** cache.example.invalid  # documented cache host` |
 | Many values of one kind in one folder | `*` for the rule on that folder |
 
-Prefer the literal: it allows that value and nothing else. `*` on `**` allows every value of the rule in the repository. Do not.
+Prefer the literal: it allows that value, or a part of it, and nothing else. `*` on `**` allows every value of the rule in the
+repository. Do not.
 
 A literal drops a finding only when the reported value lies wholly inside it ([the containment test](llm-allow.md#walkthrough)).
-Verified: the host literal above dropped `CACHE = "cache.example.invalid"`, but a `curl http://cache.example.invalid/warm` line was
-still reported as `internal-url`, because the model reported the whole URL. Add the URL as a literal of its own
+The host literal above drops `CACHE = "cache.example.invalid"`, but not a whole URL the model reports from a
+`curl http://cache.example.invalid/warm` line as `internal-url`. Add the URL as a literal of its own
 (`internal-url ** http://cache.example.invalid/warm  # documented warm-up endpoint`), or put such lines in configuration.
 
 ## A finding inside `.sensitive-info-allow`
 
-The root allow file is never sent to the model, so it cannot block the LLM step. Literals, `[organization]` values and reasons are
+The root allow file is never sent to the model, so the LLM step reports nothing in it. Literals, `[organization]` values and reasons are
 used locally. Only `~description` entries are sent, as a header. The pattern scanners do scan the file. A credential-shaped value
 in it blocks like anywhere else.
 
 ## Committing the entry first, and the first commit
 
-`.sensitive-info-allow` is read from HEAD. An entry staged with the change it covers does not apply (verified), and a repository
+`.sensitive-info-allow` is read from HEAD. An entry staged with the change it covers does not apply, and a repository
 with no commits has none. The sequence is in [Committing an exemption](exemptions.md#committing-an-exemption). The allow file commits
 on its own, because it is never sent. A marker needs no such step.
 
 ## An older allow file with `conduct-unprofessional`
 
 The `conduct-unprofessional` rule is retired. An entry that names it is still accepted, so an older file stays valid, but it
-allows nothing, for that rule or any other. Remove it when you next edit the file (verified: a file holding one committed and the
-next commit was checked normally).
+allows nothing, for that rule or any other. Remove it when you next edit the file.
 
 ## What not to do
 
 - `git commit --no-verify` for a false positive. Add the entry, so the next commit does not hit the same block.
-- `[skip] **`, or `*` on `**`. That turns the step off without saying so. Use the [local opt-out](llm-scan.md#notice-and-controls)
-  if that is what you mean.
+- `[skip] **`: it turns the step off without saying so (and `*` on `**` a rule). Use the
+  [local opt-out](llm-scan.md#notice-and-controls) if that is what you mean.
 - `[settings]` for code folders (`src/**`). Settings-only findings in code are the ones the step exists for.
-- A vague marker reason (`approved`, `ok`). It is rejected, and it tells the next reader nothing.
-- Values from a real system "temporarily" allowed. Move them to configuration.

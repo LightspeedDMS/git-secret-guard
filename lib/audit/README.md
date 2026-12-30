@@ -1,10 +1,9 @@
 # lib/audit: scanning a whole repository
 
 CLI only: the `scan` command ([docs/audit.md](../../docs/audit.md)). `scan.sh` (options, checks, private work dir, the supervisor
-that reruns the CLI as a worker unit through `lib/core/proc.sh` and prints its report only after a clean end, and the order of the
-steps), `walk.sh` (every commit of every ref plus the staged and work-tree snapshots, extracted into one scan tree, and the gaps:
-shallow, grafts, LFS), `policy.sh` (HEAD's exemptions, the excluded paths and the two scan variants with and without them),
-`engines.sh` (one run of each scanner adapter over a variant, the values recovered from their results), `report.sh` (grouping by
+and its worker unit, the order of the steps), `walk.sh` (every commit of every ref plus the staged and work-tree snapshots,
+extracted into one scan tree, and the gaps: shallow, grafts, LFS), `policy.sh` (HEAD's exemptions, the excluded paths and the two scan variants with and without them),
+`engines.sh` (the scanner adapter runs over both variants, the values recovered from their results), `report.sh` (grouping by
 value and place, the suppressing entry, the text and the versioned JSON), `sarif.sh` (the SARIF 2.1.0 log, a jq rewrite of that
 JSON document) and `mask.sh` (the one value mask). The LLM pass
 ([docs/audit.md](../../docs/audit.md#the-llm-pass)): `llm.sh` (switches, notice, build, dry-run estimate, merge, gaps), `llm_payload.sh`
@@ -17,5 +16,6 @@ checked) and `llm-notice.md` (the text of its first-run notice).
   the LLM step's files and the other files of this folder when the `scan` command runs; a missing or unreadable one is named and the scan exits 3. A damaged
   share therefore never stops `status` or `doctor` from reporting it.
 - **Never loaded by the hook.** Nothing in `lib/scan/` or `lib/core/` calls into this folder.
-- **Values:** in memory only; raw scanner results stay in the private work dir. Nothing derived from a value but its mask is printed
+- **Values:** in memory and the private work dir (raw scanner results, `trufflehog.values`); the LLM checkpoint holds the values the
+  model cited. Nothing derived from a value but its mask is printed
   or written to the JSON or the SARIF ([maintainer notes](../../docs/audit.md#maintainer-notes)).

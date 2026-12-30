@@ -1,9 +1,8 @@
 # lib/scan: what the hook runs on a commit
 
-Loaded by the hook; the CLI also loads `exempt.sh` (doctor reuses its exemption readers) and, for the `scan` command of
-`lib/audit/` ([docs/audit.md](../../docs/audit.md)), `extract.sh`, the two adapters and the LLM step's libraries (`llm-allow`, `llm-payload`, `llm-verdict`, `llm-run`, `llm-scan`,
-`llm-cli/claude`), loaded only when that command runs
-(`audit_scan_load`) and called as they are. Extraction of added lines and private-key frames (`extract.sh`, `extract.awk`), exemptions and staged path selection (`exempt.sh`), the report and the coverage
+Loaded by the hook; the CLI also loads `exempt.sh` (doctor reuses its exemption readers), and the `scan` command
+([docs/audit.md](../../docs/audit.md)) loads what it reuses only when it runs (`audit_scan_load` in `lib/audit/scan.sh`).
+Extraction of added lines and private-key frames (`extract.sh`, `extract.awk`), exemptions and staged path selection (`exempt.sh`), the report and the coverage
 reminder (`report.sh`), the scanner runner (`run-scanner.sh`), the adapters (`scanners/trufflehog.sh`, `scanners/betterleaks.sh`)
 and our betterleaks rule file (`betterleaks-rule.toml`).
 
@@ -14,7 +13,8 @@ The LLM scan step reads [llm-prompt.md](llm-prompt.md) for instructions, [llm-ru
   validates it against the rule catalogue `llm-rules.tsv`, and holds the one glob matcher, the built-in settings and skip lists and the
   lookups the LLM step calls (allow entries, organization names, `~` descriptions). Tests: `tests/scan/test_llm_allow.sh`.
 - **LLM payload** uses [llm-payload.sh](llm-payload.sh) and [llm-payload.awk](llm-payload.awk) to prepare the offline context scope
-  from the staged snapshot and render the private C3 blocks and citation manifest from scanner results.
+  from the staged snapshot and render the private C3 blocks and citation manifest from the staged diff and new paths, withholding
+  the context the scanners flagged.
 - **LLM answer checker** uses [llm-verdict.sh](llm-verdict.sh) and [llm-verdict.jq](llm-verdict.jq) for C4 validation, C2 filtering,
   and path masking. See the [maintainer interface](../../docs/llm-scan.md#answer-checker).
 - **LLM CLI runner** [llm-run.sh](llm-run.sh) runs one chunk through a coding-agent CLI as an isolated job (own process group, empty

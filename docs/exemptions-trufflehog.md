@@ -4,17 +4,12 @@ This page shows what to do when trufflehog blocks a commit on something that is 
 The syntax reference is [exemptions.md](exemptions.md). The other cookbooks are [betterleaks](exemptions-betterleaks.md) and
 [the LLM step](exemptions-llm.md). A real credential is never exempted. Remove it from the change and rotate it.
 
-trufflehog accepts only two exemptions here:
-
-- the inline marker `trufflehog:ignore` on the line that holds the value;
-- a path in [`.secret-scan-ignore`](exemptions.md#secret-scan-ignore-skip-paths), which skips the file for every scanner and for
-  the LLM step.
-
-**trufflehog has no exemption by value or by finding.** The hook never gives trufflehog a repository configuration, so it has
-no allowlist of strings, no rule-scoped entry and no fingerprint file. betterleaks has all of these (`.gitleaks.toml`,
-`.gitleaksignore`), but they never mute trufflehog. If a value trufflehog reports sits on a line that cannot hold a marker,
-there are two choices: exempt the whole path, or change the value so it no longer looks like a credential (see
-[Placeholders instead of exemptions](#placeholders-instead-of-exemptions)).
+**trufflehog has no exemption by value or by finding.** The hook never gives it a repository configuration, so it has no
+allowlist, no rule-scoped entry and no fingerprint file; betterleaks' `.gitleaks.toml` and `.gitleaksignore` never mute it.
+It accepts only the inline marker `trufflehog:ignore` and a path in [`.secret-scan-ignore`](exemptions.md#secret-scan-ignore-skip-paths).
+A value on a line that cannot hold a marker needs a path entry, or a value that no longer looks like a credential
+([Placeholders instead of exemptions](#placeholders-instead-of-exemptions)). The pass outcomes of the examples below were
+probed by hand with trufflehog 3.99.2 and betterleaks 1.9.0 on 2026-12-09.
 
 ## Which mechanism?
 
@@ -29,8 +24,7 @@ Narrowest first. Pick the first one that fits.
 | `.secret-scan-ignore` path or glob | the files it matches, all scanners and the LLM step | the commit after it is committed | yes |
 | `.secret-scan-ignore` on a whole folder, `**` | everything below | the commit after it is committed | yes, but it is loud and rarely right |
 
-Prefer content over line numbers: line numbers move. trufflehog has no line-number entry, but its markers stay on the line they
-mute, wherever that line moves.
+trufflehog has no line-number entry: its marker stays on the line it mutes, wherever that line moves.
 
 ## What you see
 
@@ -42,13 +36,13 @@ git-secret-guard: 2 potential secret(s) in lines this commit adds:
   trufflehog  Github (match)  app/config.yaml:3
 ```
 
-Most credential shapes are found by both scanners, so a line usually needs both markers. The guidance under the rows names
-the markers of the scanners that reported the line. `(match)` means a pattern matched. Nothing was checked against the vendor
+Most credential shapes are found by both scanners. The guidance under the rows lists the markers; use the marker of each
+scanner whose row names the line. `(match)` means a pattern matched. Nothing was checked against the vendor
 ([no verification](scan.md#limits)).
 
 ## A file that can hold a comment (YAML, code, shell, TOML, Markdown)
 
-Recommended: both markers at the end of the line.
+Recommended: at the end of the line, the marker of each scanner that reports it; both when both rows appear:
 
 ```yaml
 token: "<fake token>"  # trufflehog:ignore betterleaks:allow
@@ -56,7 +50,7 @@ token: "<fake token>"  # trufflehog:ignore betterleaks:allow
 
 - A marker works in the same commit. It is not read from HEAD.
 - The marker must be on the same line as the value. A marker on the line above mutes nothing.
-- `trufflehog:ignore` alone mutes only trufflehog, so betterleaks still blocks. Write both when both rows appear.
+- `trufflehog:ignore` alone mutes only trufflehog, so a betterleaks row still blocks.
 
 Do not: commit with `--no-verify`, or exempt the whole file when one line is the problem.
 
@@ -67,8 +61,8 @@ JSON has no comments, and a marker inside the value changes the value. Options, 
 1. **Replace the value with a placeholder** if nothing reads it as a real credential
    ([Placeholders instead of exemptions](#placeholders-instead-of-exemptions)).
 2. **A sibling key on the same line** carries the markers, when the value sits in a one-line object (example below).
-   Trade-off: this adds a key to the data. npm ignores `//` keys in `package.json`. A strict schema (`tsconfig.json`,
-   `composer.json` validation, an API contract) can refuse an unknown key, so check what reads the file first.
+   Trade-off: this adds a key to the data, and a strict schema (`tsconfig.json`, `composer.json` validation, an API
+   contract) can refuse an unknown key, so check what reads the file first.
 3. **A path entry** for files that only hold test data (example below). Trade-off: nothing in those files is scanned again,
    by any scanner or the LLM step.
 
@@ -98,8 +92,7 @@ generated/**           # code generated from the reviewed OpenAPI spec
 ```
 
 - `*` does not cross `/`. Use `**/` for a file name at any depth ([globs](exemptions.md#secret-scan-ignore-skip-paths)).
-- A lockfile that holds a registry token in a URL usually means the token came from a local `.npmrc`. Remove it from the URL
-  and regenerate the lockfile. An exemption is the wrong fix there.
+- A registry token in a lockfile URL: remove it from the URL and regenerate the lockfile. An exemption is the wrong fix there.
 
 Do not: exempt `dist/**` or `build/**` if a build step can copy configuration into them.
 
@@ -115,7 +108,8 @@ If one column holds the problem values, generate them in the test at run time in
 
 ## `.env.example` and sample configuration
 
-Recommended: no exemption. Write placeholders that do not look like a credential. These all passed both scanners:
+Recommended: no exemption. Write [placeholders](#placeholders-instead-of-exemptions) that do not look like a credential.
+These all passed both scanners:
 
 ```text
 GITHUB_TOKEN=<your GitHub token>
@@ -126,7 +120,7 @@ DB_PASSWORD=<set in CI>
 
 A placeholder that looks like a word after a password key (`DB_PASSWORD=__set_in_ci__`) was still reported by betterleaks'
 `generic-password` rule. Keep placeholders empty, in angle brackets or as a variable reference. If a sample must keep a
-realistic-looking value, the marker goes after it (`#` starts a comment in most dotenv parsers, but check yours).
+realistic-looking value, the marker goes after it (check that your dotenv parser reads `#` as a comment).
 
 ## Test fixtures and sample data (fake keys, recorded HTTP cassettes, golden logs, snapshots)
 
@@ -142,8 +136,8 @@ Scope the path to the fixture folder, never to `tests/**`: test code is where a 
 
 ## Documentation and tutorials
 
-Recommended: a placeholder (`ghp_...`, `<your token>`). Both passed both scanners. If a tutorial must show a full sample from
-vendor docs, mark the line inside the code block:
+Recommended: a [placeholder](#placeholders-instead-of-exemptions) (`ghp_...`, `<your token>`). If a tutorial must show a full
+sample from vendor docs, mark the line inside the code block:
 
 ```text
 export GITHUB_TOKEN=<fake token>  # trufflehog:ignore betterleaks:allow
@@ -163,20 +157,15 @@ folder usually needs the path entry. Re-check the entry when the vendored copy i
 
 ## CI/CD and infrastructure
 
-References to secrets are not secrets and pass without an entry: `${{ secrets.DEPLOY_TOKEN }}`, `{{ .Values.db.password }}`,
+References to secrets are not secrets and passed without an entry: `${{ secrets.DEPLOY_TOKEN }}`, `{{ .Values.db.password }}`,
 `var.db_password`, an empty Helm value. A literal credential in a Terraform variable file, Helm values or a Kubernetes manifest is
 a real finding. Move it to the secret store your pipeline reads.
 
 ## One value that recurs across many files
 
-trufflehog has no value allowlist. Options:
-
-- Markers on each line, if the files can hold comments.
-- One shared fixture file that the tests read, exempted by its path, instead of copies.
-- A placeholder that is not a credential shape.
-
-betterleaks can allow one value everywhere ([betterleaks cookbook](exemptions-betterleaks.md#one-value-that-recurs-across-many-files)),
-but that never mutes trufflehog.
+Markers on each line, if the files can hold comments; else one shared fixture file that the tests read, exempted by its path,
+instead of copies; or a placeholder. betterleaks can allow one value everywhere
+([betterleaks cookbook](exemptions-betterleaks.md#one-value-that-recurs-across-many-files)), but that never mutes trufflehog.
 
 ## A finding inside `.secret-scan-ignore` itself
 
@@ -185,15 +174,10 @@ the commit. Describe the data in the reason, never quote it.
 
 ## First commit, and committing the exemption first
 
-`.secret-scan-ignore` is read from HEAD. A repository with no commits has no HEAD, so no exemption applies to the first commit,
-and an entry staged together with the file it exempts does not apply either. Commit the entry first:
-[Committing an exemption](exemptions.md#committing-an-exemption). A marker needs no such step.
-
-## What a commit can never do
-
-A commit cannot exempt itself: the ignore file comes from HEAD, never from the index or the work tree. If a commit could add its
-own exemption, anyone could add a credential and the entry that hides it in one step, and review would see only the result.
-[HEAD only](exemptions.md#secret-scan-ignore-skip-paths).
+`.secret-scan-ignore` is read from HEAD, never from the index or the work tree: an entry applies from the commit after the
+one that adds it, never to the first commit of a repository, so a commit cannot add a credential and the entry that hides it
+in one step. Commit the entry first: [Committing an exemption](exemptions.md#committing-an-exemption). A marker needs no such
+step.
 
 ## Placeholders instead of exemptions
 

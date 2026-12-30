@@ -181,6 +181,79 @@ test_the_pass_line_uses_the_singular_for_one_commit() {
     assert_not_contains "$OUT" "1 commits" "no '1 commits'"
 }
 
+# ^ external identity of Dependabot's commits and its sign-off trailer, read from real Dependabot pull requests (#223)
+DEPENDABOT_AUTHOR='dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>'
+DEPENDABOT_TRAILER='Signed-off-by: dependabot[bot] <support@github.com>'
+
+# ^ why a login argument, not the env of dco_check; DCO_PR_AUTHOR is the event's pull request author in CI
+dco_check_by() {
+    local login="$1"
+    shift
+    run_cap env -i "${GSG_ENV[@]}" DCO_PR_AUTHOR="$login" "${TEST_BASH:-bash}" "$DCO_SCRIPT" "$@"
+}
+
+test_a_dependabot_pull_request_of_dependabot_commits_passes_and_counts_them() {
+    dco_repo dependabot_pr || return 1
+    dco_commit $'Bump the github-actions group\n\n'"$DEPENDABOT_TRAILER" --author "$DEPENDABOT_AUTHOR" || return 1
+    dco_commit "Bump actions/checkout, no trailer" --author "$DEPENDABOT_AUTHOR" || return 1
+    dco_check_by 'dependabot[bot]' "$DCO_BASE" HEAD
+    assert_rc 0 "Dependabot's own commits in Dependabot's own pull request"
+    assert_contains "$OUT" "2 commits checked" "the count stays"
+    assert_contains "$OUT" "2 by Dependabot in its own pull request" "says how many were accepted as Dependabot's"
+}
+
+test_a_commit_claiming_dependabot_fails_outside_a_dependabot_pull_request() {
+    dco_repo dependabot_spoof || return 1
+    dco_commit $'looks like Dependabot\n\n'"$DEPENDABOT_TRAILER" --author "$DEPENDABOT_AUTHOR" || return 1
+    dco_check "$DCO_BASE" HEAD
+    assert_rc 1 "no pull request author: judged like any commit"
+    local login
+    for login in a-contributor 'Dependabot[bot]' dependabot ''; do
+        dco_check_by "$login" "$DCO_BASE" HEAD
+        assert_rc 1 "pull request author [$login]"
+        assert_contains "$ERR" "looks like Dependabot" "[$login] names the commit"
+    done
+}
+
+test_another_authors_commit_in_a_dependabot_pull_request_needs_its_own_sign_off() {
+    dco_repo dependabot_mixed || return 1
+    dco_commit "Bump the github-actions group" --author "$DEPENDABOT_AUTHOR" || return 1
+    dco_commit "maintainer fix-up, unsigned" || return 1
+    local bad
+    bad="$(gitx rev-parse --short HEAD)" || return 1
+    dco_check_by 'dependabot[bot]' "$DCO_BASE" HEAD
+    assert_rc 1 "an unsigned commit by another author"
+    assert_contains "$ERR" "1 of 2 commits" "only the other commit is counted as unsigned"
+    assert_contains "$ERR" "$bad" "names the other commit"
+    assert_not_contains "$ERR" "Bump the github-actions group" "Dependabot's commit is not named"
+    gitx commit -q --amend --no-verify -s --no-edit || return 1
+    dco_check_by 'dependabot[bot]' "$DCO_BASE" HEAD
+    assert_rc 0 "the fix-up signed off by its author"
+    assert_contains "$OUT" "1 by Dependabot in its own pull request" "one accepted as Dependabot's"
+}
+
+test_a_near_miss_of_dependabots_identity_fails_in_a_dependabot_pull_request() {
+    local author n=0
+    dco_repo dependabot_near || return 1
+    for author in 'dependabot[bot] <someone@example.invalid>' 'Dependa Bot <49699333+dependabot[bot]@users.noreply.github.com>' \
+        'dependabot[bot] <support@github.com>' 'dependabot <49699333+dependabot[bot]@users.noreply.github.com>'; do
+        n=$((n + 1))
+        dco_commit "near miss $n" --author "$author" || return 1
+        dco_check_by 'dependabot[bot]' HEAD~1 HEAD
+        assert_rc 1 "author [$author]"
+        assert_contains "$ERR" "near miss $n" "[$author] names the commit"
+    done
+}
+
+# shellcheck disable=SC2016
+test_the_dco_job_passes_the_pull_request_author_from_the_event() {
+    local job
+    job="$(awk '/^  dco:$/ { on = 1; next } on && /^  [^ #]/ { exit } on' "$GSG_PROJECT/.github/workflows/tests.yml")" || return 1
+    assert_contains "$job" 'PR_BASE: ${{ github.event.pull_request.base.sha }}' "the dco job's block was cut out"
+    printf '%s\n' "$job" | grep -qxF '          DCO_PR_AUTHOR: ${{ github.event.pull_request.user.login }}' ||
+        fail "the dco job's check step does not pass the event's pull request author as DCO_PR_AUTHOR"
+}
+
 # shellcheck disable=SC2016
 test_the_ci_workflow_runs_the_check_on_pull_requests_only() {
     local wf="$GSG_PROJECT/.github/workflows/tests.yml"

@@ -446,7 +446,7 @@ and not part of `tests.yml`. It runs only by `workflow_dispatch`.
 
 - **Starting it.** By hand only: `gh workflow run platforms.yml --ref BRANCH` runs every job (about 45 minutes, the Rocky source builds and the three suites dominate); `-f only=unit` runs only the `facts` job and `platform-unit` (the launcher and module unit tests), a quick check while iterating. There is no push, pull request or schedule
   trigger on purpose: a run costs hours of hosted runners and its answer changes only when the product or a pinned image does; run it before a release and when `lib/gitup/gitup*.sh`, the platform scripts or a pin change.
-  A branch can iterate with a temporary `push:` trigger, which must not be merged. Third-party actions are pinned by full SHA. The concurrency group names the commit.
+  A branch can iterate with a temporary `push:` trigger, which must not be merged. Third-party actions are pinned by full SHA; Dependabot proposes their updates ([agents.md](agents.md#dependabot-pull-requests)). The concurrency group names the commit.
   Job logs are readable through the API only when the whole run has ended; every job uploads its log as an artifact (`gh run download RUN -n NAME`).
 - **The runner.** `ubuntu-24.04`, 4 vCPUs, 16 GB, rootless podman 4.9.3 with crun 1.14.1 and cgroups v2, `/dev/kvm` present (`crw-rw---- root kvm`; a udev rule makes it usable), qemu from apt.
   `windows-2025` is elevated and has winget 1.11 with `Git.Git`.

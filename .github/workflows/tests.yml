@@ -62,6 +62,7 @@ jobs:
           echo "base_ref=$base_ref" >>"$GITHUB_OUTPUT"
 
   # Developer Certificate of Origin (DCO.txt): every commit of the pull request, merge commits aside, carries a Signed-off-by line equal to its author.
+  # Dependabot's own commits pass without one only in a pull request opened by dependabot[bot] (CONTRIBUTING.md, "Sign your commits (DCO)").
   dco:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -75,6 +76,7 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          DCO_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           # the base branch's copy of the script judges the pull request, so a change to the check cannot pass itself;
           # the checked-out copy runs only when the base has none yet (the pull request that adds the script)

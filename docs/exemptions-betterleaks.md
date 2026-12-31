@@ -34,10 +34,6 @@ Prefer content over line numbers: line numbers move ([Fingerprints](#fingerprint
 2. **Never write the value you allow into the file.** betterleaks skips files named `gitleaks.toml`, but trufflehog does not:
    an allowlist that quotes a full token blocks the commit that adds it. Match a prefix, the variable name or a stopword instead.
 
-A committed `.gitleaks.toml` that betterleaks refuses to load (for example one naming a rule only gitleaks has) is skipped
-whole, `.gitleaksignore` with it, and every commit warns
-([a config betterleaks refuses](exemptions.md#the-repositorys-own-betterleaks-configuration)).
-
 ## What you see
 
 ```text
@@ -80,14 +76,9 @@ mutes nothing.
 config/app.json:generic-api-key:3
 ```
 
-- One line mutes that rule at that path and line number, in this and every later commit. Other findings in the same file
-  still block.
-- **Brittle:** the hook scans only added lines. An untouched line that moves does not matter. But when the line is edited and
-  lands on another number, the fingerprint no longer matches and the commit blocks again.
-- Comment lines (`#`) are allowed. Say why the value is safe.
-- More than 20,000 lines is an error that blocks.
-
-Use a fingerprint when nothing else fits and the file is stable. For anything that is edited, prefer a `regexes` entry.
+A fingerprint mutes one rule at one path and line number ([syntax](exemptions.md#the-repositorys-own-betterleaks-configuration));
+say in a `#` comment why the value is safe. **Brittle:** when the line is edited and lands on another number, the commit blocks
+again. Use one only when nothing else fits and the file is stable; for anything that is edited, prefer a `regexes` entry.
 
 ## One value that recurs across many files
 
@@ -157,10 +148,9 @@ in the range reserved for fiction, `555-0100` to `555-0199`, pass without an ent
 | One test card in code | `card = "<test card>"  # betterleaks:allow` |
 | A JSON fixture you cannot mark | the printed fingerprint (`tests/fixtures/payment.json:pii-credit-card:2`), or a path in `.secret-scan-ignore` |
 
-The `pii-*` rules belong to git-secret-guard, not to your config. A `.gitleaks.toml` that loads turns them off
-([PII rules](scan.md#pii-rules)), so think twice before adding one only to allow a test card. A `targetRules` that names a
-`pii-*` rule your config does not define makes betterleaks refuse the whole file (`target rule ID 'pii-credit-card' does not
-exist`). The config is then skipped, `.gitleaksignore` with it.
+Do not add a `.gitleaks.toml` only to allow a test card: one that loads turns the `pii-*` rules off
+([PII rules](scan.md#pii-rules)), and a `targetRules` naming a `pii-*` rule it does not define makes betterleaks refuse it
+(`target rule ID 'pii-credit-card' does not exist`).
 
 ## A lone AWS access key ID
 
@@ -180,13 +170,8 @@ differences:
 ## A finding inside the exemption files
 
 - `.gitleaks.toml`: betterleaks skips the name, trufflehog scans it. Never quote a full value (rule 2 above).
-- `.gitleaksignore`: fingerprints hold no values. A root `.gitleaksignore` in a commit is scanned under the name
-  `.gitleaksignore.gsg-committed`, so a fingerprint for a finding inside it uses that name
+- `.gitleaksignore`: a fingerprint for a finding inside it uses the name `.gitleaksignore.gsg-committed`
   ([details](exemptions.md#the-repositorys-own-betterleaks-configuration)).
 - `.secret-scan-ignore`: always scanned, whatever its patterns. Never quote a value in a reason.
 
-## Committing the exemption first, and the first commit
-
-`.gitleaks.toml` and `.gitleaksignore` apply from the commit after the one that adds them, never to the first commit of a
-repository: [Committing an exemption](exemptions.md#committing-an-exemption). The names `.betterleaks.toml` and
-`.betterleaksignore` are never read: rename them to `.gitleaks.toml` and `.gitleaksignore`.
+An entry in any of these files applies from the next commit: [Committing an exemption](exemptions.md#committing-an-exemption).

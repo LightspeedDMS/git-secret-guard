@@ -1,10 +1,9 @@
 # Scanning a whole repository (`scan`)
 
 `git-secret-guard scan` runs the two scanners of the commit hook, TruffleHog and Betterleaks, over everything a repository already
-holds: every commit reachable from any ref, and the staged, unstaged and untracked changes. It answers "did a secret get in before the
-hook was installed, or past it?" After the two scanners, an [LLM pass](#the-llm-pass) asks an LLM for sensitive information no pattern
-matches (internal host names, people, customers), as the hook's [LLM step](llm-scan.md) does for a commit. The scan changes nothing in
-the repository and prints no secret: each value is masked, and no LLM finding shows its value.
+holds: every commit reachable from any ref, and the staged, unstaged and untracked changes. Then an [LLM pass](#the-llm-pass) asks an
+LLM for sensitive information no pattern matches, as the hook's [LLM step](llm-scan.md) does. The scan changes nothing in the
+repository and prints no secret: each value is masked, and no LLM finding shows its value.
 
 ```bash
 git-secret-guard scan                    # the repository of the current folder
@@ -16,8 +15,7 @@ git-secret-guard scan --no-llm           # the two scanners only
 git-secret-guard scan --fresh            # forget the LLM checkpoint and check every chunk again
 ```
 
-It needs an install (it reads the scanner and `setsid` paths from the installed `settings`, like the hook), jq and git >= 2.54. It is a CLI
-command, not part of a commit: the hook never loads it.
+It needs an install (it reads the scanner and `setsid` paths from the installed `settings`, like the hook), jq and git >= 2.54.
 
 ## Exit status
 
@@ -27,10 +25,9 @@ command, not part of a commit: the hook never loads it.
 | 1 | complete, at least one finding |
 | 2 | usage error: an unknown option, a `--format` other than `text`, `json` or `sarif`, more than one repository, a path that is not a folder or not in a git repository, `--no-llm` with `--dry-run` or `--fresh` |
 | 3 | incomplete: at least one gap (an LLM pass that did not run or did not check every chunk is one) or one engine that did not run or finish, or a step that failed (no install, no jq, no usable `setsid` outside Windows, an old git); findings that were found are still listed |
-| 130, 129, 143 | interrupted by Ctrl-C (SIGINT), a hang-up (SIGHUP) or SIGTERM: the scan stops, during the history walk or a scanner alike, no further scanner starts, nothing is printed on stdout (no partial report), and the private work dir is removed |
+| 130, 129, 143 | interrupted by Ctrl-C (SIGINT), a hang-up (SIGHUP) or SIGTERM, in any step: nothing is printed on stdout (no partial report), and the private work dir is removed |
 
-Exit 3 outranks exit 1: a scan with findings and a gap exits 3, and the findings are in the output. The report, text, JSON or SARIF, is
-printed only once every step has finished, and the exit status is the same in all three.
+Exit 3 outranks exit 1. The report (any format) is printed only once every step has finished.
 
 `--dry-run` prints the [estimate](#dry-run) and exits 0, or exits 3 with the reason on stderr when the LLM pass is switched off, HEAD's
 `.sensitive-info-allow` is invalid, the checkpoint cannot be read or the adapter's estimate basis cannot be read.
@@ -48,7 +45,7 @@ printed only once every step has finished, and the exit status is the same in al
 
 - **Every ref:** `git rev-list --all`, so branches, tags, remote-tracking refs, notes and the stash. Commits only a reflog still
   holds are not scanned.
-- **Ignored untracked files** (`.gitignore`) are not part of the work-tree scan; git does not add them either.
+- **Ignored untracked files** (`.gitignore`) are not part of the work-tree scan.
 - **A bare repository** has no work tree: the coverage says `none`, which is not a gap.
 - **A repository without commits** is scanned through its staged and work-tree changes only.
 - **Submodules** are not entered: scan each one on its own.
@@ -78,7 +75,7 @@ identity, and in a bare repository). Only its first 32 MiB, up to a NUL byte, ar
 
 ## The value mask
 
-Every value is shown masked, by one function (`audit_mask` in `lib/audit/mask.sh`), in the text, the JSON and the SARIF alike:
+Every value is shown masked, in the text, the JSON and the SARIF alike:
 
 - A value of 12 characters or more shows its first 4 and last 2 characters, with one `*` per hidden character between them.
 - A value under 12 characters is all `*`, one per character.
@@ -138,9 +135,8 @@ A later version may add fields; a field changes meaning or goes away only with a
 
 ## SARIF (`--format sarif`)
 
-One [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log on stdout with one run, for code-scanning
-tools. jq builds it from the JSON document above, so it holds the same findings, masks and suppressed entries and nothing more.
-Nothing is uploaded.
+One [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log on stdout with one run, built from the JSON
+document above: the same findings, masks and suppressed entries, nothing more. Nothing is uploaded.
 
 | SARIF | From the JSON document |
 |---|---|
@@ -155,15 +151,12 @@ Nothing is uploaded.
 | `invocations[0].toolExecutionNotifications[]` | `level` `error`, one per gap (`gap <kind>: <text>`) and one per error line of an engine that did not run or finish (`engine <name> did not run or did not finish: <line>`) |
 | `properties` of the run | `repository`, `status` and `coverage` |
 
-No `fingerprints` or `partialFingerprints` are written: a fingerprint would be derived from the value. The tests check every
-field the SARIF 2.1.0 schema requires with jq.
+No `fingerprints` or `partialFingerprints` are written: a fingerprint would be derived from the value.
 
 ## Exemptions and suppressed entries
 
-The exemptions at HEAD apply, as in the hook ([exemptions.md](exemptions.md)): `.secret-scan-ignore`, the inline markers
-`trufflehog:ignore`, `gitleaks:allow` and `betterleaks:allow`, and Betterleaks' `.gitleaks.toml` and `.gitleaksignore`. They apply to
-every commit and to the uncommitted changes. What they hide is not a finding and does not change the exit status, but it is listed
-under `suppressed` (the text form gives the count) with the entry that hid it:
+The exemptions at HEAD ([exemptions.md](exemptions.md)) apply to every commit and to the uncommitted changes. What they hide is not
+a finding and does not change the exit status; it is listed under `suppressed` (the text form gives the count) with the entry that hid it:
 
 | `suppressed_by.kind` | `file`, `line` | `reason` |
 |---|---|---|
@@ -179,9 +172,8 @@ under `suppressed` (the text form gives the count) with the entry that hid it:
 
 A `.secret-scan-ignore` the hook would refuse (a pattern without a reason, a bad line) is a gap of kind `exemptions` that names the
 line, and the scan goes on without any path exemption (exit 3). A HEAD `.gitleaks.toml` Betterleaks refuses to load is skipped whole,
-with its `.gitleaksignore`, and the hook's skip sentence is printed on stderr: as in the hook this hides nothing, so it is not a gap.
-Betterleaks files that cannot be applied for another reason (a load that times out, for example) are a gap of kind `exemptions`, and
-the scan runs without them.
+with its `.gitleaksignore`, as in the hook (a note on stderr, not a gap: it hides nothing). Betterleaks files that cannot be applied
+for another reason (a load that times out) are a gap of kind `exemptions`, and the scan runs without them.
 
 ## Gaps
 
@@ -196,7 +188,7 @@ A gap is something the scan could not cover; any gap makes the exit status 3.
 | `uncommitted` | the staged or work-tree snapshot could not be made (an index with unmerged entries, for example) |
 | `exemptions` | HEAD's `.secret-scan-ignore` or Betterleaks files could not be read or applied |
 | `refs` | the refs holding a commit could not be listed |
-| `llm` | the LLM pass did not run (switched off, first run with its notice, no CLI, a scanner that did not finish so the rows it passed are not known, an invalid HEAD `.sensitive-info-allow`, an unusable checkpoint), or a commit or one chunk of it was not checked; each names its cause ([the LLM pass](#the-llm-pass)) |
+| `llm` | the LLM pass did not run (no CLI, an unusable checkpoint, or a scanner that did not finish: the rows it passed are not known), or a commit or one chunk of it was not checked; each names its cause ([the LLM pass](#the-llm-pass)) |
 
 An engine that does not run or does not finish is not a gap: it is listed under `engines` (text: `ENGINE ... did not run or did not
 finish`) and the other engine's findings are still reported, with exit 3.
@@ -231,10 +223,9 @@ commit's header (a name or email inside the message or a row is sent). A large u
 ### The first run and the switches
 
 The first scan that would send anything prints the notice on stderr, sends nothing and reports a gap (exit 3); the next scan sends. Its
-record is `<state dir>/scan/notice`, its own (the hook's notice record is not read), so answering the hook's notice does not answer
-this one. The switches of the hook apply: `git-secret-guard llm-scan disable` and `git config --local gsg.llmScan false` turn the
-pass off, which is a gap (exit 3): the scan says the repository was not fully checked. `--no-llm` runs the two scanners only and is
-no gap. An invalid HEAD `.sensitive-info-allow` is a gap naming its line, and nothing is sent.
+record, `<state dir>/scan/notice`, is not the hook's: answering one notice does not answer the other. `git-secret-guard llm-scan
+disable` and `git config --local gsg.llmScan false` turn the pass off, which is a gap (exit 3); `--no-llm` is no gap. An invalid HEAD
+`.sensitive-info-allow` is a gap naming its line, and nothing is sent.
 
 ### Dry run
 
@@ -254,12 +245,10 @@ How the estimate is computed, and from which measured numbers: [llm-cli-adapters
 Each checked chunk's answer is saved as it arrives in `<state dir>/scan/<sha256 of the repository's common dir>/chunks.jsonl` (owner-only,
 one line per chunk). A chunk's key is the SHA-256 of the adapter, its model arguments, the digest of the prompt, catalogue and schema,
 HEAD's allow descriptions and the chunk's body, so the next scan sends only chunks it has not seen with that setup: after a stop, a
-quota or a Ctrl-C, run the scan again and it resumes. The first line of a key wins. The report reads one copy of the checkpoint
-made after the last call; a chunk counted as checked whose line is gone by then (an uninstall or a `--fresh` scan of the same
-repository meanwhile) is a gap, `its saved answer is no longer in the checkpoint`. A saved line that cannot be merged into the report
-(an edited checkpoint) is a gap of its unit only, `its saved answers could not be merged`; every other unit's findings are still
-reported. A saved answer is filtered again with today's
-HEAD `.sensitive-info-allow` when the report is made. `--fresh` removes the checkpoint before the run. `git-secret-guard uninstall`
+quota or a Ctrl-C, run the scan again and it resumes. A chunk counted as checked whose line is gone when the report is made (an
+uninstall or a `--fresh` scan of the same repository meanwhile) is a gap, `its saved answer is no longer in the checkpoint`; a line
+that cannot be merged (an edited checkpoint) is a gap of its unit only, `its saved answers could not be merged`. A saved answer is
+filtered again with today's HEAD `.sensitive-info-allow`. `--fresh` removes the checkpoint before the run; `git-secret-guard uninstall`
 removes `<state dir>/scan/` (a link in its place is left, with a note). The saved answers hold the values the model cited; they are
 never printed.
 
@@ -271,10 +260,9 @@ The pass never stops at a finding or at one failed chunk: a chunk not checked is
   is a gap of kind `llm` for that unit, `(chunk n of m)` when it has several, and the other chunks go on.
 - Only a quota, a rate limit, a provider outage or a network failure stops the pass: no further chunk starts, the chunks already
   running finish and are saved, and each chunk not sent is a gap `not sent: the LLM pass stopped after <cause>`.
-- The report is always printed whole; findings with a gap exit 3. A rerun resumes from the checkpoint.
 
-Ctrl-C (or HUP, TERM) during the pass ends it as during the scanners: exit 130 (129, 143), nothing on stdout, every running CLI call
-ended, no further call; the chunks saved before stay in the checkpoint.
+Ctrl-C (or HUP, TERM) during the pass ends every running CLI call and exits as in any step ([exit status](#exit-status)); the chunks
+saved before stay in the checkpoint.
 
 ## Limits
 
@@ -282,11 +270,9 @@ ended, no further call; the chunks saved before stay in the checkpoint.
   secret can show a different masked value under each engine.
 - **Precision as in the hook:** the same rules and exemptions; only the commit messages also go to the LLM, which the hook's LLM step
   never sees.
-- **Time:** every commit and every changed file is extracted and both scanners run over the whole set. TruffleHog runs once over
-  everything. Betterleaks runs up to four times (the files and messages, and the identities, each with and without the exemptions),
-  except when HEAD has a `.gitleaks.toml` or `.gitleaksignore`: then the run with the exemptions is repeated once per version layer,
-  so that HEAD's path rules and fingerprints see every version at the path it was committed under. There are as many layers as the
-  most-changed file has versions with added lines: a file changed in 2,000 commits means about 2,000 Betterleaks runs.
+- **Time:** TruffleHog runs once over everything, Betterleaks up to four times (files and messages, identities, each with and without
+  the exemptions). A HEAD `.gitleaks.toml` or `.gitleaksignore` repeats the run with the exemptions once per version with added lines
+  of the most-changed file (so HEAD's path rules see each version at its own path): a file changed in 2,000 commits means about 2,000 runs.
 - Rare oddities: [rarities.md](rarities.md).
 
 ## Maintainer notes
@@ -294,9 +280,8 @@ ended, no further call; the chunks saved before stay in the checkpoint.
 - **Code:** `lib/audit/`, its files and how they load: [README](../lib/audit/README.md). Tests: `tests/audit/`
   ([README](../tests/audit/README.md)). `sarif.sh` is one jq program over the JSON document `audit_report_json_write` leaves in the
   work dir, never a second copy of the grouping or the mask.
-- **The hook's code, unchanged:** extraction (`extract.sh`: `staged_diff`, `extract_added_lines`, `extract_lfs_objects`), the HEAD
-  readers of `exempt.sh` and both adapters (`scan_trufflehog`, `scan_betterleaks`) run as they are; the hook does not load
-  `lib/audit/`. One unit per commit, `staged` and `work tree`: unit `k` writes `base/scan/u<k>/<path>` (added line N at line N),
+- **The hook's code, unchanged:** extraction (`extract.sh`), the HEAD readers of `exempt.sh` and both adapters run as they are.
+  One unit per commit, `staged` and `work tree`: unit `k` writes `base/scan/u<k>/<path>` (added line N at line N),
   `m<k>` (message), `p<k>` (new names) and `base/identity/scan/i<k>` (author line 1, committer line 2). Each unit's tree is judged
   by the hook's `scan_tree_verdict` (counts above zero and no file = an `extraction` gap) and listed with bash globs, never `find`
   (#25: a no-op `find` first on `PATH` would list nothing).
@@ -327,17 +312,11 @@ ended, no further call; the chunks saved before stay in the checkpoint.
   same in every locale.
 - **LLM pass (#137):** `audit_llm_run` (`lib/audit/llm.sh`) runs in the worker's `audit_scan_body` after both scanners; after an
   engine error or an exemption file not applied it sends nothing and records an `llm` gap. Its notice goes to stderr and its
-  estimate into the worker's report file.
-  `llm.sh` holds the switches, the notice, the build (`_audit_llm_build`: one payload per unit through the hook's `llm-payload`, cut
-  into chunks), the estimate, the merge of saved answers through the hook's `llm-verdict` and `llm-allow` (`_audit_llm_merge`) and
-  the gaps (`_audit_llm_gaps`); the merge reads one snapshot of the checkpoint, takes each key's first line from `audit_llm_ckpt_keys`
-(a line with no record too) and gives a checked chunk with no line a cause; `llm_payload.sh` decides what is withheld (`_audit_llm_withhold_rows`, `_audit_llm_withhold_names`,
-  the `:message` section); `llm_dispatch.sh` holds the signature, the chunk key, the checkpoint (appended under a lock, links refused)
-  and `audit_llm_dispatch` (4 calls at a time, each with the hook's per-call deadline). `lib/scan/llm-*` is reused unchanged but for
-  the prompt's `:message` note: its digest is pinned in `llm_scan_assets_ok` and `test_llm_catalogue.sh`, and the hook's payload is
+  estimate into the worker's report file. The merge reads one snapshot of the checkpoint, takes each key's first line
+  (`audit_llm_ckpt_keys`, a line with no record too) and gives a checked chunk with no line a cause. The checkpoint is appended under
+  a lock, links refused; `audit_llm_dispatch` runs 4 calls at a time, each with the hook's per-call deadline. `lib/scan/llm-*` is
+  reused unchanged but for the prompt's `:message` note (digest pinned in `llm_scan_assets_ok`); the hook's payload stays
   byte-identical (it never writes a `:message` section, so `GSG_LLM_NOTICE_REV` stays). Every failure is a cause in
-  `AUDIT_LLM_CAUSE` (`audit_llm_cause unit text [chunk]`, the first cause wins), never an early end: `_audit_llm_job_done` sets
-  `AUDIT_LLM_STOP` only for `quota`, `rate-limit`, `provider-down` and `network`; the dispatch loop then starts nothing new, waits for
-  the running jobs and gives each unsent job a cause; `audit_llm_run` returns 0, or 3 only for a dry run. The dispatch's HUP/INT/TERM
-  traps ignore further signals, end every running CLI group and exit 129/130/143. Tests: `tests/audit/test_audit_llm.sh` with the
-  stand-in CLI (`switch_on`/`switch_mode` play another mode for one call, [tests/scan/README.md](../tests/scan/README.md)).
+  `AUDIT_LLM_CAUSE` (the first cause wins), never an early end: `AUDIT_LLM_STOP` is set only for `quota`, `rate-limit`,
+  `provider-down` and `network`, then nothing new starts and each unsent job gets a cause; `audit_llm_run` returns 0, or 3 only for a
+  dry run. The dispatch's HUP/INT/TERM traps ignore further signals, end every running CLI group and exit 129/130/143.

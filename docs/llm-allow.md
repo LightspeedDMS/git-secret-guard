@@ -98,17 +98,3 @@ This marker is separate from the [pattern scanners' inline markers](exemptions.m
 | `host = <node>  # gsg:sensitive-ok approved` | The model is told to reject a vague reason |
 | `host = <node>  # gsg:sensitive-ok` | No reason, so the marker has no effect |
 | `# gsg:sensitive-ok Sample node name` on the line above the value | No marker on the cited row, so the marker has no effect |
-
-## Working with infrastructure repositories
-
-1. Have the repository owners review and commit a `[settings]` section for repository-specific settings locations such as
-   a workspace registry or variable-set definitions. That section holds paths only. Include it in templates for new repositories.
-2. Put new environment-specific values in configuration. A hard-coded cloud account identifier in `main.tf` is a
-   `T1590` finding. Declare a variable without a default and set it in each environment's `.auto.tfvars`, build the
-   identifier from injected variables, or read it from a data source, remote state, SSM or Secrets Manager.
-3. Move a legacy value when editing the line that contains it. If migration must wait, review and commit a
-   path-scoped exception first, such as the `T1590.005` entry above. The hook reports only lines a commit adds.
-   A repository-wide migration can use the [local opt-out](llm-scan.md#notice-and-controls).
-4. Supply a person's email, any IAM principal built from one, or a literal secret reference ID from outside the
-   repository, such as Secrets Manager, SSM or a variable set in the run platform. These can be reported even in
-   settings files. Team and role mailboxes are settings values and can be reported when hard-coded in code.

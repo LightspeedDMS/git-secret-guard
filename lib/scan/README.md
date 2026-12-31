@@ -17,11 +17,10 @@ The LLM scan step reads [llm-prompt.md](llm-prompt.md) for instructions, [llm-ru
   the context the scanners flagged.
 - **LLM answer checker** uses [llm-verdict.sh](llm-verdict.sh) and [llm-verdict.jq](llm-verdict.jq) for C4 validation, C2 filtering,
   and path masking. See the [maintainer interface](../../docs/llm-scan.md#answer-checker).
-- **LLM CLI runner** [llm-run.sh](llm-run.sh) runs one chunk through a coding-agent CLI as an isolated job (own process group, empty
-  private cwd and TMPDIR, an allow-listed environment, a deadline) and prints one class line; the execution adapters in `llm-cli/`
-  (now [llm-cli/claude.sh](llm-cli/claude.sh)) give it the version gate, argv, environment, classification and answer extraction.
-  Detail: [docs/llm-scan.md](../../docs/llm-scan.md#the-cli-runner). Tests: `tests/scan/test_llm_run.sh`,
-  `tests/scan/test_llm_run_process.sh`, `tests/scan/test_llm_cli_claude.sh`.
+- **LLM CLI runner** [llm-run.sh](llm-run.sh) runs one chunk through a coding-agent CLI as an isolated job and prints one class
+  line ([the runner](../../docs/llm-scan.md#the-cli-runner)); the adapters in `llm-cli/` ([llm-cli/claude.sh](llm-cli/claude.sh))
+  give it the version gate, argv, environment, classification and answer extraction. Tests: `tests/scan/test_llm_run*.sh`,
+  `tests/scan/test_llm_cli_claude.sh`.
 - **LLM orchestration.** [llm-scan.sh](llm-scan.sh) checks eligibility, dispatches chunks and chooses the commit outcome.
   [llm-context.sh](llm-context.sh) manages the private context scanner scope. [report.sh](report.sh) merges validated findings,
   masks new paths and prints the availability warning. See the [orchestrator](../../docs/llm-scan.md#orchestrator).

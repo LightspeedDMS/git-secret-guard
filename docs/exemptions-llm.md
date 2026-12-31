@@ -9,24 +9,22 @@ The names below are placeholders (`example.invalid`, `<node>`). Put your reposit
 
 ## Which mechanism?
 
-Narrowest first. Pick the first one that fits.
+Narrowest first. Pick the first one that fits. Every form but the marker applies from the commit after its exemption file is
+[committed](#committing-the-entry-first-and-the-first-commit). None names a line number, so each survives edits.
 
-| Mechanism | Example | Scope | Who decides | Applies in |
-|---|---|---|---|---|
-| Inline marker | `# gsg:sensitive-ok <reason>` | one line | the model judges the reason | this commit |
-| Literal | `host-name docs/** cache.example.invalid` | one value on matching paths | the hook, byte for byte | the commit after it is committed |
-| Quoted literal | `org-codename docs/** "Project <Name>"` | a value with spaces or `#` | the hook | the commit after it is committed |
-| `:paths` literal | `host-name :paths cache.example.invalid` | a value in new file names | the hook | the commit after it is committed |
-| `~description` | `host-name docs/runbooks/** ~Example node names` | values the model matches to the description | the model cites, the hook checks | the commit after it is committed |
-| `*` for a rule or code | `host-name tests/fixtures/** *` | every value of that rule on matching paths | the hook | the commit after it is committed |
-| Parent code | `T1590 docs/network/** *` | every rule under that code | the hook | the commit after it is committed |
-| `[organization]` | `public-domain example.invalid` | a public domain, host or mailbox, everywhere | the hook | the commit after it is committed |
-| `[settings]` | `envs/**` | settings-only rules on matching paths | the hook | the commit after it is committed |
-| `[skip]` | `generated/**` | nothing on matching paths is sent | the hook | the commit after it is committed |
-| `.secret-scan-ignore` | `tests/fixtures/**  # reason` | every scanner and the LLM step | the hook | the commit after it is committed |
-
-Every form here matches content or paths, never a line number, so it survives edits. A form the hook decides holds on every
-run; a marker or a `~description` is judged by the model each time.
+| Mechanism | Example | Scope | Who decides |
+|---|---|---|---|
+| Inline marker | `# gsg:sensitive-ok <reason>` | one line, this commit | the model judges the reason |
+| Literal | `host-name docs/** cache.example.invalid` | one value on matching paths, whatever rule the model picks | the hook, byte for byte |
+| Quoted literal | `org-codename docs/** "Project <Name>"` | a value with spaces or `#` | the hook |
+| `:paths` literal | `host-name :paths cache.example.invalid` | a value in new file names | the hook |
+| `~description` | `host-name docs/runbooks/** ~Example node names` | values the model matches to the description | the model cites, the hook checks |
+| `*` for a rule or code | `host-name tests/fixtures/** *` | every value of that rule on matching paths | the hook |
+| Parent code | `T1590 docs/network/** *` | every rule under that code | the hook |
+| `[organization]` | `public-domain example.invalid` | a public domain, host or mailbox, everywhere | the hook |
+| `[settings]` | `envs/**` | settings-only rules on matching paths | the hook |
+| `[skip]` | `generated/**` | nothing on matching paths is sent | the hook |
+| `.secret-scan-ignore` | `tests/fixtures/**  # reason` | every scanner and the LLM step | the hook |
 
 ## What you see
 
@@ -37,20 +35,12 @@ git-secret-guard: 1 finding(s) from the LLM check (claude) in lines this commit 
   0 exceptions accepted, 0 findings dropped by allow entries or scope
 ```
 
-Each row gives the path and line, the rule ID, its code, the scope and a summary line from the shipped catalogue. Never a value.
-The rule ID or the code is what an `[allow]` entry names. A new file name is masked as `new file <N>` until it is verified clean.
-`exception rejected` at the end of a row means a marker or `~description` claim for it failed.
-
-The scope column tells you what can drop the finding:
+The rule ID or the code is what an `[allow]` entry names. The scope column tells you what can drop the finding:
 
 - `hard-coded; move it to configuration` is a **settings-only** rule. In a [settings path](llm-allow.md#walkthrough) the value is
   expected and the finding is dropped.
 - `must not be in a repository` is a **never** rule. `[settings]` does not drop it; the other forms of
   [Which mechanism?](#which-mechanism) can.
-
-**The rule field of a literal does not narrow it.** A literal drops every finding whose value lies inside it on the matching
-paths, whatever rule the model chose, so you do not have to guess the rule the model will pick for a literal. For `*` and `~`
-entries the rule or code does matter.
 
 ## Inline marker: good and bad reasons
 
@@ -58,7 +48,7 @@ entries the rule or code does matter.
 HOST = "<node>"  # gsg:sensitive-ok made-up host name for this unit test, not a real server
 ```
 
-The marker works in the same commit. The model is told to accept the reason only if it explains why this value is safe here.
+The model is told to accept the reason only if it explains why this value is safe here ([marker rules](llm-allow.md#inline-markers)).
 Observed with Claude on 2026-12-09:
 
 | Line | Result |
@@ -67,7 +57,6 @@ Observed with Claude on 2026-12-09:
 | a walkthrough page, reason "placeholder node name in this walkthrough" | accepted |
 | production code, reason "approved" | rejected: too vague |
 | production code, reason "fictional node name used only by the unit tests" | rejected: the reason did not fit a line in production code |
-| `# gsg:sensitive-ok` with no reason, or the marker on the line above | no effect |
 
 A good reason says what the value is and why it is not real or is public. Use a marker for one line. For repeated values, use an
 entry that the hook decides.
@@ -84,8 +73,7 @@ envs/**                # per-environment settings, owned by the platform team
 ```
 
 JSON cannot hold a marker, so `[settings]` or an `[allow]` entry is the way for a JSON file. The
-[built-in settings paths](llm-allow.md#walkthrough) need no entry. Never rules still apply in settings files: a person's
-email, an account name or a secret's storage location stay findings there.
+[built-in settings paths](llm-allow.md#walkthrough) need no entry.
 
 ## JSON that is not configuration (`package.json`, `composer.json`, API samples)
 
@@ -105,8 +93,6 @@ Common lockfiles and minified files are never sent ([the built-in list](llm-allo
 [skip]
 generated/**  # generated from the reviewed OpenAPI spec
 ```
-
-`[skip]` sends nothing from those paths, neither content nor new names. The pattern scanners still check them.
 
 ## CSV, TSV and other data files
 
@@ -151,12 +137,22 @@ third_party/**       # vendored SDK, upstream release unchanged
 api/openapi/**       # upstream specs with sample servers
 ```
 
-`[skip]` applies to the LLM step only. The pattern scanners still check these paths ([trufflehog](exemptions-trufflehog.md#vendored-code-third-party-sdk-samples-openapi-specs)).
+The pattern scanners still check these paths ([trufflehog](exemptions-trufflehog.md#vendored-code-third-party-sdk-samples-openapi-specs)).
 
 ## CI/CD and infrastructure
 
 Variable references (`${{ secrets.X }}`, `var.x`, `{{ .Values.x }}`) are not values. A hard-coded account ID, IP address or
-host in `main.tf` is a finding by design: see [infrastructure repositories](llm-allow.md#working-with-infrastructure-repositories).
+host in `main.tf` is a finding by design (`T1590`):
+
+1. Have the repository owners commit a `[settings]` section for the repository's settings locations (a workspace registry,
+   variable-set definitions). Include it in templates for new repositories.
+2. Put environment values in configuration: a variable without a default set in each environment's `.auto.tfvars`, injected
+   variables, a data source, remote state, SSM or Secrets Manager.
+3. Move a legacy value when you edit its line; the hook reports only lines a commit adds. If migration must wait, commit a
+   path-scoped entry first (`T1590.005 modules/legacy/security_groups.tf *  # legacy, migration tracked in <ticket>`). A
+   repository-wide migration can use the [local opt-out](llm-scan.md#notice-and-controls).
+4. Supply a person's email, an IAM principal built from one, or a secret reference ID from outside the repository: these are
+   reported even in settings files. Team and role mailboxes are settings values, reported when hard-coded in code.
 
 ## Ownership and attribution files
 
@@ -183,37 +179,22 @@ with `public-host` and the mailboxes with `public-email`.
 
 ## One value that recurs across many files vs one occurrence
 
-| Situation | Entry |
-|---|---|
-| One line | the inline marker |
-| One value in one folder | a literal with that folder's glob |
-| One value everywhere | a literal with `**`: `host-name ** cache.example.invalid  # documented cache host` |
-| Many values of one kind in one folder | `*` for the rule on that folder |
-
-Prefer the literal: it allows that value, or a part of it, and nothing else. `*` on `**` allows every value of the rule in the
-repository. Do not.
-
-A literal drops a finding only when the reported value lies wholly inside it ([the containment test](llm-allow.md#walkthrough)).
-The host literal above drops `CACHE = "cache.example.invalid"`, but not a whole URL the model reports from a
-`curl http://cache.example.invalid/warm` line as `internal-url`. Add the URL as a literal of its own
-(`internal-url ** http://cache.example.invalid/warm  # documented warm-up endpoint`), or put such lines in configuration.
+Prefer a literal with the narrowest glob that covers the files, `**` if it recurs everywhere: it allows that value, or a part of
+it, and nothing else. A literal drops a finding only when the reported value lies wholly inside it
+([the containment test](llm-allow.md#walkthrough)). `host-name ** cache.example.invalid` drops `CACHE = "cache.example.invalid"`,
+but not a whole URL the model reports from a `curl http://cache.example.invalid/warm` line as `internal-url`. Add the URL as a
+literal of its own (`internal-url ** http://cache.example.invalid/warm  # documented warm-up endpoint`), or put such lines in
+configuration.
 
 ## A finding inside `.sensitive-info-allow`
 
-The root allow file is never sent to the model, so the LLM step reports nothing in it. Literals, `[organization]` values and reasons are
-used locally. Only `~description` entries are sent, as a header. The pattern scanners do scan the file. A credential-shaped value
-in it blocks like anywhere else.
+The root allow file is never sent to the model, so the LLM step reports nothing in it. The pattern scanners do scan the file: a
+credential-shaped value in it blocks like anywhere else.
 
 ## Committing the entry first, and the first commit
 
-`.sensitive-info-allow` is read from HEAD. An entry staged with the change it covers does not apply, and a repository
-with no commits has none. The sequence is in [Committing an exemption](exemptions.md#committing-an-exemption). The allow file commits
-on its own, because it is never sent. A marker needs no such step.
-
-## An older allow file with `conduct-unprofessional`
-
-The `conduct-unprofessional` rule is retired. An entry that names it is still accepted, so an older file stays valid, but it
-allows nothing, for that rule or any other. Remove it when you next edit the file.
+`.sensitive-info-allow` is read from HEAD: an entry staged with the change it covers does not apply, and a repository with no
+commits has none. The sequence is in [Committing an exemption](exemptions.md#committing-an-exemption). A marker needs no such step.
 
 ## What not to do
 

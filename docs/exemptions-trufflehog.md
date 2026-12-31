@@ -4,12 +4,10 @@ This page shows what to do when trufflehog blocks a commit on something that is 
 The syntax reference is [exemptions.md](exemptions.md). The other cookbooks are [betterleaks](exemptions-betterleaks.md) and
 [the LLM step](exemptions-llm.md). A real credential is never exempted. Remove it from the change and rotate it.
 
-**trufflehog has no exemption by value or by finding.** The hook never gives it a repository configuration, so it has no
-allowlist, no rule-scoped entry and no fingerprint file; betterleaks' `.gitleaks.toml` and `.gitleaksignore` never mute it.
-It accepts only the inline marker `trufflehog:ignore` and a path in [`.secret-scan-ignore`](exemptions.md#secret-scan-ignore-skip-paths).
-A value on a line that cannot hold a marker needs a path entry, or a value that no longer looks like a credential
-([Placeholders instead of exemptions](#placeholders-instead-of-exemptions)). The pass outcomes of the examples below were
-probed by hand with trufflehog 3.99.2 and betterleaks 1.9.0 on 2026-12-09.
+**trufflehog has no exemption by value or by finding**: the hook gives it no repository configuration, so betterleaks'
+`.gitleaks.toml` and `.gitleaksignore` never mute it. It accepts only the inline marker `trufflehog:ignore` and a path in
+[`.secret-scan-ignore`](exemptions.md#secret-scan-ignore-skip-paths). The pass outcomes of the examples below were probed by
+hand with trufflehog 3.99.2 and betterleaks 1.9.0 on 2026-12-09.
 
 ## Which mechanism?
 
@@ -48,11 +46,9 @@ Recommended: at the end of the line, the marker of each scanner that reports it;
 token: "<fake token>"  # trufflehog:ignore betterleaks:allow
 ```
 
-- A marker works in the same commit. It is not read from HEAD.
-- The marker must be on the same line as the value. A marker on the line above mutes nothing.
-- `trufflehog:ignore` alone mutes only trufflehog, so a betterleaks row still blocks.
-
-Do not: commit with `--no-verify`, or exempt the whole file when one line is the problem.
+`trufflehog:ignore` alone mutes only trufflehog, so a betterleaks row still blocks; the marker goes on the value's line
+([markers](exemptions.md#inline-markers-skip-one-line-per-tool)). Do not commit with `--no-verify`, or exempt the whole file
+when one line is the problem.
 
 ## JSON and other files with no comment syntax (`package.json`, `tsconfig.json`, `composer.json`)
 
@@ -169,15 +165,13 @@ instead of copies; or a placeholder. betterleaks can allow one value everywhere
 
 ## A finding inside `.secret-scan-ignore` itself
 
-The ignore file is always scanned, even when a pattern matches it. A value in a reason (`fixtures/**  # holds <value>`) blocks
-the commit. Describe the data in the reason, never quote it.
+The ignore file is always scanned, so a value in a reason (`fixtures/**  # holds <value>`) blocks the commit. Describe the
+data, never quote it.
 
 ## First commit, and committing the exemption first
 
-`.secret-scan-ignore` is read from HEAD, never from the index or the work tree: an entry applies from the commit after the
-one that adds it, never to the first commit of a repository, so a commit cannot add a credential and the entry that hides it
-in one step. Commit the entry first: [Committing an exemption](exemptions.md#committing-an-exemption). A marker needs no such
-step.
+A `.secret-scan-ignore` entry applies from the commit after the one that adds it, never to the first commit: commit it first
+([Committing an exemption](exemptions.md#committing-an-exemption)). A marker needs no such step.
 
 ## Placeholders instead of exemptions
 

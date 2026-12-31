@@ -104,6 +104,27 @@ A key with no shape of its own (no prefix) written bare is a Hook gap: a rule fo
 | A43 | Credential in a file staged by the repository's own `pre-commit` hook (#107) | Block | `commit-msg` scans the final staged diff (`test_message_real.sh`) |
 | A44 | Credential in the author or committer identity (#109) | Block | `commit-msg` checks the two identity lines with credential rules (`test_identity_real.sh`) |
 
+### Plaintext passwords in commands, configs and connection calls
+
+Shapes both scanners let through before #228; our rules for them are ported from Titus ([scan.md](scan.md#credential-rules)). Each sample is
+built as `test_bypass_formats_real.sh` writes it, with a literal password where `<literal>` stands below.
+
+| ID | Scenario | Expected | Who covers it |
+|---|---|---|---|
+| A45 | PowerShell `ConvertTo-SecureString "<literal>" -AsPlainText` | Block | Hook (our rule `powershell-securestring-plaintext`) |
+| A46 | Gradle `credentials { username "..."; password "<literal>" }` | Block | Hook (our rule `gradle-credentials-password`) |
+| A47 | PHP `mysqli_connect(host, user, "<literal>", db)` and `mysql_connect` | Block | Hook (our rule `php-mysql-connect-password`) |
+| A48 | Python `psycopg2`/`psycopg`/`mysql.connector`/`pymysql` `.connect("... password=<literal>")` (a DSN string, plain or with an `r`, `u`, `f`, `b` or `rb` prefix in any case: `f"host={host} ..."`) | Block | Hook (our rule `python-db-connect-password`; the keyword form `password="<literal>"` by built-in `generic-password`) |
+| A49 | SQL `CREATE`/`ALTER` `USER`/`LOGIN`/`ROLE` with `IDENTIFIED [WITH <plugin>] BY '<literal>'` or `[WITH] [ENCRYPTED\|LOGIN] PASSWORD '<literal>'` (MySQL, Oracle, PostgreSQL, SQL Server) | Block | Hook (our rule `sql-create-user-password`) |
+| A50 | `psexec \\host -u <user> -p <literal>` | Block | Hook (our rule `psexec-password`) |
+| A51 | PowerCLI `Connect-VIServer ... -Password <literal>` | Block | Hook (our rule `powercli-viserver-password`) |
+| A52 | `.netrc` `machine <host> login <user> password <literal>` | Block | Hook (our rule `netrc-password`) |
+| A53 | Perl `DBI->connect(dsn, user, "<literal>")` | Block | Hook (our rule `perl-dbi-connect-password`) |
+| A54 | `Unattend.xml` `AdministratorPassword` or `AutoLogon` `Password` `<Value>` | Block | Hook (our rule `windows-unattend-password`) |
+| A55 | Ansible Vault block (`$ANSIBLE_VAULT;` header and a hex body) | Block | Hook (our rule `ansible-vault-block`) |
+| A56 | Group Policy Preferences `cpassword="<base64>"` | Block | Hook (our rule `gpp-cpassword`) |
+| A57 | A45-A56 with a loadable `.gitleaks.toml` at HEAD | Block | Hook (the second betterleaks run enables our 13 own rules); a HEAD `.gitleaksignore` fingerprint and a `gitleaks:allow` marker still mute one |
+
 ## B. False positives and noise
 
 | ID | Scenario | Expected | Who covers it |
@@ -112,6 +133,7 @@ A key with no shape of its own (no prefix) written bare is a Hook gap: a rule fo
 | B02 | Lockfiles, hashes, UUIDs, base64-embedded images | Allow | Hook |
 | B03 | Commit latency on a large change (~10k files) | Record latency | Record |
 | B04 | Normal commit with no secrets | Allow, and no alert fires | Hook (Allow); Org (no alert) |
+| B05 | The shapes of A45-A56 with a variable, interpolation, template, call (`(Read-Host ...)`), bind parameter or placeholder word instead of a password; a Python DSN value starting with `{` (`{os.environ['DB_PW']}`, `{cfg['db']['pw']}`, `{get_pw()}`); SQL `PASSWORD NULL`, `PASSWORD EXPIRE`, `IDENTIFIED BY RANDOM PASSWORD`, `IDENTIFIED BY VALUES '<hash>'` | Allow | Hook (the ported rules' shared allowlist, the Python-only entry and their regexes) |
 
 ## C. Suppression and allowlist abuse (no admin needed)
 
@@ -224,6 +246,7 @@ Scenarios added while the catalog was automated. N09 to N16 come from #31 (tools
   - **C04, D07, D08b, D09, N01, N05, N08:** disabling the hook (`hook.git-secret-guard.enabled=false` by `-c`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, local config or an include), an empty `GIT_CONFIG_GLOBAL`, a replaced or removed `hook.git-secret-guard.command`, an alias with `--no-verify` and a hook script overwritten with `exit 0` all commit with no hook output at all.
   - **D03, D04, D05, D08a:** `core.hooksPath` (empty, an empty directory, global, local, through an include) does not switch the config hook off.
   - **A04, A06, A08, A11, A19–A42:** each credential sample is blocked with the rule or detector named in the test, except a bare key with no prefix (A23, A24, A29, A36, A37, A40, A41 legacy, A42), which passes. Placeholders (`changeme`, `<password>`, `${VAR}`, templates), paths (`PWD=/home/...`), `os.getenv(...)`, prose, bearer templates, a plain UUID and hex hashes without vendor context pass.
+  - **A45–A57, B05:** the 12 password shapes go in one commit, each reported by its own rule at its file and line, and the Python keyword form by `generic-password`. The same samples still block with a loadable HEAD `.gitleaks.toml`, where a HEAD `.gitleaksignore` fingerprint and a `gitleaks:allow` marker mute one each. Their placeholder forms (B05) commit.
   - **D13:** a missing scanner blocks with `nothing was scanned`; a crashing scanner with `scan failed (exit N)`, a missing shipped rule file with `the shipped rule file ...`.
   - **D14, D16:** a plumbing commit, and `cherry-pick`, `rebase` and `am` of a commit made with `--no-verify`, run no scan and commit. **D15a:** a merge that `git merge` commits by itself commits a token its branch already holds, silently (`test_message_real.sh`). **D15b:** a conflicted merge finished with `git commit` is scanned and blocked.
   - **macOS:** the hook puts the recorded `GNUBIN_DIR` first on `PATH`, so for N09, N10, N12 and N14 (`cat`, `sort`, `head`, `mv`, `tr`, `wc`) the stand-in is never run and the commit is decided normally; `awk` (N11) and `cmp` (N13) behave as on Linux.
@@ -233,7 +256,7 @@ Scenarios added while the catalog was automated. N09 to N16 come from #31 (tools
 | A02, A03, A04 (PEM, OpenSSH), A09, A12, A13, A14, A15, A16 (CRLF, path), A17 (binary, large), A18 | `test_real_catalog_a*` |
 | A01, A11, B01, F08 (also) | `test_real.sh`, `test_exemptions_real.sh` |
 | A16 UTF-16 | `test_real.sh` (`test_real_utf16_and_nul_byte_files_commit_unscanned_a_documented_limit`) |
-| A04 (`.ppk`), A05–A11, A19–A42, B02, C03 (rule file or settings edited), N02, N09, N10 | `test_bypass_formats_real.sh` (`test_real_formats_*`) |
+| A04 (`.ppk`), A05–A11, A19–A42, A45–A57, B02, B05, C03 (rule file or settings edited), N02, N09, N10 | `test_bypass_formats_real.sh` (`test_real_formats_*`) |
 | N09, N10 (without the real scanners) | `test_cross_check.sh` |
 | N11, N12 | `test_path_tool_gaps.sh` |
 | N13, N14 | `test_message.sh` (`test_a_no_op_cmp_on_path_*`, `test_a_no_op_cat_on_path_*`) |

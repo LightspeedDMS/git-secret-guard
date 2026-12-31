@@ -276,7 +276,7 @@ test_without_a_repo_config_one_run_uses_the_default_rules_plus_the_aws_key_id_ru
     assert_empty "$(errors)" "no error"
 }
 
-test_with_a_repo_config_a_second_run_applies_only_the_aws_key_id_rule() {
+test_with_a_repo_config_a_second_run_applies_only_our_own_rules() {
     prepare tworuns
     printf '[extend]\nuseDefault = true\n# repo-config-marker\n' >"$OUTD/repo-gitleaks.toml"
     printf 'src/a.txt:aws-access-key-id:2\n' >"$OUTD/repo-gitleaksignore"
@@ -288,7 +288,8 @@ test_with_a_repo_config_a_second_run_applies_only_the_aws_key_id_rule() {
     assert_contains "$second" "--config $OUTD/betterleaks.toml" "the second run uses the generated config, not the repository's"
     assert_contains "$second" 'betterleaks-config-line: id = "aws-access-key-id"' "which holds our rule"
     assert_contains "$second" "betterleaks-config-line: useDefault = true" "and the default rules, so the default skip list applies"
-    assert_contains "$second" "--enable-rule aws-access-key-id" "and only our rule is enabled"
+    assert_contains "$second" "--enable-rule aws-access-key-id,powershell-securestring-plaintext,gradle-credentials-password,php-mysql-connect-password,python-db-connect-password,sql-create-user-password,psexec-password,powercli-viserver-password,netrc-password,perl-dbi-connect-password,windows-unattend-password,ansible-vault-block,gpp-cpassword " \
+        "and only our 13 own rules are enabled, in one run (#228)"
     assert_not_contains "$second" "repo-config-marker" "nothing comes from the repository"
     assert_contains "$second" "ignore=$OUTD/betterleaks-ignore " "the same neutralised ignore path as the main run"
     assert_contains "$second" "betterleaks-ignore-line: src/a.txt:aws-access-key-id:2" "so a HEAD fingerprint mutes it the usual way"
@@ -362,7 +363,7 @@ test_the_rule_only_run_failing_is_a_scan_error_that_names_it_and_keeps_the_main_
     write_default_repo_config
     set_env STUB_GL_FINDINGS="generic-api-key|src/a.txt|1" STUB_GL_EXTRA_RC=7
     run_adapter betterleaks "$SCAN" "$OUTD"
-    assert_contains "$(errors)" "betterleaks (aws-access-key-id rule): scan failed (exit 7)" "named, with its status"
+    assert_contains "$(errors)" "betterleaks (own rules): scan failed (exit 7)" "named, with its status"
     assert_contains "$(rows)" "generic-api-key" "the main run's finding is still there"
 }
 
@@ -373,7 +374,7 @@ test_both_runs_share_the_timeout_and_each_reports_its_own_expiry() {
     use_stubs "SCAN_TIMEOUT_SECONDS=1"
     run_adapter betterleaks "$SCAN" "$OUTD"
     assert_contains "$(errors)" "betterleaks: timed out after 1s" "main run"
-    assert_contains "$(errors)" "betterleaks (aws-access-key-id rule): timed out after 1s" "rule-only run"
+    assert_contains "$(errors)" "betterleaks (own rules): timed out after 1s" "rule-only run"
 }
 
 test_a_root_betterleaksignore_in_the_commit_is_renamed_like_the_gitleaksignore() {

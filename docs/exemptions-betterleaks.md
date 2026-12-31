@@ -131,7 +131,8 @@ paths = ['''(^|/)tests/fixtures/''']
 
 - `paths` are regular expressions on the path from the repository root (`^tests/fixtures/` works).
 - Without `targetRules`, the entry mutes every betterleaks rule on those paths. `paths = ['''.*''']` mutes them everywhere:
-  the hook warns, and of betterleaks only the shipped `aws-access-key-id` rule still runs (trufflehog runs as always).
+  the hook warns, and of betterleaks only our 13 own rules still run, `aws-access-key-id` and the 12 ported password rules
+  (trufflehog runs as always).
 - If trufflehog also reports values there, a [`.secret-scan-ignore` path](exemptions-trufflehog.md#test-fixtures-and-sample-data-fake-keys-recorded-http-cassettes-golden-logs-snapshots)
   is the only path exemption it honours.
 
@@ -156,7 +157,7 @@ Do not add a `.gitleaks.toml` only to allow a test card: one that loads turns th
 
 The `aws-access-key-id` rule belongs to git-secret-guard: your config cannot hide it, a fingerprint or an inline marker can
 ([details](exemptions.md#the-repositorys-own-betterleaks-configuration)). AWS's documented example ID, ending in `EXAMPLE`,
-passes without any entry. Use it in docs and tests.
+passes without any entry. Use it in docs and tests. The 12 [ported password rules](scan.md#credential-rules) behave the same way.
 
 ## Documentation, vendored code, OpenAPI specs, infrastructure
 

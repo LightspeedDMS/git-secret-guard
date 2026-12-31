@@ -42,8 +42,8 @@ The hook checks only new commits; `git-secret-guard scan`, which checks a reposi
    removed prints `could not remove the temporary scan directory <dir>; it holds the added lines of your staged changes, delete
    it by hand` ([a silent Windows case](rarities.md#windows-an-interrupted-scan-can-leave-its-work-dir)). Results are rows of
    scanner, detector, status (always `match`: nothing is verified, [No verification](#limits)), file and line, never a value.
-   A loadable HEAD `.gitleaks.toml` adds a second betterleaks run of the `aws-access-key-id` rule alone ("A lone AWS access key
-   ID" under Limits).
+   A loadable HEAD `.gitleaks.toml` adds a second betterleaks run of our 13 own rules alone, `aws-access-key-id` and the 12
+   ported password rules ("A lone AWS access key ID" under Limits, [Credential rules](#credential-rules)).
 5. Any finding, any scanner error (unexpected exit status, timeout, unreadable report, error-level log line, skipped
    file, an oversized betterleaks log (more than 5000 lines), a `.gitleaksignore` at HEAD of more than 20000 lines, or
    trufflehog exiting 0 without its `finished scanning` line with `chunks >= 1`) blocks with exit 1 and the hint
@@ -78,7 +78,7 @@ To bypass this check for one commit: git commit --no-verify
 
    A scanner error prints `git-secret-guard: a scanner did not complete, so the commit is blocked:` and one indented line
    per error (`trufflehog: timed out after 300s; the scan did not complete`, `betterleaks: scan failed (exit <n>)`, ...); the
-   second betterleaks run names itself `betterleaks (aws-access-key-id rule)`.
+   second betterleaks run names itself `betterleaks (own rules)`.
 6. A passing commit prints one summary line on stderr, so a clean scan can be told from a hook that never ran (a
    repository-local `hook.git-secret-guard.enabled=false`, a git older than 2.54 that ignores config hooks; a
    `core.hooksPath` does not stop config hooks). Exemption notices and warnings (`using .gitleaks.toml from HEAD ...`,
@@ -246,6 +246,37 @@ offline and pattern-only (no `validate`, no network) and run in the main betterl
 | `azure-openai-api-key` | an Azure OpenAI key (32 hex digits, or 84 letters and digits) | assigned to `AZURE_OPENAI_API_KEY` or `AZURE_OPENAI_KEY` (any case, `_`, `-` or `.`), or passed as `api_key=` inside `AzureOpenAI(...)` on one line |
 | `azure-openai-api-key-header` | the same key in an `api-key:` header | an `*.openai.azure.com` or `*.cognitiveservices.azure.com` endpoint within 5 lines (the hidden helper rule `azure-openai-endpoint`) |
 
+**Ported password rules (#228).** Twelve more rules catch a plaintext password in a command, a config or a connection call. Their
+regular expressions are modified from the Titus v1.3.1 rule set, Apache-2.0 ([THIRD_PARTY_LICENSES](../THIRD_PARTY_LICENSES)). Unlike
+the rules above they also run when a HEAD `.gitleaks.toml` loads (the limit below). Only added lines are scanned, so a rule that needs a
+block finds it only when the commit adds the whole block, not just the password line inside an existing one.
+
+| Rule | Blocks | Needs |
+|---|---|---|
+| `powershell-securestring-plaintext` | `ConvertTo-SecureString "<password>" -AsPlainText` | a quoted value of 4-200 characters before `-AsPlainText` on the same line |
+| `gradle-credentials-password` | `password "<value>"` in a Gradle `credentials { ... }` block | the block opening, `username` and `password` added together (comment lines between them are fine) |
+| `php-mysql-connect-password` | the third argument of `mysql_connect`, `mysql_pconnect` or `mysqli_connect` | three quoted string arguments on one line |
+| `python-db-connect-password` | `password=<value>` inside the DSN string of `psycopg2`, `psycopg`, `mysql.connector` or `pymysql` `.connect(...)` | the DSN as a string literal on one line, plain or with a Python prefix of one or two of `r`, `u`, `f`, `b` in any case (`f"..."`, `rb"..."`); an interpolated host (`{host}`) still blocks; a value starting with `{` passes (an f-string or `.format` interpolation: `{pw}`, `{os.environ['DB_PW']}`, `{cfg['db']['pw']}`, `{get_pw()}`; an allowlist entry for this rule alone); the keyword form `password="..."` is betterleaks' `generic-password` |
+| `sql-create-user-password` | `CREATE` or `ALTER` `USER`, `LOGIN` or `ROLE` with `IDENTIFIED [WITH <plugin>] BY '<value>'` (MySQL, Oracle) or `[WITH] [ENCRYPTED \| LOGIN] PASSWORD [=] '<value>'` (PostgreSQL, SQL Server) | the statement on one line; a quoted value after `PASSWORD` (`PASSWORD NULL`, `PASSWORD EXPIRE`, MySQL 8's `IDENTIFIED BY RANDOM PASSWORD` and Oracle's `IDENTIFIED BY VALUES '<hash>'` pass) |
+| `psexec-password` | `psexec[64][.exe] ... -u <user> -p <value>` | `-u` and `-p` on the same line |
+| `powercli-viserver-password` | `Connect-VIServer ... -Password <value>` | the same line |
+| `netrc-password` | `machine <host> login <user> password <value>` (or `default login ...`) | the three keywords in order; one entry on several lines needs the whole entry added |
+| `perl-dbi-connect-password` | the third argument of `DBI->connect(...)` | three quoted string arguments on one line |
+| `windows-unattend-password` | the `<Value>` of an `Unattend.xml` `AdministratorPassword` or `AutoLogon` `Password` | the enclosing element added with the value; not a `%VAR%` or `$var` value |
+| `ansible-vault-block` | an Ansible Vault file or inline block | the `$ANSIBLE_VAULT;<version>;<cipher>` header and the hex body added together |
+| `gpp-cpassword` | a Group Policy Preferences `cpassword` (AES-encrypted with a key Microsoft published) | 16 or more base64 characters, entropy 3 |
+
+They share one `[[allowlists]]` entry: a value that is a variable (`$x`, `$env:X`), an interpolation or template (`${...}`, `$(...)`,
+`#{...}`, `{{`), a call or subexpression starting with `(` (`(Read-Host ...)`), a bind parameter (`:name`, `@name`, `?`, `%s`),
+`<...>`, `%VAR%`, or a placeholder word (`changeme`, `example`, `placeholder`, `redacted`, `dummy`, `xxxx`, `***`, starting with
+`your`, or the bare word `password`, `values` or `random`) is not a finding. English prose shaped like a netrc entry (the words `default`
+or `machine`, `login` and `password` in that order, each followed by a word) still blocks.
+
+**Ansible repositories** commit vault-encrypted files on purpose, and `ansible-vault-block` blocks each one. Accept them with a
+reviewed path pattern in a [`.secret-scan-ignore`](exemptions.md#secret-scan-ignore-skip-paths) committed at HEAD (for example
+`group_vars/**/vault.yml  # ansible-vault encrypted`). An inline `!vault` value needs the same pattern for its file, or the value moved
+into a vault file: a marker comment inside the YAML block would become part of the vault header.
+
 **No rule here repeats a built-in one**: `password`, `passwd`, `*_PASSWORD`, `PGPASSWORD` and `*_pw` are
 betterleaks' `generic-password`, `secret`, `token` and `*_key` names its `generic-api-key`; Slack, Azure storage keys, Entra ID client secrets,
 JWTs, connection strings, user:password URLs and the AI vendor keys of [bypass-detection-scenarios.md](bypass-detection-scenarios.md#ai-vendor-api-keys)
@@ -279,9 +310,11 @@ compiler-pass names of lowercase words joined by `_` or `-` (`first_pass = "toke
 Key Vault and secret-manager references (`@Microsoft.KeyVault(...)`, `arn:...`, `vault:...`), prose after `bearer`, and the shell's `PWD`/`OLDPWD`. Accept one like any finding: a `.secret-scan-ignore` entry committed at HEAD, or
 `betterleaks:allow` on the line ([Exemptions](exemptions.md)).
 
-**Tests:** `tests/scan/test_bypass_formats_real.sh` (both real scanners, every rule and form, the passing cases above).
+**Tests:** `tests/scan/test_bypass_formats_real.sh` (both real scanners, every rule and form, the passing cases above; the ported
+rules with a literal, with placeholders and with a HEAD `.gitleaks.toml`).
 
-**Limit: a `.gitleaks.toml` at HEAD that loads turns these rules off,** as it does the PII rules (below).
+**Limit: a `.gitleaks.toml` at HEAD that loads turns these rules off,** as it does the PII rules (below), except the 12 ported password
+rules: they run with `aws-access-key-id` in the second betterleaks run ([Limits](#limits)).
 
 ## PII rules
 
@@ -316,8 +349,8 @@ Accept one like any other finding: a `.secret-scan-ignore` entry with a reason, 
 marker on the line ([Exemptions](exemptions.md#accepting-a-pii-false-positive)). The tests are `tests/scan/test_pii_real.sh` (real betterleaks,
 every rule with positive and negative cases) and the PII tests of `tests/scan/test_adapter_betterleaks.sh`.
 
-**Limit: a `.gitleaks.toml` at HEAD that loads turns the PII rules off** (and the [credential rules](#credential-rules)): it
-replaces our config, and only the isolated `aws-access-key-id` run ([Limits](#limits)) still runs, which reports no PII. Copy
+**Limit: a `.gitleaks.toml` at HEAD that loads turns the PII rules off** (and the [credential rules](#credential-rules) but the
+ported ones): it replaces our config, and only the isolated run of our 13 own rules ([Limits](#limits)) still runs, which reports no PII. Copy
 the rules into that config to keep them (not tested here). A HEAD config betterleaks refuses is skipped, so they run
 ([Exemptions](exemptions.md#the-repositorys-own-betterleaks-configuration)).
 
@@ -389,9 +422,10 @@ the rules into that config to keep them (not tested here). A HEAD config betterl
 - **A lone AWS access key ID.** betterleaks 1.9.0 (`aws-access-token`) and trufflehog report a key ID only with its secret
   within 5 lines, so our rule `aws-access-key-id` blocks a bare ID (`A3T` plus one letter or digit, or `AKIA`, `ASIA`,
   `ABIA`, `ACCA`, then 16 of `A-Z2-7`, entropy 3; a value ending in `EXAMPLE` passes, AWS's documented example included). It runs in the
-  main betterleaks run, or, with a loadable HEAD `.gitleaks.toml`, in a second run of the generated config with
-  `--enable-rule aws-access-key-id` (same skip list, timeout and markers, nothing read from the repository). A repository
-  config cannot switch it off; a `.gitleaksignore` fingerprint under either rule name or an inline marker does
+  main betterleaks run, or, with a loadable HEAD `.gitleaks.toml`, in a second run of the generated config with one
+  `--enable-rule` list of our 13 own rules, `aws-access-key-id` and the 12 [ported password rules](#credential-rules) (same skip
+  list, timeout and markers, nothing read from the repository). A repository config cannot switch them off; a `.gitleaksignore`
+  fingerprint (for the key ID under either rule name) or an inline marker does
   ([exemptions](exemptions.md#the-repositorys-own-betterleaks-configuration)). A key with its secret is reported once, as
   `aws-access-token`.
 - **Betterleaks' default config skips whole paths; trufflehog has no such list.** Read from the 1.9.0 binary
@@ -505,6 +539,14 @@ the rules into that config to keep them (not tested here). A HEAD config betterl
   cases live in `tests/scan/test_bypass_formats_real.sh`, with samples from its seeded `det_chars` (a random value can fall under an
   entropy filter now and then; a fixed one never flakes). `azure-openai-api-key-header` uses `[[rules.required]]` with `withinLines = 5`
   and the hidden `azure-openai-endpoint`, the PII context pattern below with a wider window.
+  The 12 ported password rules (#228, from Titus; `THIRD_PARTY_LICENSES` lists each with its Titus ID) are coupled in three places:
+  `GSG_BETTERLEAKS_OWN_RULES` of `lib/scan/scanners/betterleaks.sh` (the one `--enable-rule` list of the second run; a rule that must
+  survive a HEAD config goes there too), the `targetRules` of their `[[allowlists]]` entries (the shared one and the one for
+  `python-db-connect-password` alone), and the adapter test that pins the
+  list. Betterleaks refuses a config whose `targetRules` names a missing rule (`unable to load config`, every commit blocks), and
+  an unknown ID in `GSG_BETTERLEAKS_OWN_RULES` makes 1.9.0 exit 1 (`requested rule "<id>" not found in rules`: `betterleaks (own
+  rules): scan failed`, every commit in a repository with a loadable HEAD `.gitleaks.toml` blocks). Renaming or removing one means
+  editing both lists in the same change.
 - **The PII rules.** They sit after the AWS and credential rules in `lib/scan/betterleaks-rule.toml`. The identity policy uses
   `GSG_BETTERLEAKS_PII_RULES` to exclude them. Findings from the other inputs pass through the adapter, whose
   `betterleaks_drop_pair_key_rows` drops only a key-ID row. RE2 has no lookaround, so a value is

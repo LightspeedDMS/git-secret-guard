@@ -113,7 +113,8 @@ This file is an index: each topic states what must not break and links the doc h
   label is always `match`, the hidden `--local-dev` stays (no overseer: one process, half the start-up; a `SIGTERM` exits 0, 1
   or 143 by timing, so `timeout`'s 124, the error-log rule and the completion line decide, never its status), and both scanners run with the dead proxy of
   `scanner_dead_proxy_env` set only in their subshell: [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). Our `aws-access-key-id`
-  rule always runs, a second `--enable-rule` run when HEAD has a config that loads: [scan.md#limits](docs/scan.md#limits).
+  rule and the 12 ported password rules (`GSG_BETTERLEAKS_OWN_RULES`) always run, one second `--enable-rule` run when HEAD has a config
+  that loads; the `targetRules` of their allowlists (shared and Python-only) name only existing rules (else no config loads): [scan.md#limits](docs/scan.md#limits).
 - **PII rules:** `pii-*` rules in `lib/scan/betterleaks-rule.toml`, offline (Luhn and mod-97 are rule `filter` expressions, never the
   `validate` key); a HEAD `.gitleaks.toml` that loads turns them off; samples in tests and docs are built from fragments, never written as a literal,
   and a new rule means scanning the tree with that rule file too. Add every new `pii-*` rule ID to `GSG_BETTERLEAKS_PII_RULES`

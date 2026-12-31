@@ -5,8 +5,9 @@ git-secret-guard itself is MIT licensed (see LICENSE).
 What is in this repository and what is not
 ------------------------------------------
 
-Only ONE third-party file is vendored here: the husky test fixture, tests/fixtures/husky/h (see "Vendored" below, which
-also says what the other test fixtures are).
+Two things in this repository come from third parties: ONE vendored file, the husky test fixture tests/fixtures/husky/h
+(see "Vendored" below, which also says what the other test fixtures are), and the regular expressions of 12 credential
+rules in lib/scan/betterleaks-rule.toml, modified from the Titus rule set (see "Derived" below).
 
 Everything else listed here is NOT redistributed in this repository. `git-secret-guard install` downloads it from the
 upstream release (or, for git, the upstream source tarball) at install time and verifies the SHA-256 of the download
@@ -53,6 +54,49 @@ Vendored in this repository
 The MIT license asks that its copyright and permission notice accompany copies of the software. The fixture carries the
 notice that applies to it as a comment in its first lines ("husky is MIT licensed, Copyright (c) 2021 typicode; the
 script below is unmodified"), and the full license text is at the link above.
+
+Derived in this repository
+--------------------------
+
+| Component | Version | Upstream | SPDX license | Copyright notice |
+|---|---|---|---|---|
+| Titus detection rules (pkg/rule/rules/), the source of 12 rules in lib/scan/betterleaks-rule.toml, which `install` ships | v1.3.1, commit 98fe664eddd401832190f1333ffee193b4bea176 | https://github.com/praetorian-inc/titus | Apache-2.0 | Copyright 2026 Praetorian Security, Inc. The rules derive from Nosey Parker (Copyright 2023-2026 Praetorian Security, Inc.) and Kingfisher (Copyright MongoDB, Inc.), both Apache-2.0. License: https://github.com/praetorian-inc/titus/blob/v1.3.1/LICENSE and https://www.apache.org/licenses/LICENSE-2.0 |
+
+The rules and their Titus source: powershell-securestring-plaintext (kingfisher.powershell.1), gradle-credentials-password
+(np.gradle.1), php-mysql-connect-password (kingfisher.dbconn.php.1), python-db-connect-password
+(kingfisher.dbconn.python.2), sql-create-user-password (kingfisher.sqlddl.1), psexec-password (np.psexec.1),
+powercli-viserver-password (np.vmware.1), netrc-password (np.netrc.1), perl-dbi-connect-password
+(kingfisher.dbconn.perl.1), windows-unattend-password (kingfisher.unattend.1 and .2), ansible-vault-block (np.ansible.1)
+and gpp-cpassword (kingfisher.gpp.1).
+
+The regular expressions were modified, as Apache-2.0 section 4(b) asks us to state: rewritten for Betterleaks (RE2, no
+extended mode), narrowed to capture the password alone, two Titus rules joined into one (Unattend.xml), small forms added
+(MySQL IDENTIFIED WITH <plugin> BY, SQL ALTER and ROLE, PostgreSQL [WITH] [ENCRYPTED|LOGIN] PASSWORD, PowerShell -String,
+psycopg, Python f/r/u/b/rb string prefixes, psexec64), the Connect-VIServer -User requirement dropped,
+lengths and character classes adjusted, one shared allowlist added against variables, interpolation, templates and
+placeholder words, and one for the Python rule alone against f-string interpolations. The rule file credits the origin in a comment above the 12 rules.
+
+As Apache-2.0 section 4(d) asks, the attribution notices of Titus's NOTICE file that pertain to these rules follow:
+
+    Titus
+    Copyright 2026 Praetorian Security, Inc.
+
+    This product includes software developed at Praetorian Security, Inc.
+    (https://www.praetorian.com/).
+
+    Detection rules in pkg/rule/rules/ are derived from NoseyParker
+    (https://github.com/praetorian-inc/noseyparker), which is licensed under the
+    Apache License, Version 2.0.
+
+    NoseyParker
+    Copyright 2023-2026 Praetorian Security, Inc.
+
+    Additional detection rules in pkg/rule/rules/ (prefixed with "kingfisher.") are
+    derived from Kingfisher (https://github.com/mongodb/kingfisher), which is
+    licensed under the Apache License, Version 2.0.
+
+    Kingfisher
+    Copyright MongoDB, Inc.
 
 The other files under tests/fixtures/ are configuration data and tool output used as test input, not third-party
 programs, and `install` ships none of them: a GitHub Desktop launcher entry (tests/fixtures/desktop-git/), sanitised

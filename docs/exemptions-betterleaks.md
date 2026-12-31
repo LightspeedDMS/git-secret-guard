@@ -6,7 +6,8 @@ The other cookbooks are [trufflehog](exemptions-trufflehog.md) and [the LLM step
 exempted. Remove it from the change and rotate it.
 
 betterleaks exemptions never mute trufflehog. When both scanners report a line, both need an exemption. The PII rules
-(`pii-*`) are betterleaks-only.
+(`pii-*`) are betterleaks-only. The allowlist recipes below were probed by hand with betterleaks 1.9.0 on 2026-12-09; the
+markers, fingerprints and config loading have tests ([exemptions.md](exemptions.md)).
 
 ## Which mechanism?
 
@@ -19,24 +20,19 @@ Narrowest first. Pick the first one that fits.
 | `.gitleaks.toml` `regexes` with `regexTarget = "line"` | `[[allowlists]]` | lines that match, every file | the commit after it is committed | yes |
 | `.gitleaks.toml` `stopwords` | `[[allowlists]]` | values that hold the word | the commit after it is committed | yes |
 | `.gitleaks.toml` `targetRules` with `paths` | `[[allowlists]]` | one rule, matching paths | the commit after it is committed | yes |
-| `.gitleaksignore` fingerprint `<path>:<rule>:<line>` | root file | one finding at one line number | the commit after it is committed | **no** |
+| `.gitleaksignore` fingerprint `<path>:<rule>:<line>` | root file | one rule at one path and line number | the commit after it is committed | **no** |
 | `.gitleaks.toml` `paths` (no `targetRules`) | `[[allowlists]]` | every betterleaks rule, matching paths | the commit after it is committed | yes |
 | `.secret-scan-ignore` path | root file | every scanner and the LLM step, matching paths | the commit after it is committed | yes |
 
-Prefer content over line numbers: line numbers move. A fingerprint names a line number, so an edit that moves the line and
-touches it makes the fingerprint stale (see [Fingerprints](#fingerprints-gitleaksignore)).
+Prefer content over line numbers: line numbers move ([Fingerprints](#fingerprints-gitleaksignore)).
 
 ## Two rules for every `.gitleaks.toml`
 
 1. **Start it with `[extend]` and `useDefault = true`.** A `.gitleaks.toml` without them turns off betterleaks' built-in rules.
-   The hook warns `with .gitleaks.toml at HEAD, betterleaks does not detect its own built-in rules`. All examples below start this way.
-2. **Never write the value you allow into the file.** betterleaks skips files named `gitleaks.toml`, but trufflehog does not.
-   An allowlist that quotes a full token blocks the commit that adds it (verified). Match a prefix, the variable name or a
-   stopword instead.
-
-A committed `.gitleaks.toml` that betterleaks refuses to load is skipped whole, `.gitleaksignore` with it, and every commit
-warns ([a config betterleaks refuses](exemptions.md#the-repositorys-own-betterleaks-configuration)). A rule name that only
-gitleaks has is the usual cause.
+   The hook warns `with .gitleaks.toml at HEAD, betterleaks does not detect its own built-in rules`. The later examples show
+   only the `[[allowlists]]` entry to add below it.
+2. **Never write the value you allow into the file.** betterleaks skips files named `gitleaks.toml`, but trufflehog does not:
+   an allowlist that quotes a full token blocks the commit that adds it. Match a prefix, the variable name or a stopword instead.
 
 ## What you see
 
@@ -80,14 +76,9 @@ mutes nothing.
 config/app.json:generic-api-key:3
 ```
 
-- One line mutes exactly one finding: that path, that rule, that line number. Other findings in the same file still block.
-- **Brittle:** the hook scans only added lines. An untouched line that moves does not matter. But when the line is edited and
-  lands on another number, the fingerprint no longer matches and the commit blocks again. Verified: one line inserted above it
-  plus an edit of the value line, and the finding at line 4 blocked.
-- Comment lines (`#`) are allowed. Say why the value is safe.
-- More than 20,000 lines is an error that blocks.
-
-Use a fingerprint when nothing else fits and the file is stable. For anything that is edited, prefer a `regexes` entry.
+A fingerprint mutes one rule at one path and line number ([syntax](exemptions.md#the-repositorys-own-betterleaks-configuration));
+say in a `#` comment why the value is safe. **Brittle:** when the line is edited and lands on another number, the commit blocks
+again. Use one only when nothing else fits and the file is stable; for anything that is edited, prefer a `regexes` entry.
 
 ## One value that recurs across many files
 
@@ -103,7 +94,6 @@ regexes = ['''^<first characters of the demo key>''']
 ```
 
 By default a regex is matched against the secret betterleaks found, so every copy of that value passes in every file.
-Verified with the same key in a `.py` and a `.yaml` file.
 
 When the value varies but the variable name is fixed, match the line instead:
 
@@ -113,8 +103,6 @@ description = "demo_api_key is the documented sample"
 regexTarget = "line"
 regexes = ['''demo_api_key''']
 ```
-
-Verified: `demo_api_key = "<key>"` passed while `api_key = "<key>"` in the next file still blocked.
 
 Trade-off: an allowlist applies to every path. Keep the regex specific. A short prefix such as `^sk_` would let real keys through.
 
@@ -129,8 +117,6 @@ stopwords = ["testvaluefixture"]
 ```
 
 A finding whose secret contains the word passes. Choose a word unlikely in a real key. A common word lets real keys through.
-betterleaks' built-in `generic-api-key` rule already skips values that hold common dictionary words, so a word-like fake
-may pass without any entry.
 
 ## Test fixtures, recorded HTTP cassettes, snapshots
 
@@ -143,20 +129,18 @@ targetRules = ["generic-api-key"]
 paths = ['''(^|/)tests/fixtures/''']
 ```
 
-Verified: a generic key under `tests/fixtures/` passed, a GitHub token in the same folder was still reported (by betterleaks'
-`github-pat` and by trufflehog), and the same generic key in `src/` blocked.
-
 - `paths` are regular expressions on the path from the repository root (`^tests/fixtures/` works).
-- Without `targetRules`, the entry mutes every betterleaks rule on those paths.
+- Without `targetRules`, the entry mutes every betterleaks rule on those paths. `paths = ['''.*''']` mutes them everywhere:
+  the hook warns, and of betterleaks only the shipped `aws-access-key-id` rule still runs (trufflehog runs as always).
 - If trufflehog also reports values there, a [`.secret-scan-ignore` path](exemptions-trufflehog.md#test-fixtures-and-sample-data-fake-keys-recorded-http-cassettes-golden-logs-snapshots)
-  is the only exemption it honours.
+  is the only path exemption it honours.
 
 ## Test data with personal data shapes (cards, IBANs, SSNs, phone numbers)
 
-The `pii-*` rules fire on checksum-valid card and IBAN numbers and on SSNs or phone numbers next to a keyword
-([PII rules](scan.md#pii-rules)). Names and street addresses are not detected by betterleaks; the [LLM step](exemptions-llm.md#test-fixtures-and-sample-data-with-made-up-people)
-judges those. North American numbers in the range reserved for fiction, `555-0100` to `555-0199`, pass without an entry:
-use them in fixtures and docs.
+The `pii-*` rules fire on checksum-valid card and IBAN numbers, on SSNs written with dashes, and on bare SSNs and phone
+numbers next to a keyword ([PII rules](scan.md#pii-rules)). Names and street addresses are not detected by betterleaks;
+the [LLM step](exemptions-llm.md#test-fixtures-and-sample-data-with-made-up-people) judges those. North American numbers
+in the range reserved for fiction, `555-0100` to `555-0199`, pass without an entry: use them in fixtures and docs.
 
 | Situation | Recommended |
 |---|---|
@@ -164,17 +148,15 @@ use them in fixtures and docs.
 | One test card in code | `card = "<test card>"  # betterleaks:allow` |
 | A JSON fixture you cannot mark | the printed fingerprint (`tests/fixtures/payment.json:pii-credit-card:2`), or a path in `.secret-scan-ignore` |
 
-The `pii-*` rules belong to git-secret-guard, not to your config. A `.gitleaks.toml` that loads turns them off
-([PII rules](scan.md#pii-rules)), so think twice before adding one only to allow a test card. A `targetRules` that names a
-`pii-*` rule makes betterleaks refuse the whole file (verified: `target rule ID 'pii-credit-card' does not exist`). The config
-is then skipped, `.gitleaksignore` with it.
+Do not add a `.gitleaks.toml` only to allow a test card: one that loads turns the `pii-*` rules off
+([PII rules](scan.md#pii-rules)), and a `targetRules` naming a `pii-*` rule it does not define makes betterleaks refuse it
+(`target rule ID 'pii-credit-card' does not exist`).
 
 ## A lone AWS access key ID
 
-The `aws-access-key-id` rule belongs to git-secret-guard and is not part of your config: an allowlist, `disabledRules` or a
-missing `[extend]` does not hide it. A fingerprint (`<path>:aws-access-key-id:<line>`, or `aws-access-token`) or an inline marker
-does ([details](exemptions.md#the-repositorys-own-betterleaks-configuration)). AWS's documented example ID, ending in
-`EXAMPLE`, passes without any entry. Use it in docs and tests.
+The `aws-access-key-id` rule belongs to git-secret-guard: your config cannot hide it, a fingerprint or an inline marker can
+([details](exemptions.md#the-repositorys-own-betterleaks-configuration)). AWS's documented example ID, ending in `EXAMPLE`,
+passes without any entry. Use it in docs and tests.
 
 ## Documentation, vendored code, OpenAPI specs, infrastructure
 
@@ -188,24 +170,8 @@ differences:
 ## A finding inside the exemption files
 
 - `.gitleaks.toml`: betterleaks skips the name, trufflehog scans it. Never quote a full value (rule 2 above).
-- `.gitleaksignore`: fingerprints hold no values. A root `.gitleaksignore` in a commit is scanned under the name
-  `.gitleaksignore.gsg-committed`, so a fingerprint for a finding inside it uses that name
+- `.gitleaksignore`: a fingerprint for a finding inside it uses the name `.gitleaksignore.gsg-committed`
   ([details](exemptions.md#the-repositorys-own-betterleaks-configuration)).
-- `.secret-scan-ignore`: always scanned. Never quote a value in a reason.
+- `.secret-scan-ignore`: always scanned, whatever its patterns. Never quote a value in a reason.
 
-## Committing the exemption first, and the first commit
-
-`.gitleaks.toml` and `.gitleaksignore` are read from HEAD. Staged in the same commit as the finding, they do not apply
-(verified). A repository with no commits has no HEAD, so no file exemption applies to the first commit. The two-commit sequence:
-[Committing an exemption](exemptions.md#committing-an-exemption). Each commit that uses them prints
-`using .gitleaks.toml from HEAD ...` or `using .gitleaksignore from HEAD ...`.
-
-The names `.betterleaks.toml` and `.betterleaksignore` are never read. Rename them to `.gitleaks.toml` and `.gitleaksignore`.
-
-## What not to do
-
-- `git commit --no-verify` for a false positive. Add the entry instead, so the next person does not hit the same block.
-- A fingerprint when a marker or a `regexes` entry fits.
-- `paths = ['''.*''']` or an allowlist that matches every value. The hook warns, and betterleaks then checks nothing.
-- A `.gitleaks.toml` without `[extend] useDefault = true`.
-- Quoting the allowed value in `.gitleaks.toml`.
+An entry in any of these files applies from the next commit: [Committing an exemption](exemptions.md#committing-an-exemption).

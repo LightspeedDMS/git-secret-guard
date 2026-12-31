@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # ^ invariant exit 0 all signed, 1 unsigned commits, 2 usage or git error; sign-off must equal the author, merge commits skipped
+# ^ invariant Dependabot's own commits pass unsigned only when DCO_PR_AUTHOR = dependabot[bot] (#223)
 set -u
 set -o pipefail
 
 # ^ why a bound, not an unbounded walk; a range longer than this is refused, never truncated into a pass
 max_commits="${DCO_MAX_COMMITS:-1000}"
+# ^ security DCO_PR_AUTHOR = the event's pull request author (CI); a commit author alone never skips, anyone can set it (#223)
+pr_author="${DCO_PR_AUTHOR:-}"
+# ^ external Dependabot cannot sign off as its author (support@github.com != its noreply author email); login and email of GitHub's bot
+bot_login='dependabot[bot]'
+bot_email='49699333+dependabot[bot]@users.noreply.github.com'
 
 die() {
     printf 'check-dco: %s\n' "$*" >&2
@@ -27,6 +33,7 @@ git rev-parse --verify --quiet "$head^{commit}" >/dev/null || die "unknown head 
 commits="$(git rev-list --no-merges --reverse --max-count=$((max_commits + 1)) "$base..$head")" || die "git rev-list failed for $base..$head"
 
 total=0
+bots=0
 bad=0
 offenders=""
 while IFS= read -r sha; do
@@ -41,6 +48,10 @@ while IFS= read -r sha; do
     short="$(git rev-parse --short "$sha")" || die "cannot shorten $sha"
     signoffs="$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly,unfold)' "$sha")" || die "cannot read the trailers of $sha"
     want_email="$(lower "$email")"
+    if [ "$pr_author" = "$bot_login" ] && [ "$name" = "$bot_login" ] && [ "$want_email" = "$bot_email" ]; then
+        bots=$((bots + 1))
+        continue
+    fi
     found=0
     while IFS= read -r line; do
         # ^ why name exact and email lower-cased, not both exact; mail addresses ignore case in practice, a name is spelled as written
@@ -65,4 +76,6 @@ if [ "$bad" -gt 0 ]; then
 fi
 noun=commits
 if [ "$total" -eq 1 ]; then noun=commit; fi
-printf 'check-dco: %d %s checked, all signed off by their author\n' "$total" "$noun"
+by_bot=""
+if [ "$bots" -gt 0 ]; then by_bot=", $bots by Dependabot in its own pull request"; fi
+printf 'check-dco: %d %s checked, all signed off by their author%s\n' "$total" "$noun" "$by_bot"

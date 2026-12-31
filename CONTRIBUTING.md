@@ -245,6 +245,15 @@ The copy of the script on the pull request's base judges it, so a change to the 
 `.github/scripts/check-dco.sh origin/main HEAD` (exit 0 all signed, 1 unsigned commits, 2 a usage or git error; a range of more
 than 1000 commits, `DCO_MAX_COMMITS`, is refused rather than cut short).
 
+**Dependabot's pull requests** (`.github/dependabot.yml`) are the one exception. Dependabot cannot sign off as its author: its
+trailer names `support@github.com`, its commits a noreply address, and GitHub has no setting to change either. CI passes the
+pull request's author from the event (`DCO_PR_AUTHOR`), and when that author is `dependabot[bot]`, a commit whose author is
+exactly `dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>` passes without a sign-off; the pass line counts
+them. Anyone can write that author into a commit, but not open a pull request as `dependabot[bot]`, so the same commit in anyone
+else's pull request fails. Any other commit on a Dependabot branch, a maintainer's fix-up included, needs its author's sign-off
+as usual. Only someone with write access can push to Dependabot's branch, so the exception trusts them not to push a commit
+authored as Dependabot. How such a pull request is handled: [docs/agents.md](docs/agents.md#dependabot-pull-requests).
+
 ## Pull requests
 
 1. Open or pick an issue first for anything larger than a small fix, so the approach can be agreed.

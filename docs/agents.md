@@ -159,6 +159,20 @@ of any flag, read its consent rule in [install.md](install.md) and [smartgit.md]
 - **Leave nothing behind:** scratch pull requests and branches, work directories on test machines, temporary files, processes. Say in the
   report what was cleaned.
 
+## Dependabot pull requests
+
+- **What it opens:** one grouped pull request bumping the GitHub Actions the workflows and `.github/actions/*` pin, on the
+  schedule of `.github/dependabot.yml`. It keeps the full commit SHA pins and updates their `# vX.Y.Z` comments. The
+  scanner pins in `tools.lock` are not Dependabot's: they are bumped by hand with their hash columns
+  ([CONTRIBUTING.md#versions](../CONTRIBUTING.md#versions)).
+- **CI runs as for any pull request.** No workflow uses an Actions secret, so Dependabot's read-only token changes nothing. Its
+  unsigned commits pass the sign-off check only because the pull request is its own
+  ([CONTRIBUTING.md#sign-your-commits-dco](../CONTRIBUTING.md#sign-your-commits-dco)); a fix-up pushed to its branch is signed off
+  by its author.
+- **Never auto-merged:** a person reads the bumped actions and merges. A bump that touches `.github/workflows/release.yml` is a
+  release-trust change: it is reviewed as [maintainers.md#review-a-release-trust-change](maintainers.md#review-a-release-trust-change)
+  says and needs the maintainer's own confirmation; an agent never approves it.
+
 ## Finishing
 
 - **The agent that did the work finishes it:** the full suite on each machine it touched, the push, the pull request, and its checks until

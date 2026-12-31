@@ -82,7 +82,9 @@ This file is an index: each rule says what must not break and links the doc hold
 - **Scanners** are pinned per version; trufflehog runs `--no-verification` and its `--results` must list `unverified` (else a silent
   pass), the hidden `--local-dev` stays, and `timeout`'s 124, the error-log rule and the completion line decide its outcome, never its
   exit status; both scanners run with the dead proxy of `scanner_dead_proxy_env` set only in their subshell:
-  [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). Our `aws-access-key-id` rule always runs: [scan.md#limits](docs/scan.md#limits).
+  [scan.md#maintainer-notes](docs/scan.md#maintainer-notes). Our `aws-access-key-id` rule and the ported password rules
+  (`GSG_BETTERLEAKS_OWN_RULES`) always run, beside a loadable HEAD `.gitleaks.toml` in one second `--enable-rule` run; their allowlists'
+  `targetRules` name only existing rules (else no config loads): [scan.md#limits](docs/scan.md#limits).
 - **PII rules** (`pii-*` in `lib/scan/betterleaks-rule.toml`, offline: Luhn and mod-97 are `filter` expressions, never `validate`):
   samples are built from fragments, never written as a literal; a new rule means scanning the tree with that rule file too and adding
   its ID to `GSG_BETTERLEAKS_PII_RULES`: [scan.md#pii-rules](docs/scan.md#pii-rules).

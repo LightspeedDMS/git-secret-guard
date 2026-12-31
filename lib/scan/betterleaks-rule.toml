@@ -112,6 +112,96 @@ description = "Azure OpenAI or Cognitive Services endpoint, helper of azure-open
 regex = '''(?i)[a-z0-9-]+\.(?:openai|cognitiveservices)\.azure\.com'''
 skipReport = true
 
+# ^ see THIRD_PARTY_LICENSES; the 11 rules below are modified from Titus v1.3.1 (98fe664) rules of Nosey Parker and Kingfisher origin, Apache-2.0 (#228)
+# ^ coupled these 11 IDs and aws-access-key-id = GSG_BETTERLEAKS_OWN_RULES of lib/scan/scanners/betterleaks.sh; they also run beside a HEAD .gitleaks.toml
+[[rules]]
+id = "powershell-securestring-plaintext"
+description = "PowerShell ConvertTo-SecureString with a quoted plaintext password and -AsPlainText"
+regex = '''(?i)\bConvertTo-SecureString\s+(?:-String\s+)?["']([^"'\r\n]{4,200})["']\s+-AsPlainText'''
+keywords = ["convertto-securestring"]
+
+[[rules]]
+id = "gradle-credentials-password"
+description = "Gradle credentials { } block with a quoted username and password"
+regex = '''(?i)\bcredentials\s*\{(?:\s*//[^\n]*)*\s*(?:username\s+["'][^"'\n]{1,60}["'](?:\s*//[^\n]*)*\s*password\s+["']([^"'\n]{4,60})["']|password\s+["']([^"'\n]{4,60})["'](?:\s*//[^\n]*)*\s*username\s+["'][^"'\n]{1,60}["'])'''
+keywords = ["credentials"]
+
+[[rules]]
+id = "php-mysql-connect-password"
+description = "PHP mysql_connect, mysql_pconnect or mysqli_connect with a quoted host, user and password"
+regex = '''(?i)\b(?:mysql_connect|mysql_pconnect|mysqli_connect)\s*\(\s*["'][^"'\n]+["']\s*,\s*["'][^"'\n]+["']\s*,\s*["']([^"'\n]{4,128})["']'''
+keywords = ["mysql_connect", "mysql_pconnect", "mysqli_connect"]
+
+# ^ why the DSN string only, not the keyword form; betterleaks' generic-password reports password="..." in a connect call
+[[rules]]
+id = "python-db-connect-password"
+description = "Python psycopg, mysql.connector or pymysql connect with a password= inside a DSN string (also f, r, u, b, rb prefixed)"
+regex = '''\b(?:psycopg2|psycopg|mysql\.connector|pymysql)\.connect\(\s*[rRuUfFbB]{0,2}["'][^"'\n]*?\bpassword=([^"'\s]{4,128})'''
+keywords = ["psycopg", "mysql.connector", "pymysql"]
+
+[[rules]]
+id = "sql-create-user-password"
+description = "SQL CREATE or ALTER USER, LOGIN or ROLE with IDENTIFIED [WITH <plugin>] BY or [WITH] PASSWORD '<literal>'"
+regex = '''(?i)\b(?:CREATE|ALTER)\s+(?:USER|LOGIN|ROLE)\s+\S+.{0,100}?(?:IDENTIFIED\s+(?:WITH\s+\S+\s+)?BY\s*=?\s*['"]?|\bPASSWORD\s*=?\s*['"])([^'";\s$%]{4,128})'''
+keywords = ["identified", "password"]
+
+[[rules]]
+id = "psexec-password"
+description = "PsExec command line with -u <user> and -p <password>"
+regex = '''(?i)\bpsexec(?:64)?(?:\.exe)?\b.{0,100}?\s-u\s*\S+\s+-p\s*["']?([^\s"']{3,128})'''
+keywords = ["psexec"]
+
+[[rules]]
+id = "powercli-viserver-password"
+description = "PowerCLI Connect-VIServer with -Password <password>"
+regex = '''(?i)\bConnect-VIServer\b.{0,200}?\s-Password\s+["']?([^\s"']{3,128})'''
+keywords = ["connect-viserver"]
+
+[[rules]]
+id = "netrc-password"
+description = ".netrc entry: machine <host> (or default), login <user>, password <password>"
+regex = '''(?:\bmachine\s+\S+|\bdefault)\s+login\s+\S+\s+password\s+(\S{3,128})'''
+keywords = ["login"]
+
+[[rules]]
+id = "perl-dbi-connect-password"
+description = "Perl DBI->connect with a quoted DSN, user and password"
+regex = '''DBI->connect\(\s*["'][^"'\n]+["']\s*,\s*["'][^"'\n]+["']\s*,\s*["']([^"'\n]{4,128})["']'''
+keywords = ["dbi->connect"]
+
+# ^ why no % or $ in the value; Windows setup templates fill <Value> from %VAR% or $var, a stored one is base64 or plain text
+[[rules]]
+id = "windows-unattend-password"
+description = "Windows Unattend.xml AdministratorPassword or AutoLogon Password <Value>"
+regex = '''(?i)<(?:AdministratorPassword>[^<]{0,100}?|AutoLogon>[^<]{0,200}?<Password>[^<]{0,50}?)<Value>\s*([^<\s%$]{4,512})\s*</Value>'''
+keywords = ["administratorpassword", "autologon"]
+
+[[rules]]
+id = "gpp-cpassword"
+description = "Group Policy Preferences cpassword attribute (AES key published by Microsoft, MS14-025)"
+regex = '''(?i)\bcpassword\s*=\s*["']?([A-Za-z0-9+/=]{16,512})'''
+keywords = ["cpassword"]
+entropy = 3
+
+# ^ invariant one allowlist for the 11 ported rules; variables, interpolation, templates, bind parameters and placeholder words are not passwords
+[[allowlists]]
+description = "A variable, interpolation, template, bind parameter, call or placeholder word in a ported password shape is not a password"
+targetRules = ["powershell-securestring-plaintext", "gradle-credentials-password", "php-mysql-connect-password", "python-db-connect-password", "sql-create-user-password", "psexec-password", "powercli-viserver-password", "netrc-password", "perl-dbi-connect-password", "windows-unattend-password", "gpp-cpassword"]
+regexTarget = "secret"
+regexes = [
+    '''(?i)^\$[a-z_][a-z0-9_]*(?:[:.][a-z_][a-z0-9_]*)*(?:[{\[(].*)?[`.,;)]*$''',
+    '''\$\{|\$\(|#\{|\{\{|^\(''',
+    '''(?i)^(?:\{[a-z_][a-z0-9_.]*\}|<[^<>]*>?|%s|%\(.*|%[a-z_][a-z0-9_]*%|[:@][a-z_][a-z0-9_]*|\?)[`.,;)]*$''',
+    '''(?i)changeme|change_me|example|placeholder|redacted|dummy|xxxx|\*\*\*|sensitive\*data\*deleted|^your|strongpassword|^(?:password|passwd|secret|values|random)$''',
+]
+
+# ^ why a value starting with { passes for the Python DSN only, not in the shared entry; in an f-string or .format string { opens an interpolation
+[[allowlists]]
+description = "An f-string or .format interpolation as the password of a Python DSN is not a password"
+targetRules = ["python-db-connect-password"]
+regexTarget = "secret"
+regexes = ['''^\{''']
+
 # ^ why boundary classes, not lookaround; RE2 has none, the classes exclude a longer digit or dash run and (?m) anchors per line
 # ^ invariant structure checks of the SSN rules are area not 000, 666 or 9xx, group not 00, serial not 0000
 [[rules]]

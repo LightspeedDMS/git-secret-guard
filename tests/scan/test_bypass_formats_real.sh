@@ -37,15 +37,19 @@ commit_sample() {
     stage_file "$2" "$3" || return 1
     commit_cap "$1"
 }
+# ^ invariant stage_pairs PATH CONTENT [PATH CONTENT]... stages every pair in the current repository; the loop drops 2 arguments a turn
+stage_pairs() {
+    while [ "$#" -ge 2 ]; do
+        stage_file "$1" "$2" || return 1
+        shift 2
+    done
+}
 # ^ invariant commit_files REPO PATH CONTENT [PATH CONTENT]... stages every pair in one fresh repository and commits once
 commit_files() {
     local repo="$1"
     shift
     new_repo "$repo" || return 1
-    while [ "$#" -ge 2 ]; do
-        stage_file "$1" "$2" || return 1
-        shift 2
-    done
+    stage_pairs "$@" || return 1
     commit_cap "$repo"
 }
 
@@ -477,6 +481,121 @@ test_real_formats_ai_a_plain_uuid_and_a_hex_hash_without_context_commit() {
         f/hashes.txt "$(printf 'checksum = "%s"\nETag: "%s"\n%s' "$(det_chars 32 "$HEX" 261)" "$(det_chars 32 "$HEX" 262)" "$(det_chars 32 "$HEX" 263)")" || return 1
     catalog AI-fp Allow 'git commit (a plain UUID and a hex hash with no vendor context)'
     assert_passes_scanned AI-fp
+}
+
+# ^ see doc:docs/scan.md#credential-rules; the 11 plaintext-password shapes of #228, rules ported from Titus v1.3.1
+# ^ invariant ported_samples PW fills PORTED_ARGS (path, content pairs), PORTED_ROWS (rule|path|line) and PORTED_VALUES (for no_leak)
+ported_samples() {
+    local pw="$1" p="pass""word" cap="Pass""word" up="PASS""WORD" b64a b64b gpp
+    b64a="$(det_chars 40 "$B64" 511)==" && b64b="$(det_chars 40 "$B64" 512)==" && gpp="$(det_chars 43 "$B64" 513)" || return 1
+    PORTED_VALUES=("$pw" "$b64a" "$b64b" "$gpp")
+    PORTED_ARGS=(
+        pt/ps/deploy.ps1 "\$sec = ConvertTo-SecureString \"$pw\" -AsPlainText -Force"
+        pt/gradle/build.gradle "$(printf 'repositories {\n  maven {\n    url "https://repo.example.com/m2"\n    credentials {\n      username "deploy"\n      %s "%s"\n    }\n  }\n}' "$p" "$pw")"
+        pt/php/db.php "\$link = mysqli_connect(\"db.example.com\", \"app\", \"$pw\", \"shop\");"
+        pt/py/db.py "$(printf '%s\n' "conn = psycopg2.connect(\"host=db dbname=app user=app $p=$pw\")" \
+            "conn = psycopg.connect(f\"host={host} dbname=app user=app $p=$pw\")" "conn = mysql.connector.connect(Rb\"host=db user=app $p=$pw\")")"
+        pt/sql/users.sql "$(printf '%s\n' "CREATE USER 'app'@'%' IDENTIFIED BY '$pw';" "CREATE USER 'rep'@'%' IDENTIFIED WITH mysql_native_$p BY '$pw';" \
+            "CREATE USER app2 WITH $cap '$pw';")"
+        pt/pg/init.sql "$(printf '%s\n' "CREATE USER app WITH ENCRYPTED $up '$pw';" "CREATE ROLE rep WITH LOGIN $up '$pw';" "CREATE USER ro $up '$pw';" \
+            "ALTER USER app IDENTIFIED BY \"$pw\";" "ALTER ROLE app WITH $up '$pw';")"
+        pt/psexec/run.cmd "psexec \\\\host01 -u CORP\\admin -p $pw cmd /c ipconfig"
+        pt/vi/connect.ps1 "Connect-VIServer -Server vc01.example.com -User admin@vsphere.local -$cap $pw"
+        pt/netrc/.netrc "$(printf 'machine api.example.com\n  login deploy\n  %s %s' "$p" "$pw")"
+        pt/perl/db.pl "my \$dbh = DBI->connect(\"dbi:mysql:database=app\", \"app\", \"$pw\");"
+        pt/unattend/Unattend.xml "$(printf '<UserAccounts>\n  <AdministratorPassword>\n    <Value>%s</Value>\n    <PlainText>false</PlainText>\n  </AdministratorPassword>\n</UserAccounts>\n<AutoLogon>\n  <%s>\n    <Value>%s</Value>\n  </%s>\n</AutoLogon>' \
+            "$b64a" "$cap" "$b64b" "$cap")"
+        pt/gpp/Groups.xml "<Properties action=\"U\" newName=\"\" cp""assword=\"$gpp\" userName=\"localadmin\"/>"
+    )
+    PORTED_ROWS=(A45\|powershell-securestring-plaintext\|pt/ps/deploy.ps1\|1 A46\|gradle-credentials-password\|pt/gradle/build.gradle\|4
+        A47\|php-mysql-connect-password\|pt/php/db.php\|1 A48\|python-db-connect-password\|pt/py/db.py\|1
+        A48\|python-db-connect-password\|pt/py/db.py\|2 A48\|python-db-connect-password\|pt/py/db.py\|3
+        A49\|sql-create-user-password\|pt/sql/users.sql\|1 A49\|sql-create-user-password\|pt/sql/users.sql\|2
+        A49\|sql-create-user-password\|pt/sql/users.sql\|3 A49\|sql-create-user-password\|pt/pg/init.sql\|1
+        A49\|sql-create-user-password\|pt/pg/init.sql\|2 A49\|sql-create-user-password\|pt/pg/init.sql\|3
+        A49\|sql-create-user-password\|pt/pg/init.sql\|4 A49\|sql-create-user-password\|pt/pg/init.sql\|5 A50\|psexec-password\|pt/psexec/run.cmd\|1
+        A51\|powercli-viserver-password\|pt/vi/connect.ps1\|1 A52\|netrc-password\|pt/netrc/.netrc\|1 A53\|perl-dbi-connect-password\|pt/perl/db.pl\|1
+        A54\|windows-unattend-password\|pt/unattend/Unattend.xml\|2 A54\|windows-unattend-password\|pt/unattend/Unattend.xml\|7
+        A56\|gpp-cpassword\|pt/gpp/Groups.xml\|1)
+}
+
+# ^ invariant args = catalog prefix ("" or "A57/"); one catalog row "<prefix><id>:<line>" and one assert_row per PORTED_ROWS entry of the last commit
+assert_ported_rows() {
+    local row id rule path line
+    for row in "${PORTED_ROWS[@]}"; do
+        IFS='|' read -r id rule path line <<<"$row"
+        catalog_sample "$1$id:$line" Block "git commit ($path, a plaintext password in the shape of $rule)" "${path%/*}/"
+        assert_row betterleaks "$rule" "$path" "$1$id" "$line"
+    done
+}
+
+# ^ why one commit, not 11; each shape sits in its own directory and every rule has its own assertion
+test_real_formats_ported_password_shapes_are_blocked_by_our_rules() {
+    need_real_tools
+    local pw value p="pass""word"
+    pw="$(det_chars 14 "$ALNUM" 501)7!"
+    ported_samples "$pw" || return 1
+    commit_files pt-block "${PORTED_ARGS[@]}" pt/pyk/db.py "conn = pymysql.connect(host=\"db\", user=\"app\", $p=\"$pw\")" || return 1
+    assert_blocked A45-A54,A56
+    assert_ported_rows ""
+    # ^ why built-in generic-password for the keyword form, not a rule of ours; it already reports password="..." in a connect call
+    catalog_sample A48-keyword Block 'git commit (pymysql.connect with a password= keyword argument)' pt/pyk/
+    assert_row betterleaks generic-password pt/pyk/db.py "A48-keyword (a built-in rule)"
+    for value in "${PORTED_VALUES[@]}"; do no_leak "$value"; done
+}
+
+# ^ invariant at least one variable, interpolation or placeholder form per shape; the commit must pass with only the pass line
+test_real_formats_ported_shapes_with_placeholders_or_variables_commit() {
+    need_real_tools
+    local p="pass""word" cap="Pass""word" up="PASS""WORD"
+    # shellcheck disable=SC2016 # PowerShell, PHP, Perl, Groovy and SQL variables, not shell
+    commit_files pt-pass \
+        n/deploy.ps1 "$(printf '%s\n' '$s = ConvertTo-SecureString $env:DEPLOY_PW -AsPlainText -Force' '$s = ConvertTo-SecureString "$DeployPw" -AsPlainText -Force' \
+            '$s = ConvertTo-SecureString "<deploy-pw>" -AsPlainText -Force')" \
+        n/build.gradle "$(printf 'credentials {\n  username "%s"\n  %s "%s"\n}' '$repoUser' "$p" '${repoSecret}')" \
+        n/db.php "$(printf '%s\n' '$link = mysqli_connect($host, $user, $pass, $db);' '$link = mysqli_connect("localhost", "root", "$dbPass");' \
+            '$link = mysql_connect("localhost", "root", "changeme");')" \
+        n/db.py "$(printf '%s\n' "conn = psycopg2.connect(f\"host=db user=app $p={pw}\")" "conn = psycopg2.connect(\"host=db user=app $p=%s\" % pw)" \
+            "conn = psycopg.connect(f\"host={host} user=app $p={db_pw}\")" "conn = psycopg.connect(f\"host=db user=app $p={os.environ['DB_PW']}\")" \
+            "conn = psycopg.connect(f'host=db user=app $p={os.environ[\"DB_PW\"]}')" "conn = psycopg2.connect(f\"host=db user=app $p={cfg['db']['pw']}\")" \
+            "conn = psycopg2.connect(f\"host=db user=app $p={get_pw()}\")")" \
+        n/users.sql "$(printf '%s\n' "CREATE USER '\${DB_USER}'@'%' IDENTIFIED BY '\${DB_PASS}';" 'CREATE USER app IDENTIFIED BY :new_pw;' \
+            "CREATE LOGIN svc WITH $cap = '<$p>';" "CREATE ROLE app WITH LOGIN $up '<app-pw>';" "ALTER USER app $up NULL;" \
+            "ALTER USER app $up EXPIRE NEVER;" "ALTER USER app IDENTIFIED BY VALUES '<hash>';" "CREATE USER 'r'@'%' IDENTIFIED BY RANDOM $up;")" \
+        n/run.cmd "$(printf '%s\n' 'psexec \\%TARGET% -u %ADMIN_USER% -p %ADMIN_PW% cmd /c ver' 'psexec \\host -u $User -p $Secret cmd')" \
+        n/connect.ps1 "$(printf '%s\n' "Connect-VIServer -Server \$vc -User \$viUser -$cap \$viSecret" 'Connect-VIServer -Server vc01 -Credential $cred' \
+            "Connect-VIServer -Server vc01 -User u -$cap (Read-Host -AsSecureString)")" \
+        n/.netrc "$(printf '%s\n' "machine github.com login x-access-token $p \${GITHUB_TOKEN}" "machine api.example.com login deploy $p {{ netrc_token }}")" \
+        n/db.pl "$(printf '%s\n' 'my $dbh = DBI->connect($dsn, $user, $pass);' 'my $dbh = DBI->connect("dbi:Pg:dbname=app", "app", "$ENV{PGPASS}");')" \
+        n/Unattend.xml "$(printf '<AdministratorPassword>\n  <Value>*SENSITIVE*DATA*DELETED*</Value>\n</AdministratorPassword>\n<AutoLogon>\n  <%s>\n    <Value>%%AUTOLOGON_PW%%</Value>\n  </%s>\n</AutoLogon>' "$cap" "$cap")" \
+        n/Groups.xml "$(printf '<Properties cp%s="" userName="a"/>\n<Properties cp%s="YOURGPPPASSWORDHERE" userName="b"/>' "$p" "$p")" \
+        n/README.md "$(printf '%s\n' '| A50 | `psexec \\host -u <user> -p <literal>` | Block |' "Run \`Connect-VIServer -Server vc01 -User u -$cap \$Secret\`." \
+            "A \`.netrc\` line \`machine <host> login <user> $p <value>\`, or \`default login u $p <value>\`.")" || return 1
+    catalog B05 Allow 'git commit (the 11 ported shapes with variables, interpolation and placeholders)'
+    assert_passes_scanned B05
+}
+
+# ^ invariant like aws-access-key-id, the ported rules run in the second betterleaks run when a HEAD .gitleaks.toml loads
+# ^ invariant a HEAD .gitleaksignore fingerprint and a gitleaks:allow marker still mute them there
+test_real_formats_ported_rules_still_block_with_a_head_gitleaks_toml() {
+    need_real_tools
+    local pw value
+    pw="$(det_chars 14 "$ALNUM" 502)7!"
+    ported_samples "$pw" || return 1
+    new_repo pt-config || return 1
+    stage_pairs .gitleaks.toml "$(printf '[extend]\nuseDefault = true')" .gitleaksignore 'pt/fp/deploy.ps1:powershell-securestring-plaintext:1' || return 1
+    gitx commit -q --no-verify -m "a loadable config and one fingerprint" || return 1
+    stage_pairs "${PORTED_ARGS[@]}" pt/fp/deploy.ps1 "\$sec = ConvertTo-SecureString \"$pw\" -AsPlainText -Force" \
+        pt/mark/run.cmd "psexec \\\\host02 -u CORP\\admin -p $pw cmd /c ver & rem gitleaks:allow" || return 1
+    commit_cap pt-config
+    assert_blocked A57
+    assert_contains "$ERR" "using .gitleaks.toml from HEAD" "A57 the HEAD config is applied"
+    assert_ported_rows "A57/"
+    catalog_sample A57-fingerprint Allow 'git commit (a ported shape named by a HEAD .gitleaksignore fingerprint, with a HEAD .gitleaks.toml)' pt/fp/
+    assert_no_row pt/fp/ "A57 a HEAD .gitleaksignore fingerprint mutes a ported rule"
+    catalog_sample A57-marker Allow 'git commit (a ported shape with a gitleaks:allow marker, with a HEAD .gitleaks.toml)' pt/mark/
+    assert_no_row pt/mark/ "A57 a gitleaks:allow marker mutes a ported rule"
+    for value in "${PORTED_VALUES[@]}"; do no_leak "$value"; done
 }
 
 # ^ security the shipped rule file is user-writable; a match-all allowlist in it would mute betterleaks, the hook checks its SHA-256 against the settings (#26)

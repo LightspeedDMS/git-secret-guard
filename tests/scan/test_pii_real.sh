@@ -303,7 +303,7 @@ stage_samples() {
         stage_file s/token.txt "token = \"$(fake_github_token)\""
 }
 
-# ^ invariant a HEAD .gitleaks.toml replaces the main run's config and the extra run is --enable-rule aws-access-key-id only => no pii row from either run
+# ^ invariant a HEAD .gitleaks.toml replaces the main run's config and the extra run enables our 12 own rules, no pii-* => no pii row from either run
 test_real_pii_the_isolated_aws_run_reports_no_pii_and_existing_detection_is_unchanged() {
     need_real_tools
     new_repo piso0 || return 1

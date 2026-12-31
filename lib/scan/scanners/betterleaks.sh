@@ -8,10 +8,10 @@ GSG_BETTERLEAKS_MSG_MAX=300
 GSG_BETTERLEAKS_KILL_AFTER_SECONDS=5
 GSG_BETTERLEAKS_TIMEOUT_RC=124
 GSG_BETTERLEAKS_KEY_RULE=aws-access-key-id
-# ^ coupled the 12 ported rules of betterleaks-rule.toml (#228); a HEAD .gitleaks.toml turns our other rules off, never these 13
+# ^ coupled the 11 ported rules of betterleaks-rule.toml (#228); a HEAD .gitleaks.toml turns our other rules off, never these 12
 GSG_BETTERLEAKS_OWN_RULES="$GSG_BETTERLEAKS_KEY_RULE,powershell-securestring-plaintext,gradle-credentials-password,php-mysql-connect-password"
 GSG_BETTERLEAKS_OWN_RULES+=",python-db-connect-password,sql-create-user-password,psexec-password,powercli-viserver-password,netrc-password"
-GSG_BETTERLEAKS_OWN_RULES+=",perl-dbi-connect-password,windows-unattend-password,ansible-vault-block,gpp-cpassword"
+GSG_BETTERLEAKS_OWN_RULES+=",perl-dbi-connect-password,windows-unattend-password,gpp-cpassword"
 # ^ coupled keep these IDs with the pii-* rules of betterleaks-rule.toml; they are disabled only for the commit identity input
 GSG_BETTERLEAKS_PII_RULES=pii-us-ssn,pii-us-ssn-context,pii-ssn-keyword,pii-credit-card,pii-phone-context,pii-phone-keyword,pii-iban
 GSG_BETTERLEAKS_IGNORE_MAX_LINES=20000

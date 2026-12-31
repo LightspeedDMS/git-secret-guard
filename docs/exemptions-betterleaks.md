@@ -131,7 +131,7 @@ paths = ['''(^|/)tests/fixtures/''']
 
 - `paths` are regular expressions on the path from the repository root (`^tests/fixtures/` works).
 - Without `targetRules`, the entry mutes every betterleaks rule on those paths. `paths = ['''.*''']` mutes them everywhere:
-  the hook warns, and of betterleaks only our 13 own rules still run, `aws-access-key-id` and the 12 ported password rules
+  the hook warns, and of betterleaks only our 12 own rules still run, `aws-access-key-id` and the 11 ported password rules
   (trufflehog runs as always).
 - If trufflehog also reports values there, a [`.secret-scan-ignore` path](exemptions-trufflehog.md#test-fixtures-and-sample-data-fake-keys-recorded-http-cassettes-golden-logs-snapshots)
   is the only path exemption it honours.

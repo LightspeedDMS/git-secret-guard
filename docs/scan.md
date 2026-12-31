@@ -42,7 +42,7 @@ The hook checks only new commits; `git-secret-guard scan`, which checks a reposi
    removed prints `could not remove the temporary scan directory <dir>; it holds the added lines of your staged changes, delete
    it by hand` ([a silent Windows case](rarities.md#windows-an-interrupted-scan-can-leave-its-work-dir)). Results are rows of
    scanner, detector, status (always `match`: nothing is verified, [No verification](#limits)), file and line, never a value.
-   A loadable HEAD `.gitleaks.toml` adds a second betterleaks run of our 13 own rules alone, `aws-access-key-id` and the 12
+   A loadable HEAD `.gitleaks.toml` adds a second betterleaks run of our 12 own rules alone, `aws-access-key-id` and the 11
    ported password rules ("A lone AWS access key ID" under Limits, [Credential rules](#credential-rules)).
 5. Any finding, any scanner error (unexpected exit status, timeout, unreadable report, error-level log line, skipped
    file, an oversized betterleaks log (more than 5000 lines), a `.gitleaksignore` at HEAD of more than 20000 lines, or
@@ -246,7 +246,7 @@ offline and pattern-only (no `validate`, no network) and run in the main betterl
 | `azure-openai-api-key` | an Azure OpenAI key (32 hex digits, or 84 letters and digits) | assigned to `AZURE_OPENAI_API_KEY` or `AZURE_OPENAI_KEY` (any case, `_`, `-` or `.`), or passed as `api_key=` inside `AzureOpenAI(...)` on one line |
 | `azure-openai-api-key-header` | the same key in an `api-key:` header | an `*.openai.azure.com` or `*.cognitiveservices.azure.com` endpoint within 5 lines (the hidden helper rule `azure-openai-endpoint`) |
 
-**Ported password rules (#228).** Twelve more rules catch a plaintext password in a command, a config or a connection call. Their
+**Ported password rules (#228).** Eleven more rules catch a plaintext password in a command, a config or a connection call. Their
 regular expressions are modified from the Titus v1.3.1 rule set, Apache-2.0 ([THIRD_PARTY_LICENSES](../THIRD_PARTY_LICENSES)). Unlike
 the rules above they also run when a HEAD `.gitleaks.toml` loads (the limit below). Only added lines are scanned, so a rule that needs a
 block finds it only when the commit adds the whole block, not just the password line inside an existing one.
@@ -263,7 +263,6 @@ block finds it only when the commit adds the whole block, not just the password 
 | `netrc-password` | `machine <host> login <user> password <value>` (or `default login ...`) | the three keywords in order; one entry on several lines needs the whole entry added |
 | `perl-dbi-connect-password` | the third argument of `DBI->connect(...)` | three quoted string arguments on one line |
 | `windows-unattend-password` | the `<Value>` of an `Unattend.xml` `AdministratorPassword` or `AutoLogon` `Password` | the enclosing element added with the value; not a `%VAR%` or `$var` value |
-| `ansible-vault-block` | an Ansible Vault file or inline block | the `$ANSIBLE_VAULT;<version>;<cipher>` header and the hex body added together |
 | `gpp-cpassword` | a Group Policy Preferences `cpassword` (AES-encrypted with a key Microsoft published) | 16 or more base64 characters, entropy 3 |
 
 They share one `[[allowlists]]` entry: a value that is a variable (`$x`, `$env:X`), an interpolation or template (`${...}`, `$(...)`,
@@ -272,10 +271,10 @@ They share one `[[allowlists]]` entry: a value that is a variable (`$x`, `$env:X
 `your`, or the bare word `password`, `values` or `random`) is not a finding. English prose shaped like a netrc entry (the words `default`
 or `machine`, `login` and `password` in that order, each followed by a word) still blocks.
 
-**Ansible repositories** commit vault-encrypted files on purpose, and `ansible-vault-block` blocks each one. Accept them with a
-reviewed path pattern in a [`.secret-scan-ignore`](exemptions.md#secret-scan-ignore-skip-paths) committed at HEAD (for example
-`group_vars/**/vault.yml  # ansible-vault encrypted`). An inline `!vault` value needs the same pattern for its file, or the value moved
-into a vault file: a marker comment inside the YAML block would become part of the vault header.
+**Ansible Vault files commit** (maintainer decision): a vault file or inline `!vault` block is encrypted by design, and committing it
+is Ansible's normal workflow, so no rule of ours blocks it (catalogue row
+[A55](bypass-detection-scenarios.md#plaintext-passwords-in-commands-configs-and-connection-calls)). The strength of the vault password is outside what
+the hook can judge.
 
 **No rule here repeats a built-in one**: `password`, `passwd`, `*_PASSWORD`, `PGPASSWORD` and `*_pw` are
 betterleaks' `generic-password`, `secret`, `token` and `*_key` names its `generic-api-key`; Slack, Azure storage keys, Entra ID client secrets,
@@ -313,7 +312,7 @@ Key Vault and secret-manager references (`@Microsoft.KeyVault(...)`, `arn:...`, 
 **Tests:** `tests/scan/test_bypass_formats_real.sh` (both real scanners, every rule and form, the passing cases above; the ported
 rules with a literal, with placeholders and with a HEAD `.gitleaks.toml`).
 
-**Limit: a `.gitleaks.toml` at HEAD that loads turns these rules off,** as it does the PII rules (below), except the 12 ported password
+**Limit: a `.gitleaks.toml` at HEAD that loads turns these rules off,** as it does the PII rules (below), except the 11 ported password
 rules: they run with `aws-access-key-id` in the second betterleaks run ([Limits](#limits)).
 
 ## PII rules
@@ -350,7 +349,7 @@ marker on the line ([Exemptions](exemptions.md#accepting-a-pii-false-positive)).
 every rule with positive and negative cases) and the PII tests of `tests/scan/test_adapter_betterleaks.sh`.
 
 **Limit: a `.gitleaks.toml` at HEAD that loads turns the PII rules off** (and the [credential rules](#credential-rules) but the
-ported ones): it replaces our config, and only the isolated run of our 13 own rules ([Limits](#limits)) still runs, which reports no PII. Copy
+ported ones): it replaces our config, and only the isolated run of our 12 own rules ([Limits](#limits)) still runs, which reports no PII. Copy
 the rules into that config to keep them (not tested here). A HEAD config betterleaks refuses is skipped, so they run
 ([Exemptions](exemptions.md#the-repositorys-own-betterleaks-configuration)).
 
@@ -423,7 +422,7 @@ the rules into that config to keep them (not tested here). A HEAD config betterl
   within 5 lines, so our rule `aws-access-key-id` blocks a bare ID (`A3T` plus one letter or digit, or `AKIA`, `ASIA`,
   `ABIA`, `ACCA`, then 16 of `A-Z2-7`, entropy 3; a value ending in `EXAMPLE` passes, AWS's documented example included). It runs in the
   main betterleaks run, or, with a loadable HEAD `.gitleaks.toml`, in a second run of the generated config with one
-  `--enable-rule` list of our 13 own rules, `aws-access-key-id` and the 12 [ported password rules](#credential-rules) (same skip
+  `--enable-rule` list of our 12 own rules, `aws-access-key-id` and the 11 [ported password rules](#credential-rules) (same skip
   list, timeout and markers, nothing read from the repository). A repository config cannot switch them off; a `.gitleaksignore`
   fingerprint (for the key ID under either rule name) or an inline marker does
   ([exemptions](exemptions.md#the-repositorys-own-betterleaks-configuration)). A key with its secret is reported once, as
@@ -539,7 +538,7 @@ the rules into that config to keep them (not tested here). A HEAD config betterl
   cases live in `tests/scan/test_bypass_formats_real.sh`, with samples from its seeded `det_chars` (a random value can fall under an
   entropy filter now and then; a fixed one never flakes). `azure-openai-api-key-header` uses `[[rules.required]]` with `withinLines = 5`
   and the hidden `azure-openai-endpoint`, the PII context pattern below with a wider window.
-  The 12 ported password rules (#228, from Titus; `THIRD_PARTY_LICENSES` lists each with its Titus ID) are coupled in three places:
+  The 11 ported password rules (#228, from Titus; `THIRD_PARTY_LICENSES` lists each with its Titus ID) are coupled in three places:
   `GSG_BETTERLEAKS_OWN_RULES` of `lib/scan/scanners/betterleaks.sh` (the one `--enable-rule` list of the second run; a rule that must
   survive a HEAD config goes there too), the `targetRules` of their `[[allowlists]]` entries (the shared one and the one for
   `python-db-connect-password` alone), and the adapter test that pins the

@@ -125,10 +125,10 @@ twin, so either name mutes a lone ID (`test_real_an_aws_access_token_fingerprint
   counts only files with lines added relative to every parent. The warning that every staged file was excluded uses the same set.
 - The author and committer identities use the shipped credential policy across repositories, independent of these exemptions.
   [The commit identity](scan.md#the-commit-identity).
-- **Our 13 own rules are not part of your config and cannot be switched off by it:** `aws-access-key-id` ([why it
-  exists](scan.md#limits)) and the 12 [ported password rules](scan.md#credential-rules). Values ending in `EXAMPLE`,
+- **Our 12 own rules are not part of your config and cannot be switched off by it:** `aws-access-key-id` ([why it
+  exists](scan.md#limits)) and the 11 [ported password rules](scan.md#credential-rules). Values ending in `EXAMPLE`,
   low-entropy placeholders and the ported rules' placeholders pass. With a `.gitleaks.toml` at HEAD that loads, a second
-  betterleaks run uses git-secret-guard's generated config with `--enable-rule` and those 13 rules, reading nothing from the
+  betterleaks run uses git-secret-guard's generated config with `--enable-rule` and those 12 rules, reading nothing from the
   repository: an `allowlist`, `disabledRules` or a missing `[extend]` do not hide what they find. A `.gitleaksignore`
   fingerprint or an inline marker does.
 - **A HEAD `.gitleaks.toml` must load on its own, which refuses a relative `[extend] path`** (an absolute one is a
@@ -160,7 +160,7 @@ twin, so either name mutes a lone ID (`test_real_an_aws_access_token_fingerprint
 - **A `.gitleaks.toml` that loads without `[extend]` / `useDefault = true` turns betterleaks' built-in rules off** (a
   skipped one turns nothing off): betterleaks then runs only the rules in that file, so a bare GitHub token is no longer
   reported, and a file with no rules detects nothing at all (exit 0). trufflehog is unaffected: the hook never gives it a
-  repository configuration. Our 13 own rules still run (see above).
+  repository configuration. Our 12 own rules still run (see above).
 - **The warning is behavioural, not a reading of the TOML.** The pre-flight run also scans a probe file
   (`gsg-probe-builtin-rule`) holding a GitHub token only the built-in `github-pat` rule detects. If betterleaks does not
   report it, the commit prints

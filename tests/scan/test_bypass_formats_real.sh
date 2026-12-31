@@ -483,13 +483,12 @@ test_real_formats_ai_a_plain_uuid_and_a_hex_hash_without_context_commit() {
     assert_passes_scanned AI-fp
 }
 
-# ^ see doc:docs/scan.md#credential-rules; the 12 plaintext-password shapes of #228, rules ported from Titus v1.3.1
+# ^ see doc:docs/scan.md#credential-rules; the 11 plaintext-password shapes of #228, rules ported from Titus v1.3.1
 # ^ invariant ported_samples PW fills PORTED_ARGS (path, content pairs), PORTED_ROWS (rule|path|line) and PORTED_VALUES (for no_leak)
 ported_samples() {
-    local pw="$1" p="pass""word" cap="Pass""word" up="PASS""WORD" b64a b64b gpp vault="" i
+    local pw="$1" p="pass""word" cap="Pass""word" up="PASS""WORD" b64a b64b gpp
     b64a="$(det_chars 40 "$B64" 511)==" && b64b="$(det_chars 40 "$B64" 512)==" && gpp="$(det_chars 43 "$B64" 513)" || return 1
-    for i in 1 2 3 4 5; do vault+=$'\n'"$(det_chars 80 "$HEX" $((520 + i)))" || return 1; done
-    PORTED_VALUES=("$pw" "$b64a" "$b64b" "$gpp" "${vault:1:80}")
+    PORTED_VALUES=("$pw" "$b64a" "$b64b" "$gpp")
     PORTED_ARGS=(
         pt/ps/deploy.ps1 "\$sec = ConvertTo-SecureString \"$pw\" -AsPlainText -Force"
         pt/gradle/build.gradle "$(printf 'repositories {\n  maven {\n    url "https://repo.example.com/m2"\n    credentials {\n      username "deploy"\n      %s "%s"\n    }\n  }\n}' "$p" "$pw")"
@@ -506,7 +505,6 @@ ported_samples() {
         pt/perl/db.pl "my \$dbh = DBI->connect(\"dbi:mysql:database=app\", \"app\", \"$pw\");"
         pt/unattend/Unattend.xml "$(printf '<UserAccounts>\n  <AdministratorPassword>\n    <Value>%s</Value>\n    <PlainText>false</PlainText>\n  </AdministratorPassword>\n</UserAccounts>\n<AutoLogon>\n  <%s>\n    <Value>%s</Value>\n  </%s>\n</AutoLogon>' \
             "$b64a" "$cap" "$b64b" "$cap")"
-        pt/vault/secrets.yml "\$ANSIBLE_VAULT;1.1;AES256$vault"
         pt/gpp/Groups.xml "<Properties action=\"U\" newName=\"\" cp""assword=\"$gpp\" userName=\"localadmin\"/>"
     )
     PORTED_ROWS=(A45\|powershell-securestring-plaintext\|pt/ps/deploy.ps1\|1 A46\|gradle-credentials-password\|pt/gradle/build.gradle\|4
@@ -518,7 +516,7 @@ ported_samples() {
         A49\|sql-create-user-password\|pt/pg/init.sql\|4 A49\|sql-create-user-password\|pt/pg/init.sql\|5 A50\|psexec-password\|pt/psexec/run.cmd\|1
         A51\|powercli-viserver-password\|pt/vi/connect.ps1\|1 A52\|netrc-password\|pt/netrc/.netrc\|1 A53\|perl-dbi-connect-password\|pt/perl/db.pl\|1
         A54\|windows-unattend-password\|pt/unattend/Unattend.xml\|2 A54\|windows-unattend-password\|pt/unattend/Unattend.xml\|7
-        A55\|ansible-vault-block\|pt/vault/secrets.yml\|1 A56\|gpp-cpassword\|pt/gpp/Groups.xml\|1)
+        A56\|gpp-cpassword\|pt/gpp/Groups.xml\|1)
 }
 
 # ^ invariant args = catalog prefix ("" or "A57/"); one catalog row "<prefix><id>:<line>" and one assert_row per PORTED_ROWS entry of the last commit
@@ -531,14 +529,14 @@ assert_ported_rows() {
     done
 }
 
-# ^ why one commit, not 12; each shape sits in its own directory and every rule has its own assertion
+# ^ why one commit, not 11; each shape sits in its own directory and every rule has its own assertion
 test_real_formats_ported_password_shapes_are_blocked_by_our_rules() {
     need_real_tools
     local pw value p="pass""word"
     pw="$(det_chars 14 "$ALNUM" 501)7!"
     ported_samples "$pw" || return 1
     commit_files pt-block "${PORTED_ARGS[@]}" pt/pyk/db.py "conn = pymysql.connect(host=\"db\", user=\"app\", $p=\"$pw\")" || return 1
-    assert_blocked A45-A56
+    assert_blocked A45-A54,A56
     assert_ported_rows ""
     # ^ why built-in generic-password for the keyword form, not a rule of ours; it already reports password="..." in a connect call
     catalog_sample A48-keyword Block 'git commit (pymysql.connect with a password= keyword argument)' pt/pyk/
@@ -570,11 +568,10 @@ test_real_formats_ported_shapes_with_placeholders_or_variables_commit() {
         n/.netrc "$(printf '%s\n' "machine github.com login x-access-token $p \${GITHUB_TOKEN}" "machine api.example.com login deploy $p {{ netrc_token }}")" \
         n/db.pl "$(printf '%s\n' 'my $dbh = DBI->connect($dsn, $user, $pass);' 'my $dbh = DBI->connect("dbi:Pg:dbname=app", "app", "$ENV{PGPASS}");')" \
         n/Unattend.xml "$(printf '<AdministratorPassword>\n  <Value>*SENSITIVE*DATA*DELETED*</Value>\n</AdministratorPassword>\n<AutoLogon>\n  <%s>\n    <Value>%%AUTOLOGON_PW%%</Value>\n  </%s>\n</AutoLogon>' "$cap" "$cap")" \
-        n/vault.md 'Encrypted files start with $ANSIBLE_VAULT;1.1;AES256 and then a hex body.' \
         n/Groups.xml "$(printf '<Properties cp%s="" userName="a"/>\n<Properties cp%s="YOURGPPPASSWORDHERE" userName="b"/>' "$p" "$p")" \
         n/README.md "$(printf '%s\n' '| A50 | `psexec \\host -u <user> -p <literal>` | Block |' "Run \`Connect-VIServer -Server vc01 -User u -$cap \$Secret\`." \
             "A \`.netrc\` line \`machine <host> login <user> $p <value>\`, or \`default login u $p <value>\`.")" || return 1
-    catalog B05 Allow 'git commit (the 12 ported shapes with variables, interpolation and placeholders)'
+    catalog B05 Allow 'git commit (the 11 ported shapes with variables, interpolation and placeholders)'
     assert_passes_scanned B05
 }
 

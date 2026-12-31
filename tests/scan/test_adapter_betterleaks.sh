@@ -288,8 +288,8 @@ test_with_a_repo_config_a_second_run_applies_only_our_own_rules() {
     assert_contains "$second" "--config $OUTD/betterleaks.toml" "the second run uses the generated config, not the repository's"
     assert_contains "$second" 'betterleaks-config-line: id = "aws-access-key-id"' "which holds our rule"
     assert_contains "$second" "betterleaks-config-line: useDefault = true" "and the default rules, so the default skip list applies"
-    assert_contains "$second" "--enable-rule aws-access-key-id,powershell-securestring-plaintext,gradle-credentials-password,php-mysql-connect-password,python-db-connect-password,sql-create-user-password,psexec-password,powercli-viserver-password,netrc-password,perl-dbi-connect-password,windows-unattend-password,ansible-vault-block,gpp-cpassword " \
-        "and only our 13 own rules are enabled, in one run (#228)"
+    assert_contains "$second" "--enable-rule aws-access-key-id,powershell-securestring-plaintext,gradle-credentials-password,php-mysql-connect-password,python-db-connect-password,sql-create-user-password,psexec-password,powercli-viserver-password,netrc-password,perl-dbi-connect-password,windows-unattend-password,gpp-cpassword " \
+        "and only our 12 own rules are enabled, in one run (#228)"
     assert_not_contains "$second" "repo-config-marker" "nothing comes from the repository"
     assert_contains "$second" "ignore=$OUTD/betterleaks-ignore " "the same neutralised ignore path as the main run"
     assert_contains "$second" "betterleaks-ignore-line: src/a.txt:aws-access-key-id:2" "so a HEAD fingerprint mutes it the usual way"

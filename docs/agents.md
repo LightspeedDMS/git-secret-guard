@@ -1,8 +1,7 @@
 # Working rules for AI agents
 
-These rules hold for any AI coding agent, and any person, working on this repository from any machine. [CLAUDE.md](../CLAUDE.md) is
-the index of the code's rules and invariants; this file says how the work moves: issues, test runs, test machines, pull requests,
-releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says something, this file links it instead of repeating it.
+How the work moves on this repository, for any AI coding agent or person, on any machine. The code's rules and invariants are
+indexed in [CLAUDE.md](../CLAUDE.md).
 
 ## Issues and labels
 
@@ -18,8 +17,8 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
   assisting a maintainer, rotation, removing a key): [maintainers.md](maintainers.md). An agent assisting a release reads it first.
 - Feature, fix, docs, test and CI pull requests never touch `VERSION`; a release is a separate pull request that changes only `VERSION`,
   its merge commit is tagged, and a tag is never moved: [CONTRIBUTING.md#versions](../CONTRIBUTING.md#versions).
-- **A tag is a deploy.** Auto-update moves every install that follows a checkout to the newest released tag within the hour
-  ([auto-update.md](auto-update.md#auto-update---auto-update-and-update)). A tag goes only on a commit whose `main` CI is green.
+- **A tag is a deploy.** Every install with auto-update takes the newest tag `vX.Y.Z` on `main` signed by a recorded release key
+  at its next hourly check ([auto-update.md](auto-update.md#auto-update---auto-update-and-update)). A tag goes only on a commit whose `main` CI is green.
 - **The steps:**
   1. Nothing meant for this release is still open: `gh pr list --state open`, `gh issue list --state open`.
   2. `main` CI is green on the commit you release: `gh run list --workflow tests.yml --branch main --event push --limit 3`. Every
@@ -31,11 +30,10 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
   4. Choose the bump by [CONTRIBUTING.md#versions](../CONTRIBUTING.md#versions); docs, tests and CI alone need no release.
   5. Branch `release/<x.y.z>` from `origin/main`, change only `VERSION`, commit `Release <x.y.z>` signed off, open the pull request
      `Release <x.y.z>`: its description lists the merged pull requests (number and title) and the bump with its reason. Watch its checks.
-  6. After it is merged: `git fetch origin`, then tag its merge commit with a **signed** tag and push it. Release tags are
-     checked against the SSH release key ([auto-update.md](auto-update.md#signed-releases)): from the first signed release on, no
-     automatic update installs an unsigned tag, and an install from a clean checkout at a release tag with a working `ssh-keygen`
-     refuses one; any other install (an export, a changed checkout, no `ssh-keygen` without auto-update) is only `not a verified
-     release` and records the key later updates check; installs of 1.5.1 and older check nothing. The maintainer holds the encrypted private key; the decrypted key lives only in `ssh-agent`, never on disk:
+  6. After it is merged: `git fetch origin`, then tag its merge commit with a **signed** tag and push it (what each install
+     checks: [auto-update.md](auto-update.md#signed-releases)). The maintainer holds the encrypted private key; the decrypted key
+     lives only in a **dedicated** `ssh-agent`, never on disk and never in the agent of their SSH logins (step 4's `ssh-add -D`
+     empties whichever agent the shell talks to): set it up as [maintainers.md#sign-a-release](maintainers.md#sign-a-release) says.
      1. `ssh-add -t 600 <encrypted private key file>` (asks for the passphrase; the agent drops the key after 10 minutes).
      2. `git -c gpg.format=ssh -c user.signingkey=<public key file> tag -s v<x.y.z> -m "v<x.y.z>" <merge commit>` (a public
         key file as `user.signingkey` makes git sign through the agent).
@@ -58,12 +56,9 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
      The tag stays where it is.
   7. A wrong tag is never moved, deleted or re-created: the fix is the next version.
 - **A new release key** goes into `lib/install/allowed_signers` in an ordinary pull request, the README fingerprint with it,
-  reviewed as [maintainers.md#review-a-release-trust-change](maintainers.md#review-a-release-trust-change) says.
-  That transition file lists the old **and** the new key, and the release that carries it is still signed with the **old**
-  key: installs accept it with the key they recorded, then record both. The following release lists the new key only and
-  is signed with it (step 3 checks it against the transition file). An install offline across them tries every newer release,
-  newest first, and installs the transition release first ([auto-update.md](auto-update.md#signed-releases), Rotation). A release signed with the new key before
-  a transition release exists is refused by every existing install.
+  reviewed as [maintainers.md#review-a-release-trust-change](maintainers.md#review-a-release-trust-change) says; which key
+  signs the releases around it: [maintainers.md#rotate-a-key](maintainers.md#rotate-a-key). A release signed with a key no
+  install recorded yet is refused by every existing install.
 
 ## Repository settings (maintainers)
 
@@ -81,26 +76,28 @@ releases and finishing. Where [CONTRIBUTING.md](../CONTRIBUTING.md) already says
 
 ## Running the tests
 
-- **While developing**, run only the test files that cover the change ([CLAUDE.md](../CLAUDE.md#which-tests-to-run) says which). Several
-  agents on one machine each running the whole suite starve each other until files time out.
+- **While developing**, run only the files that cover the change, or the folder of the `lib/` context you changed
+  (`tests/run.sh tests/scan`, `tests/run.sh tests/scan/test_hook.sh ...`, Windows `tests\run.cmd`); a change to a shared helper
+  (`lib/core/common.sh`, `tests/support/lib.sh`, `tests/support/lifecycle.sh`) means the files that use it. On a Mac always go through
+  `tests/run.sh` (plain `bash` gets BSD tools). Several agents on one machine each running the whole suite starve each other until
+  files time out.
 - **The full suite** runs once on each machine the change is tested on, after the last edit: on the development machine right before the
   commit, on a test machine on that commit, and on all of them before the push. Never after each edit or review round; after a failure,
   fix it with the failing files, then run the full suite once more. Reviewers and manual testers name the files they ran and never run it.
-- **Read the result:** the `SUMMARY` line of each run and its skip count. A skipped test proves nothing.
-- **The knobs** (how to install each tool: [CONTRIBUTING.md#setting-up](../CONTRIBUTING.md#setting-up),
-  [CONTRIBUTING.md#running-the-tests](../CONTRIBUTING.md#running-the-tests)):
-  - `GSG_TEST_GIT`: the git of 2.54 or newer the tests use. The Linux default `/usr/local/bin/git` is missing on many machines, and then
-    every file fails with "produced no test results"; name the machine's own git.
-  - `GSG_TEST_SHELLCHECK`: a shellcheck **0.11.0** binary (`GSG_SHELLCHECK_PIN` in `tests/project/test_quality.sh`). With no shellcheck or another
-    version the lint gate skips, which proves nothing, and a lint finding shows up only in CI. When the machine has no 0.11.0, download that
-    release into a scratch directory and point this knob at it, rather than changing the machine's own setup.
-  - `GSG_TEST_FILE_TIMEOUT`: seconds before a test file is killed (default 900, 2400 on Windows). With other suites running on the
-    machine a slow file can pass 900 s and exit 124 on `main` too: raise it (2400) for a full suite on a busy machine. A 124 is a failure
-    until shown otherwise: rerun that file alone with the raised timeout, or run `main` beside it, before calling it load.
-  - `GSG_TEST_DETAIL`, `GSG_TEST_DETAIL_TAIL`: how much of a text a failed assertion prints (`detail_text` in `tests/support/lib.sh`). Up to
-    their sum (300, or 400 for `assert_contains`, plus 1500) the text is shown whole; above, the first `GSG_TEST_DETAIL` chars, a
-    `[... N chars cut ...]` marker and the last `GSG_TEST_DETAIL_TAIL` chars, so the error a command ends with is never cut away.
-  - `GSG_TEST_JOBS`: test files run in parallel (default 1, the number of processors on Windows). Keep it low on a machine others use.
+- **Read the result:** the `SUMMARY` line of each run and its skip count. A skipped test proves nothing: every `tests/gitup/`
+  file but `test_gitup_windows*.sh` and `test_gitup_messages.sh` skips on Windows; a Mac-only test goes in `tests/macos-only.list`, a Windows exception in `tests/windows-skips.list`.
+- **The knobs** are in [CONTRIBUTING.md#setting-up](../CONTRIBUTING.md#setting-up) and
+  [CONTRIBUTING.md#running-the-tests](../CONTRIBUTING.md#running-the-tests). On a machine you share:
+  - `GSG_TEST_GIT`: the Linux default `/usr/local/bin/git` is missing on many machines, and then every file fails with "produced no
+    test results"; name the machine's own git.
+  - `GSG_TEST_SHELLCHECK`: without shellcheck 0.11.0 the lint gate skips and a finding shows up only in CI. Download that release into a
+    scratch directory and point this knob at it, rather than changing the machine's own setup.
+  - `GSG_TEST_FILE_TIMEOUT`: with other suites running a slow file can pass 900 s and exit 124 on `main` too: raise it (2400) for a full
+    suite on a busy machine. A 124 is a failure until shown otherwise: rerun that file alone with the raised timeout, or run `main`
+    beside it, before calling it load.
+  - `GSG_TEST_DETAIL`, `GSG_TEST_DETAIL_TAIL`: how much of a long text a failed assertion prints, head and tail (`detail_text` in
+    `tests/support/lib.sh`), so the error a command ends with is never cut away.
+  - `GSG_TEST_JOBS`: keep it low on a machine others use.
 
 ## Test machines for other platforms
 

@@ -1,13 +1,11 @@
 # Architecture
 
-How git-secret-guard fits together, in one read. Each section says what a part is and why it is there, and links the page that
-holds the detail and its maintainer notes. The rules themselves live on those pages; [CLAUDE.md](../CLAUDE.md) is the index of the
-invariants.
+How git-secret-guard fits together. The rules live on the linked pages; [CLAUDE.md](../CLAUDE.md) is the index of the invariants.
 
 ## The parts and where they live
 
-Paths as the Linux and macOS docs write them; on Windows `~` is `%USERPROFILE%`, the `HOME` of Git Bash. A set `XDG_*` variable
-takes the place of the default shown.
+Paths as the Linux and macOS docs write them; on Windows `~` is the `HOME` of Git Bash. A set `XDG_*` variable takes the place of
+the default shown.
 
 | Part | Where | What it is |
 |---|---|---|
@@ -19,7 +17,7 @@ takes the place of the default shown.
 | CLI | `~/.local/bin/git-secret-guard` | a link to `<share>/bin/git-secret-guard` (a wrapper and a `.cmd` on Windows); install puts the folder on `PATH` on macOS and Windows |
 | State dir | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/` | among them `state` (what install did, read by `status` and `uninstall`), `findings` (doctor's record), `update` (the last auto-update decision), `reenabled` (what the last install turned back on or could not, read by `status` and `doctor`), `allowed_signers` (the recorded release keys) and `release` (whether the installed release was verified, read by `status` and `doctor`), `llm-scan` and `llm-scan.last` (the LLM check's settings and last outcome), `scan/` (the checkpoints and notice record of `scan`'s LLM pass), the locks, `update.log` (macOS, Windows), `update-task.cmd` (Windows) and `smartgit/` (SmartGit backups) |
 | Scheduled jobs | systemd user units, LaunchAgents, a Task Scheduler task | the weekly doctor (`--with-timer`) and the hourly update (`--auto-update`); only files with our marker line are rewritten or removed |
-| Machine-wide install (`--system`) | `/opt/git-secret-guard/releases/<x.y.z>.<serial>/`, `/var/lib/git-secret-guard/` (Windows: [its paths](system-install-windows.md#machine-paths) and a Task Scheduler task; macOS: `/private/var/db/git-secret-guard/`, with the `brew-owner` record, and a LaunchDaemon plist in `/Library/LaunchDaemons` in place of the systemd units; [system-install-macos.md](system-install-macos.md)), the system git config | in place of all the above for every account: each generation is a complete share (`share/`, with its `settings`) plus `libexec/` (the scanners), never changed once published; root's private state (`state`, `pending`, the lock, `allowed_signers`, one release record per generation; with auto-update the `autoupdate`, `update` and `update-auth` records, the checkout `/opt/git-secret-guard/checkout`, the action `/opt/git-secret-guard/update-action` and the `git-secret-guard-system-update` service and timer in `/etc/systemd/system`); the two events and the command in the system config ([system-install.md](system-install.md)) |
+| Machine-wide install (`--system`) | `/opt/git-secret-guard/releases/<x.y.z>.<serial>/`, `/var/lib/git-secret-guard/` (Windows: [its paths](system-install-windows.md#machine-paths) and a Task Scheduler task; macOS: `/private/var/db/git-secret-guard/`, with the `brew-owner` record, and a LaunchDaemon plist in `/Library/LaunchDaemons` in place of the systemd units; [system-install-macos.md](system-install-macos.md)), the system git config | the same parts for every account; a per-user install can coexist, and an account's global config wins ([what an account sees](system-install.md#what-an-account-sees)). Each generation is a complete share (`share/`, with its `settings`) plus `libexec/` (the scanners), never changed once published; root's private state (`state`, `pending`, the lock, `allowed_signers`, one release record per generation; with auto-update the `autoupdate`, `update` and `update-auth` records, the checkout `/opt/git-secret-guard/checkout`, the action `/opt/git-secret-guard/update-action` and the `git-secret-guard-system-update` service and timer in `/etc/systemd/system`); the two events and the command in the system config ([system-install.md](system-install.md)) |
 
 ```mermaid
 flowchart LR
@@ -43,14 +41,15 @@ What one `git commit` runs; the step-by-step page is [scan.md#how-it-works](scan
    `#!/usr/bin/env bash` shebang never picks the interpreter ([scan.md](scan.md#how-it-works), step 2).
 3. **Supervisor and worker.** `hooks/secret-scan` refuses a bash older than 4.4, finds its own location with `readlink` and `cd -P`,
    and starts itself again as a worker in its own process group (`proc_supervise` in `lib/core/proc.sh`). The first process only
-   polls it, so HUP, INT and TERM stop even a slow git at once ([scan.md#signals](scan.md#signals),
+   polls it every 0.1 s, so HUP, INT and TERM are acted on even during a slow git ([scan.md#signals](scan.md#signals),
    [scan.md#maintainer-notes](scan.md#maintainer-notes)).
 4. **Checks.** The worker loads `lib/core/common.sh` and the libraries of `GSG_HOOK_LIBS`, reads `settings`, checks every tool
    path, and makes a private work dir. Any failure blocks with "nothing was scanned".
 5. **The commit message and identity** (`commit-msg`). The message file is prepared (`lib/core/message.sh`) and scanned with
-   HEAD's Betterleaks files. The author and committer identities use credential rules. Path exemptions apply to staged files.
-   Only `pre-commit` runs the reminder. [Message](scan.md#the-commit-message) and [identity](scan.md#the-commit-identity).
-6. **The added lines and paths** (`pre-commit` and `commit-msg`). Exemptions are read from HEAD. The hook compares the staged
+   HEAD's Betterleaks files. When git sets `GIT_INDEX_FILE` (git 2.54+ does in a commit), the author and committer identities
+   (credential rules) and the final staged changes (HEAD's path exemptions) are scanned too; without it only the message is.
+   [Message](scan.md#the-commit-message) and [identity](scan.md#the-commit-identity).
+6. **The added lines and paths** (`pre-commit`, and `commit-msg` as in step 5). Exemptions are read from HEAD. The hook compares the staged
    tree with HEAD for an ordinary commit and with every parent for a merge. Each selected line and any recovered private-key
    frame line keeps its original number in the scan tree (`lib/scan/extract.sh`, `extract.awk`). Git LFS pointers are
    replaced by their objects. Added names and rename destinations (in a merge, only names new to every parent) go in one
@@ -66,27 +65,10 @@ What one `git commit` runs; the step-by-step page is [scan.md#how-it-works](scan
    findings without values. A scanner failure blocks before LLM dispatch. A clean `pre-commit` verdict proceeds to
    the [LLM orchestrator](llm-scan.md#orchestrator) in `lib/scan/llm-scan.sh`, then to `report_scan_pass_line` if allowed.
    An LLM block prints that pass line first, then its findings and guidance.
-   A clean `commit-msg` run prints nothing.
+   A clean `commit-msg` run prints no pass line and starts no reminder.
 9. **The coverage reminder** (`pre-commit` only, once the work dir exists). When doctor's record holds problems (or is damaged),
    the hook empties its work dir and starts `doctor --recheck` as a separate process; the commit's exit status never depends on
    it ([scan.md#the-coverage-reminder](scan.md#the-coverage-reminder)).
-
-```mermaid
-flowchart TD
-    G["git commit"] --> C["hook command: recorded bash"]
-    C --> S["supervisor"] --> W["worker: settings, tools"]
-    W -->|pre-commit| X["extract content and paths"]
-    W -->|commit-msg| M["message file"]
-    X --> R["trufflehog + betterleaks"]
-    M --> R
-    R --> V["report_results"]
-    V -->|clean, pre-commit| L["LLM check"]
-    L -->|allows| P["pass line"]
-    L -->|blocks| B
-    V -->|finding or error| B["block, exit 1"]
-    P -->|pre-commit| D["coverage reminder"]
-    B -->|pre-commit, after the checks| D
-```
 
 ## The CLI path
 
@@ -96,7 +78,7 @@ loads the CLI libraries listed in the script and dispatches. The commands:
 
 | Command | Reads | Writes |
 |---|---|---|
-| `install` | platform, git, `core.hooksPath`, state, `tools.lock`, the checkout | in this order: the checks that can refuse (an accepted git upgrade runs among them), the hooks-dir backup, the state, tools, share tree, CLI link, global git config, `core.hooksPath` unset last of the hook changes; then the `PATH` change, the re-enable pass (disabled scanning turned back on, [install.md#what-install-does](install.md#what-install-does)), the timer, auto-update, SmartGit and Desktop steps ([install.md#maintainer-notes](install.md#maintainer-notes)) |
+| `install` | platform, git, `core.hooksPath`, state, `tools.lock`, the checkout | first every check that can refuse (an accepted git upgrade runs among them); then the hooks-dir backup, state, tools, share tree, CLI link, global git config, `core.hooksPath` unset last; then the `PATH` change (a failed change never fails install, a state file it cannot write does); the re-enable pass unless that state write failed, never changing the status ([install.md](install.md#what-install-does)); then the timer, auto-update, SmartGit and Desktop, each run even after an earlier one failed, any failure making the status 1 ([install.md#maintainer-notes](install.md#maintainer-notes)) |
 | `status` | state, settings, share, global config, git's own hook listing, job files | nothing; exit 1 when not installed or on any `MISMATCH` or `MISSING` ([install.md#status-and-version](install.md#status-and-version)) |
 | `doctor` | the machine and every repository under the roots (default: home) | only its findings record ([doctor.md](doctor.md)) |
 | `update` | state, the recorded checkout | the owner's fetch and fast-forward, a tag export, a child `install`, the update record ([auto-update.md](auto-update.md#what-one-run-does)) |
@@ -115,8 +97,8 @@ checks the source tree it loads, before the link walk. `lib/cli/system_cli.sh` t
 `uninstall --system` to `lib/install/install_system*.sh` (one machine lock, a pending record before every lasting change, one config
 key per write), `status --system` to `lib/inspect/system_status.sh` and `doctor --system` to `lib/inspect/system_audit.sh` (every
 account audited as itself by `doctor --account-report` of `lib/inspect/system_account.sh`). Plain `status`, `doctor` and `doctor --recheck` recognise a
-generation only through system-scope records of git's scoped listing (`lib/inspect/system_view.sh`). Without `--system` nothing of this
-runs ([system-install.md#maintainer-notes](system-install.md#maintainer-notes)).
+generation only through system-scope records of git's scoped listing (`lib/inspect/system_view.sh`). Without `--system` none of these
+dispatches runs ([system-install.md#maintainer-notes](system-install.md#maintainer-notes)).
 
 ## The bounded contexts of `lib/`
 
@@ -155,22 +137,23 @@ library goes there and nowhere else. `tests/project/test_quality.sh` enforces th
   live ([scan.md#limits](scan.md#limits)).
 - **Pinned files.** A downloaded scanner is checked by SHA-256 against `tools.lock`, our rule file against `BETTERLEAKS_RULE_SHA256`
   ([install.md#what-install-does](install.md#what-install-does)).
-- **A machine-wide install runs only what root alone controls**: the source tree, every tool, the system config, its includes and the
-  machine folders must be root-owned, not writable by group or other, without an ACL or a link on the way; its test seams are refused
-  as root. The generation and the records are root's, so no account can edit them, but an account's own global config still wins over
+- **A machine-wide install runs only what an administrator alone controls**: the source tree, every tool, the system config, its
+  includes and the machine folders pass each platform's owner and write-right check (Linux:
+  [protected](system-install.md#requirements); macOS also the recorded Homebrew owner,
+  [system-install-macos.md](system-install-macos.md); Windows: [system-install-windows.md](system-install-windows.md#maintainer-notes));
+  its test seams are refused as root. The generation and the records are root's, so no account can edit them, but an account's own global config still wins over
   the system command for that account, and its `status` and `doctor` report it ([system-install.md](system-install.md#what-an-account-sees)).
-- **No value is printed**: findings name the scanner, rule, file and line ([scan.md#how-it-works](scan.md#how-it-works));
-  `scan` shows each value masked ([audit.md#the-value-mask](audit.md#the-value-mask)).
-- **Auto-update trusts the checkout's owner and whoever can push a release tag** ([auto-update.md#trust](auto-update.md#trust)).
+- **No value is printed whole**: the hook's findings name the scanner, rule, file and line ([scan.md#how-it-works](scan.md#how-it-works));
+  `scan` shows each value masked, in paths too ([audit.md#the-value-mask](audit.md#the-value-mask)).
+- **Auto-update trusts the checkout's owner and installs only a tag signed by a recorded release key**; whoever can push a tag
+  still picks which signed release is newest ([auto-update.md#trust](auto-update.md#trust)).
   A change to the keys or the code that checks a tag is confirmed by a maintainer, never by an agent's judgment
   ([maintainers.md#review-a-release-trust-change](maintainers.md#review-a-release-trust-change)).
 
 ## The lifecycle loops
 
-- **Auto-update.** The hourly job runs `<share>/bin/git-secret-guard update`. Under the update lock, the owner of the checkout fetches
-  `origin` (tags never forced) and fast-forwards to the newest valid tag, never past it; every user, owner or follower, exports
-  that tag with `git archive` and runs its `install` as a child with no flags. The result is `updated` only when the installed
-  `VERSION` is the tag's; a doubtful case is a recorded skip. Behaviour:
+- **Auto-update.** The hourly job runs `<share>/bin/git-secret-guard update`: under the update lock the checkout's owner fetches and
+  fast-forwards to the newest valid signed tag; every user exports that tag and runs its `install` as a child. Behaviour:
   [auto-update.md](auto-update.md#auto-update---auto-update-and-update); internals:
   [autoupdate-maintainer.md](autoupdate-maintainer.md#maintainer-notes-auto-update).
 - **Coverage.** `doctor` (by hand or the weekly timer) writes the findings record; each commit's reminder re-checks it
@@ -178,10 +161,9 @@ library goes there and nowhere else. `tests/project/test_quality.sh` enforces th
 - **SmartGit.** SmartGit commits with the git its settings name. A plain install points it at a git 2.54 or newer by editing only the
   `executable:` lines of its `preferences.yml`, with a backup; `restore-smartgit` undoes it
   ([smartgit.md#the-automatic-way-a-plain-install](smartgit.md#the-automatic-way-a-plain-install)).
-- **GitHub Desktop on Linux.** Its bundled git is older than 2.54 and cannot be replaced, so a plain install writes wrappers in
-  `<share>/desktop-hooks/` that run the hook, checks them with Desktop's own git, and only then writes a launcher entry that passes
-  `core.hooksPath` through `GIT_CONFIG_PARAMETERS`; `unlink-desktop-git` undoes it. On macOS and Windows install prints a note only
-  ([install.md](install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git)).
+- **GitHub Desktop on Linux.** Its bundled git is older than 2.54, so a plain install writes wrappers in `<share>/desktop-hooks/`
+  that run the hook, checks them with Desktop's own git, and only then writes a launcher entry that passes `core.hooksPath` through
+  `GIT_CONFIG_PARAMETERS`; `unlink-desktop-git` undoes it. On macOS and Windows install prints a note only ([install.md](install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git)).
 
 ## The platform seams
 

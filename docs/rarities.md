@@ -7,50 +7,30 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 - **What.** On Windows, install does not run programs from a state dir longer than 231 characters resolved: it stages in `TMPDIR`
   with a note ([which folder](install.md#what-install-does)). The limit comes from System32 `tar.exe`, measured with Windows
-  long paths off. With long paths on, `tar.exe` might work there, so the fallback might not be needed. That was not probed, and
-  install does not read the `LongPathsEnabled` setting.
+  long paths off; with long paths on it was not probed, and install does not read `LongPathsEnabled`. The limit also applies to
+  an install where only jq is new, which is copied, not extracted.
 - **Why rare.** The default state dir, `C:/Users/<name>/.local/state/git-secret-guard`, is far shorter. Only a deliberately deep
   `XDG_STATE_HOME` gets there.
-- **If hit.** A note, then staging in `TMPDIR`, as install did before #101. The install still works.
-- **Possible fix.** Run a real `tar.exe` extraction in the folder instead of comparing lengths.
-
-## Windows: the 231-character limit also applies to a jq-only install
-
-- **What.** The limit is checked for every install, also one where only jq is new. jq is copied, not extracted by `tar.exe`, so
-  it would work in a longer state dir.
-- **Why rare.** It needs a state dir over 231 characters and an install that needs jq alone.
-- **If hit.** The same note and `TMPDIR` fallback as above. The install still works.
-- **Possible fix.** Check the limit only when a tarball is extracted.
+- **If hit.** A note, then staging in `TMPDIR`. The install works when programs can run in `TMPDIR`
+  ([below](#windows-a-path-with-characters-outside-the-system-code-page)).
+- **Possible fix.** Run a real `tar.exe` extraction in the folder instead of comparing lengths, and only when a tarball is extracted.
 
 ## Windows: a path with characters outside the system code page
 
-- **What.** Git for Windows `curl` and System32 `tar.exe` take their path arguments through the Windows ANSI code page. A
-  character outside it arrives as `?` or a best-fit letter, and the download fails with curl exit 23. Install never stages in a
-  state dir with any non-ASCII character: it takes `TMPDIR` with a note. `TMPDIR` is not checked this way. So when `TMPDIR` holds
-  such a character too, the download still fails, as it did before #101.
-- **Why rare.** Common user names work. Accented letters (code page 1252), Cyrillic (1251) or Han (936) are in the code page of
-  a Windows set up for that language, and they reach the programs intact. A character fails only when it is outside the machine's
-  code page: an `XDG_STATE_HOME` or `TMPDIR` set by hand to such a folder, or a user name in another script than the system
-  language (a Han user name on a Windows set to English, for example). The probe:
-  [maintainer notes](install.md#maintainer-notes-git-upgrade), "Folders install runs programs from".
-- **If hit.** With such a state dir and an ASCII `TMPDIR`: a note and the install works. With such a `TMPDIR`: install refuses at
-  the first download (`curl exit 23`), nothing changed. Set `TMPDIR` or `XDG_STATE_HOME` to an ASCII folder. A state dir with
-  characters the code page does have gets the same fallback: [the next entry](#windows-an-accented-state-dir-falls-back-to-a-tmpdir-that-cannot-run-programs).
-- **Possible fix.** Pass short 8.3 names (`cygpath -s`) to `curl` and `tar.exe`, where the volume keeps them.
-
-## Windows: an accented state dir falls back to a TMPDIR that cannot run programs
-
-- **What.** The non-ASCII rule above is broader than the tools need: a character inside the code page (an accented letter on
-  code page 1252) reaches `curl` and `tar.exe` intact, yet such a state dir also gets the note and the `TMPDIR` fallback. When
-  `TMPDIR` cannot run programs (an execute deny or an AppLocker rule on the temp folder, the setup of #101), the program check
-  there fails (exit 126) and install stops before the download, although the state dir would have worked (#118).
-- **Why rare.** It needs two uncommon settings at once: an accented user name or a hand-set `XDG_STATE_HOME`, and a temp folder
-  where programs cannot run. With an executable `TMPDIR`, the default, the same install works.
-- **If hit.** Install announces the fallback and returns 1 before the download. Set `XDG_STATE_HOME` to an ASCII folder where
-  programs run, or point `TMPDIR` at one.
-- **Possible fix.** Decide by what the native tools can do, not by ASCII: run a real `curl --output` and `tar.exe -C` in the
-  candidate state dir (or check that every character maps through the ANSI code page) and stage there when they work; the note
-  then names the capability that failed.
+- **What.** Install never stages in a state dir with a non-ASCII character: it takes `TMPDIR` with a note (the probe:
+  [maintainer notes](install.md#maintainer-notes-git-upgrade), "Folders install runs programs from"). `TMPDIR` is not checked this
+  way, so a `TMPDIR` with a character outside the ANSI code page still fails the download (curl exit 23). The rule
+  is broader than the tools need: an accented state dir on code page 1252 would work, yet takes the fallback too; when `TMPDIR`
+  cannot run programs (an execute deny or an AppLocker rule on the temp folder), install stops there although the state dir would
+  have worked (#118).
+- **Why rare.** A character fails only outside the machine's code page: an `XDG_STATE_HOME` or `TMPDIR` set by hand to such a
+  folder, or a user name in another script than the system language (a Han user name on a Windows set to English). The #118 case
+  needs an accented user name or a hand-set `XDG_STATE_HOME` and a temp folder where programs cannot run.
+- **If hit.** Such a state dir with an ASCII `TMPDIR` where programs run: a note, and the install works. Otherwise install stops:
+  at the first download (`curl exit 23`) when `TMPDIR` has a character outside the code page, or with exit 1 after the fallback
+  note when programs cannot run in `TMPDIR`. Set `XDG_STATE_HOME` or `TMPDIR` to an ASCII folder where programs run.
+- **Possible fix.** Decide by what the native tools can do: run a real `curl --output` and `tar.exe -C` in the candidate state dir,
+  or pass short 8.3 names (`cygpath -s`) where the volume keeps them.
 
 ## Windows: `cygpath` under `LC_ALL=C` drops such characters
 
@@ -66,11 +46,11 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 ## Windows: staging folders inherit the NTFS permissions of their parent
 
 - **What.** On Windows the per-run staging folder is made under `umask 077`, but NTFS ignores the POSIX mode: the folder takes
-  the inheritable permissions of its parent, as the `mktemp -d` folder did before #101. Under a parent that grants another local
-  account write access by inheritance, that account could change the staged files before they run.
-- **Why rare.** The default parents (`C:/Users/<name>/.local/state`, `C:/Users/<name>/AppData/Local/Temp`) are private to the
-  user. It needs a `TMPDIR` or `XDG_STATE_HOME` set by hand to a shared folder with an inheritable write grant.
-- **If hit.** Another local account with write access there could swap a staged scanner between its download check and its run.
+  the inheritable permissions of its parent. Under a parent that grants another local
+  account write access by inheritance, that account could swap a staged scanner between its download check and its run.
+- **Why rare.** It needs a `TMPDIR` or `XDG_STATE_HOME` set by hand to a shared folder with an inheritable write grant; the
+  defaults lie in the user's profile.
+- **If hit.** A staged file can be replaced by that account.
 - **Possible fix.** Keep `TMPDIR` and `XDG_STATE_HOME` private; install could check the folder's effective ACL (`icacls`) before
   running staged files.
 
@@ -85,16 +65,15 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   machine with auto-update on.
 - **If hit.** A leftover state dir holding one update record. Nothing runs from it any more (the task and the wrapper are gone).
   Run uninstall again, or remove the state dir by hand.
-- **Possible fix.** Before the record and the state are removed, end the running instance (`schtasks /End`), then wait, with a
-  bound, for the update lock's holder to exit, as #104 does for the systemd service with `systemctl --user stop`; add a race test
-  like `test_uninstall_stops_a_service_run_the_timer_just_started`.
+- **Possible fix.** End the running instance (`schtasks /End`) and wait, with a bound, for the update lock's holder to exit before
+  the record and the state are removed, as #104 does with `systemctl --user stop`.
 
 ## macOS: a staged name contains invalid UTF-8 bytes
 
 - **What.** Git can store a path with invalid UTF-8 in a tree. The LLM payload's offline context uses the staged name for the
   scanner input file, and APFS can refuse to create that file. See [LLM payload preparation](scan.md#maintainer-notes).
-- **Why rare.** The bytes cannot be staged from a regular file on the affected volume. The tree has to come from another
-  filesystem or be made directly with Git plumbing.
+- **Why rare.** A volume that refuses the name cannot hold such a file to stage; the tree has to come from another filesystem or
+  be made with Git plumbing.
 - **If hit.** On macOS the payload withholds context for the path before opening a scope file. Its added rows are still sent.
 
 ## Doctor: a failed config comparison silences the hook's reminder
@@ -112,15 +91,15 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 - **What.** Install records `GIT_CONFIG_GLOBAL` as given. Doctor shares findings only under an absolute selection, so after an
   install run with a relative value, rechecks never run and full runs never update the shared findings record.
-- **Why rare.** Git resolves a relative `GIT_CONFIG_GLOBAL` against each command's working directory, so such a setup already
-  points different repositories at different files; `install --auto-update` refuses it.
+- **Why rare.** A relative value names another file from each working folder, so such a setup is already broken;
+  `install --auto-update` refuses it.
 - **If hit.** No coverage reminder. A full doctor run prints its report and a note that the shared findings were not updated.
 - **Possible fix.** Refuse a relative `GIT_CONFIG_GLOBAL` in every install, as the auto-update setup does.
 
 ## Doctor: a staging folder left by a killed run
 
-- **What.** Doctor stages its git wrapper in a `gsg-doctor.<hex>` folder inside an existing state dir (else in `TMPDIR`) and removes it on exit, HUP,
-  INT and TERM. A `SIGKILL` or a power loss during the run leaves the folder behind.
+- **What.** Doctor stages its git wrapper in a `gsg-doctor.<hex>` folder inside an existing state dir (else in `TMPDIR`) and
+  removes it on exit, HUP, INT and TERM. A `SIGKILL` or a power loss during the run leaves the folder behind.
 - **Why rare.** It needs doctor to be killed without a signal it can catch while it runs.
 - **If hit.** An empty or one-file folder stays in the state dir; nothing reads it. Remove it by hand.
 - **Possible fix.** Let install's cleanup remove `gsg-doctor.*` folders older than a day.
@@ -130,8 +109,7 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **What.** The hook skips a HEAD `.gitleaks.toml` when betterleaks' first error line starts with `unable to load config`
   ([how](exemptions.md)). It accepts that wording on an `ERR` or an `FTL` line with any failing exit status other than a timeout,
   so an unrelated betterleaks error worded that way would also take the skip path.
-- **Why rare.** The pinned betterleaks prints that wording only for a config it refuses (`FTL`, exit status 1), and no file a
-  commit stages can make it print a different first error.
+- **Why rare.** It needs a betterleaks error other than a config refusal worded that way; none is known in the pinned version.
 - **If hit.** The warning is printed and the commit is scanned as for a refused config: betterleaks' built-in rules and ours,
   without the repository's `.gitleaks.toml` (neither its exemptions nor the detectors it defines) and `.gitleaksignore`;
   `.secret-scan-ignore` still applies ([what runs](exemptions.md#the-repositorys-own-betterleaks-configuration)).
@@ -152,11 +130,12 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 - **What.** Without linger, the systemd user manager starts at a login when no other session of the user keeps it running.
   When more than five minutes have passed since boot, the auto-update timer's `OnBootSec=5min` has passed by then, so its run
-  starts at once. An `update` or `uninstall` typed in the first seconds after that login finds the
-  update lock taken: `update` says `skipped (locked)` (exit 0), and uninstall says `uninstall changed nothing: it did not get
-  the update lock ...; run git-secret-guard uninstall again once no other run is active` (exit 1, nothing changed).
-- **Why rare.** It needs auto-update on, no linger, no other session of the user open, more than five minutes since boot,
-  and the command typed within the few seconds an update run takes after logging in. Seen twice in the 1.6.0 pre-release QA, each time right after an SSH login.
+  starts at once. An `update` or `uninstall` typed in the first seconds after that login finds the update lock taken: `update`
+  says `skipped (locked)` (exit 0), and uninstall says `uninstall changed nothing: it did not get the update lock ...; run
+  git-secret-guard uninstall again once no other run is active` (exit 1, nothing changed).
+- **Why rare.** It needs auto-update on, no linger, no other session of the user open, more than five minutes since boot, and the
+  command typed within the few seconds an update run takes after logging in. Seen twice in the 1.6.0 pre-release QA, each time
+  right after an SSH login.
 - **If hit.** Nothing is lost. Run the command again a few seconds later.
 - **Possible fix.** Uninstall never waits for the update lock (`uninstall_run`) and stops the service only once it holds the
   lock. It could wait, with a bound, when the holder is the timer's own service run, or the timer could get
@@ -170,16 +149,17 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   that command refuses the same way. Its clone stays at the refused tag, and the installed copy stays at the previous release.
 - **Why rare.** It needs a bad tag on the release remote (a mistake in a release, or an attacker who can push tags there).
   Auto-update refuses the same tag on its own, so only a person who runs the one-liner meets it.
-- **If hit.** Nothing unsigned is installed. Wait for the next signed release, then run the one-liner again.
+- **If hit.** Run the one-liner again once a newer signed release exists. Its clone only fast-forwards: when that release does
+  not descend from the refused tag, the one-liner stops with `<clone> has commits <tag> does not have, ...` and changes nothing else.
 - **Possible fix.** When install's refusal is a release-tag check, have the one-liner say so and not suggest a rerun.
 
 ## Windows: a pack warning during a clone over dumb HTTP
 
 - **What.** On Windows, a bootstrap clone from a dumb-HTTP git server made Git for Windows warn once:
   `unable to unlink ... tmp_pack_*.idx: Invalid argument`.
-- **Why rare.** Seen only on a private test transport (a dumb-HTTP server through an SSH tunnel). The release remote is served
-  over smart HTTP, which does not take that path.
-- **If hit.** A warning only. The clone and the install succeed.
+- **Why rare.** Seen only on a private test transport (a dumb-HTTP server through an SSH tunnel); the release remote serves
+  smart HTTP.
+- **If hit.** A warning only. The clone and the install succeeded.
 - **Possible fix.** None in this project; it is Git for Windows' own temp file handling. Test over smart HTTP.
 
 ## LLM answer checker: a literal in a quoted new name
@@ -217,11 +197,12 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   has closed them. A CLI wrapper that prints a complete answer and exits while a background child still holds stdout or stderr
   keeps the job open until its deadline: the chunk ends as `unavailable timeout`, and the child is stopped with the job's group
   on Linux and macOS (seen in review on Linux); on Windows it can escape the stop
-  ([Windows: a child left by an LLM CLI wrapper that exits early](#windows-a-child-left-by-an-llm-cli-wrapper-that-exits-early)). The same wrapper with the child's streams redirected ends at once as `valid`.
+  ([Windows: a child left by an LLM CLI wrapper that exits early](#windows-a-child-left-by-an-llm-cli-wrapper-that-exits-early)).
+  The same wrapper with the child's streams redirected ends at once as `valid`.
 - **Why rare.** The supported installs do not do this: the native `claude` and `claude.exe` and the `.cmd` shim leave no child
   on those streams. It needs a hand-written wrapper that backgrounds a helper without redirecting its output.
-- **If hit.** The chunk is unavailable, never a pass, and the scan reports it like any other timeout. Redirect the helper's
-  streams in the wrapper (`helper >/dev/null 2>&1 &`).
+- **If hit.** The chunk goes unchecked, like any other timeout: the commit warns and passes, `scan` reports a gap. Redirect the
+  helper's streams in the wrapper (`helper >/dev/null 2>&1 &`).
 - **Possible fix.** Observe the CLI's own exit apart from the end of its output, and keep what was captured during a bounded
   cleanup of the leftover writers.
 
@@ -232,9 +213,8 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   the processes forked after the walk; they keep running with the job folder as their cwd (seen on the Windows test machine,
   `test_a_failing_poll_sleep_stops_the_job_as_unavailable_local`, whose `sleep` fails on the first tick). Linux and macOS stop
   them through the job's process group.
-- **Why rare.** The hook holds the launcher until the worker records its PID. The remaining window begins when the worker
-  releases it. A failing poll `sleep` or a stop before the tree settles can still fall in that window. A normal deadline stop
-  occurs after the tree has formed.
+- **Why rare.** The hook holds the launcher until the worker records its PID; the window begins when the worker releases it. A
+  failing poll `sleep` or a stop before the tree settles can fall in it; a normal deadline stop comes after the tree has formed.
 - **If hit.** The job's line is still right (`unavailable local` or `unavailable timeout`). The leftover processes run until the
   CLI exits by itself, and the job folder stays busy until then.
 - **Possible fix.** The caller dispatches no chunk with less than about 2 s left; or a Windows job object around each job.
@@ -253,37 +233,43 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   `test_windows_only_an_interrupted_scan_leaves_no_native_process_and_no_work_dir` in about 150 Windows CI suite runs.
 - **If hit.** The commit is blocked either way, never made. A folder `git-secret-guard.XXXXXXXX` holding a copy of the staged
   added lines stays in the hook's temp base: `TMPDIR` when it lies inside your home folder, else `%USERPROFILE%\.tmp`
-  (`$HOME/.tmp`; Git for Windows sets `TMPDIR=/tmp`, so usually this one). It is readable only through your profile's
-  permissions. Delete it by hand once no scanner is running.
+  (`$HOME/.tmp`; Git for Windows sets `TMPDIR=/tmp`, so usually this one). It takes the permissions of that folder. Delete it by
+  hand once no scanner is running.
 - **Possible fix.** Repeat the tree stop until a walk finds no descendant, also stop any process whose command line names the
-  work dir, then retry the removal within the worker grace; or a Windows job object around the scan, which bash cannot create
-  without a helper program.
+  work dir, then retry the removal within the worker grace; or a Windows job object around the scan.
 
 ## A kill during an LLM check settings save leaves a lock folder or a temp file
 
-- **What.** `git-secret-guard llm-scan ...` and the hook's notice claim save the settings under a `mkdir` lock (`llm-scan.lock` in the state dir) and a temp file
-  (`llm-scan.tmp.*`, `llm-scan.last.tmp.*`). A signal that lands between the `mkdir` and the moment the process notes it holds the lock, or a KILL at any point,
-  leaves the folder or the temp file behind. Uninstall removes only `llm-scan` and `llm-scan.last`: a name alone does not prove a folder or file ours or idle.
+- **What.** `git-secret-guard llm-scan ...` and the hook's notice claim save the settings under a `mkdir` lock (`llm-scan.lock` in
+  the state dir) and a temp file (`llm-scan.tmp.*`, `llm-scan.last.tmp.*`). A signal that lands between the `mkdir` and the moment
+  the process notes it holds the lock, or a KILL at any point, leaves the folder or the temp file behind. Uninstall removes only
+  `llm-scan` and `llm-scan.last`: a name alone does not prove a folder or file ours or idle.
 - **Why rare.** The save takes milliseconds, and the window between `mkdir` and the held flag is a few instructions.
-- **If hit.** Later saves exit 1 with the lock held until the folder is removed; the check itself keeps running with the settings as they were. A leftover temp file does no harm.
-- **Possible fix.** Remove `llm-scan.lock` (a folder) and any `llm-scan*.tmp.*` from the state dir by hand when no `git-secret-guard` process is running.
+- **If hit.** Later saves exit 1 with the lock held until the folder is removed; the check itself keeps running with the settings
+  as they were. A leftover temp file does no harm.
+- **Possible fix.** Remove `llm-scan.lock` (a folder) and any `llm-scan*.tmp.*` from the state dir by hand when no
+  `git-secret-guard` process is running.
 
 ## An unwritable state folder is reported as a held LLM check lock
 
-- **What.** The lock is a `mkdir` of `llm-scan.lock`, and any failed `mkdir` counts as a held lock. In a state folder the user cannot write, `git-secret-guard llm-scan ...`
-  waits the whole lock bound (about 5 s), exits 1 with "not saved" and names `llm-scan.lock` as held, though no such folder exists.
+- **What.** The lock is a `mkdir` of `llm-scan.lock`, and any failed `mkdir` counts as a held lock. In a state folder the user
+  cannot write, `git-secret-guard llm-scan ...` waits the whole lock bound (about 5 s), exits 1 with "not saved" and names
+  `llm-scan.lock` as held, though no such folder exists.
 - **Why rare.** The state folder is the user's own and install creates it writable; it takes a manual `chmod` or a read-only mount.
-- **If hit.** Nothing is saved and the exit status is right; only the cause named is wrong. A hook write under the same lock waits the same bound.
-- **Possible fix.** Make the state folder writable again. In code: when `mkdir` fails and no lock folder exists, report "cannot write in" at once instead of waiting.
+- **If hit.** Nothing is saved and the exit status is right; only the cause named is wrong. A hook write under the same lock waits
+  the same bound. Make the state folder writable again.
+- **Possible fix.** When `mkdir` fails and no lock folder exists, report "cannot write in" at once instead of waiting.
 
 ## A hand-edited LLM check settings file read while it is being written
 
-- **What.** The reader takes one bounded snapshot of `llm-scan` (at most 13,065 bytes, counted as bytes, one open) and validates and parses that snapshot. A NUL byte,
-  a size at the bound or an unreadable file is reported as unclear. Our own saves rename a finished temp file over it, so only an editor writing the file in place can
-  be caught half-written: the snapshot then holds a prefix of the new text.
+- **What.** The reader takes one bounded snapshot of `llm-scan` (at most 13,065 bytes, one open) and validates and parses that
+  snapshot. A NUL byte, a size at the bound or an unreadable file is reported as unclear. Our own saves rename a finished temp
+  file over it, so only an editor writing the file in place can be caught half-written: the snapshot then holds a prefix of the
+  new text.
 - **Why rare.** It needs an in-place hand edit that overlaps a commit by milliseconds.
-- **If hit.** A prefix that is valid by itself is used for that one commit; a cut line or a missing `=` is unclear, so the commit shows the WARNING that names
-  `git-secret-guard llm-scan enable` or `disable` and nothing is sent. The next commit reads the finished file.
+- **If hit.** A prefix that is valid by itself is used for that one commit; a cut line or a missing `=` is unclear, so the commit
+  shows the WARNING that names `git-secret-guard llm-scan enable` or `disable` and nothing is sent. The next commit reads the
+  finished file.
 - **Possible fix.** None needed; save through the CLI, or an editor that writes a temp file and renames it.
 
 ## LLM deadline: a forward clock jump
@@ -321,8 +307,8 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 - **What.** The hook checks that shipped LLM assets are readable before it reads the LLM settings or repository opt-out.
 - **Why rare.** Install copies the assets with the rest of the hook. A missing or unreadable asset indicates a damaged share.
-- **If hit.** The hook blocks the commit even if LLM scanning is off or the repository has opted out.
-- **Possible fix.** Run `git-secret-guard doctor` to diagnose the share and reinstall to restore the shipped files.
+- **If hit.** The hook blocks the commit even if LLM scanning is off or the repository has opted out. Run
+  `git-secret-guard doctor` to diagnose the share and reinstall to restore the shipped files.
 
 ## LLM locator: an inaccessible PATH directory
 
@@ -336,34 +322,26 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **What.** The locator reads ownership and mode bits with `/bin/ls` on Linux and macOS, and follows a link with
   `/usr/bin/readlink` on every platform. It never takes them from PATH, which a candidate's folder could plant. A host
   without these paths, such as some NixOS setups, refuses a CLI even when equivalent utilities are on PATH.
-- **Why rare.** Every mainstream Linux distribution, macOS and Git for Windows ship both paths.
+- **Why rare.** It needs a host without the usual `/bin` and `/usr/bin` layout.
 - **If hit.** The LLM check warns with the locator's refusal and skips dispatch; the pattern scan is unaffected.
 - **Possible fix.** A fixed list of further trusted system paths per platform, such as `/run/current-system/sw/bin`.
 
 ## LLM locator: Linux ACLs are not inspected
 
-- **What.** The locator checks ownership and Unix mode bits. It does not inspect ACL entries separately, so an ACL that
-  lets another user write the CLI or its folder is not refused.
+- **What.** The locator checks ownership and Unix mode bits and reads no ACL entry, so an ACL that lets another user write the
+  CLI or its folder can pass.
 - **Why rare.** The supported install forms put the CLI in a folder owned by the user or by root without extra ACL entries.
 - **If hit.** A CLI another user can replace is run. Keep the CLI and its folders under permissions you or the system
   administrator control.
 - **Possible fix.** Read the ACL with `getfacl` from a fixed path and refuse any entry granting write to another user.
-
-## LLM locator: Apple Silicon Homebrew layout not exercised
-
-- **What.** The descriptor includes `/opt/homebrew/bin`. The locator's ownership and mode checks for that installation
-  layout were not exercised on an Apple Silicon machine in the original locator tests.
-- **Why rare.** The checks are the same as for `/usr/local/bin`, exercised on an Intel Mac; only the folder differs.
-- **If hit.** A Homebrew folder with unusual ownership or group-write bits is refused with the locator's reason, never run.
-- **Possible fix.** Run the locator tests on an Apple Silicon machine.
 
 ## JDBC: a credential under an unusual property name
 
 - **What.** A trufflehog `JDBC` match counts as credential-free when it is a plain `host[:port][/db]` URL whose property names hold
   none of `user`, `pass`, `pwd`, `secret`, `token`, `key`, `cred`, `auth`, `login` ([Credential rules](scan.md#credential-rules), #151).
   A driver property with another name that carries a secret value is dropped with it.
-- **Why rare.** JDBC drivers name their credential properties with those words (`user`, `password`, `pwd`, `sslpassword`,
-  `accessToken`, `apiKey`, `authenticationScheme`); a secret under another name is not a driver convention.
+- **Why rare.** The driver credential properties we know hold those words (`user`, `password`, `pwd`, `sslpassword`,
+  `accessToken`, `apiKey`, `authenticationScheme`).
 - **If hit.** The trufflehog row is not shown; betterleaks' verdict on the same line is unchanged.
 - **Possible fix.** Add the property name to the word list in `GSG_TRUFFLEHOG_JQ_NO_CREDENTIAL`.
 
@@ -388,8 +366,9 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 ## A release record with one huge line keeps status and doctor busy
 
-- **What.** The reader of `<state dir>/release` (#128) bounds the number of lines, not the length of one, like the readers of the
-  state, findings and `reenabled` records. A 50 MB one-line record kept `status` busy for minutes before it would call it not valid.
+- **What.** The reader of `<state dir>/release` (#128) bounds the number of lines, but reads each line whole before it checks the
+  line's length, like the readers of the state, findings and `reenabled` records. A 50 MB one-line record kept `status` busy for
+  minutes before it would call it not valid.
 - **Why rare.** Only someone who can write your own state dir (mode 700) can plant it; install writes a few short lines.
 - **If hit.** `status` and `doctor` are slow; nothing is trusted or changed. Remove the file, or run `install`.
 - **Possible fix.** Refuse a record over a few KiB by its size before reading it, in all four readers.
@@ -419,7 +398,8 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **What.** Without HEAD Betterleaks files, [`scan`](audit.md) runs Betterleaks once over all commits, each file under a per-commit
   folder (`u<k>/<path>`). A built-in path allowlist written as `^dir/...` does not match there, so `scan` can report a value the hook
   would let through.
-- **Why rare.** The built-in path allowlists match at any depth (`(?:^|/)`); HEAD files run per layer with the real paths.
+- **Why rare.** The built-in path allowlists seen in the pinned version match at any depth (`(?:^|/)`); HEAD files run per layer
+  with the real paths.
 - **If hit.** One more finding than the hook gives, never one fewer.
 - **Possible fix.** Run the layered layout for every repository, at the cost of one Betterleaks run per layer.
 
@@ -448,14 +428,16 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 ## `scan`: a clean filter set in `.git/info/attributes`
 
-- **What.** The work-tree snapshot is a private `git add -A` with an empty attribute source, which does not switch off `$GIT_DIR/info/attributes`; a clean filter named there and defined in the repository's config runs.
+- **What.** The work-tree snapshot is a private `git add -A` with an empty attribute source, which does not switch off
+  `$GIT_DIR/info/attributes`; a clean filter named there and defined in the repository's config runs.
 - **Why rare.** It needs a filter configured by hand in both places; it is the owner's own program, which `git add` would run too.
-- **If hit.** The filter runs once over the work tree; the scan reads what it produced.
+- **If hit.** The filter runs over the work tree; the scan reads what it produced.
 - **Possible fix.** Pass `-c filter.<name>.clean=` for each filter git lists, or an empty `core.attributesFile` plus a private info dir.
 
 ## `scan`: a value in a file name shown unmasked in a path
 
-- **What.** `scan` masks a flagged value inside a shown path by its literal text; a name holding a control character, or one where TruffleHog's `Raw` differs from the name's text, keeps the value; LFS gap texts name paths unmasked.
+- **What.** `scan` masks a flagged value inside a shown path by its literal text; a name holding a control character, or one where
+  TruffleHog's `Raw` differs from the name's text, keeps the value; LFS gap texts name paths unmasked.
 - **Why rare.** A secret as a file name is uncommon, and one with a control character or a decoded form even more so.
 - **If hit.** Part of the value can appear in the shown path or a gap text.
 - **Possible fix.** Show such a path fully masked when the value is not found in it literally.
@@ -482,17 +464,16 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 ## `scan` on Windows: a slow exit and a bash left for a while after Ctrl-C
 
-- **What.** On Windows, a Ctrl-C while a scanner runs or while the worker writes its report (just after Betterleaks has ended)
-  usually exits 130 in a few seconds with nothing printed. Now and then, though, one bash.exe of the scan (its command line names the
-  `git-secret-guard` CLI) stays alive for a while after the exit: 2 of 7 report-step runs (36 s and 126 s) in the first check, and
-  in the rerun 1 of 3 report-step runs (gone within 4.5 minutes) and 1 of 3 runs during TruffleHog (gone within about a minute).
-  The exit itself can be late too: that TruffleHog run exited 130 after 25 s instead of about 4 s. Cygwin may print fork-failure
-  lines on stderr, such as `child_copy: cygheap read copy failed ... Win32 error 299` and
+- **What.** On Windows, a Ctrl-C while a scanner runs or while the worker writes its report usually exits 130 in a few seconds with
+  nothing printed. Now and then one bash.exe of the scan (its command line names the `git-secret-guard` CLI) stays alive for a
+  while after the exit, and the exit itself can be late (25 s instead of about 4 s). Cygwin may print fork-failure lines on
+  stderr, such as `child_copy: cygheap read copy failed ... Win32 error 299` and
   `*** fatal error in forked process - WFSO timed out after longjmp`. The captures showed a process created at the signal, not known
   to MSYS, whose parent was gone: most likely a fork child of the worker whose parent `taskkill` ended while the child was still
   being copied.
-- **Why rare.** It takes a fork at the exact moment of the signal, on Windows only: 2 of 11 Ctrl-C runs in the rerun; Ctrl-C during
-  the history walk, and every run on Linux and macOS, left nothing ([#179](audit.md#maintainer-notes)).
+- **Why rare.** It takes a fork at the exact moment of the signal, on Windows only: 2 of 7 report-step runs in the first check (gone
+  after 36 s and 126 s), 2 of 11 Ctrl-C runs in the rerun (gone within about 1 and 4.5 minutes); Ctrl-C during the history
+  walk, and every run on Linux and macOS, left nothing ([#179](audit.md#maintainer-notes)).
 - **If hit.** Nothing is printed, no scanner starts after the signal and no work dir is left; the stuck process was gone within
   minutes, at the latest when its login session ended. The fork-failure lines are Cygwin's, not the scan's, and mean no finding.
 - **Possible fix.** After `taskkill`, look once more for processes created since the walk under the worker's name and end them.
@@ -511,11 +492,10 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 - **What.** The checkpoint key of a chunk covers its bytes, not its unit, so two units whose chunks are byte for byte the same (the
   staged changes and the work tree when everything is staged, or two commits with the same diff and the same message) get one key.
-  Both chunks are sent, so that call is paid twice, and a finding in them is reported under one of the units only
-  (`AUDIT_LLM_KEYLOC` in `lib/audit/llm.sh` keeps the last). The finding is still reported and the exit status is the same, so
-  nothing is lost.
+  Both chunks are sent, so that call is paid twice, and a finding in them is reported under the last of those units only
+  (`AUDIT_LLM_KEYLOC` in `lib/audit/llm.sh`). The exit status is the same.
 - **Why rare.** It needs identical material in two units of one scan; a real history seldom repeats a diff with its message.
-- **If hit.** Nothing to do: the finding's text names what to fix, and fixing it fixes both units.
+- **If hit.** The other unit holds the same material: fix it there too (a commit in history stays as it is).
 - **Possible fix.** Queue one job per key and keep a list of units per key in `AUDIT_LLM_KEYLOC`, so each unit reports the finding.
 
 ## System install: a commit still running on a generation that a prune removes
@@ -524,7 +504,8 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   ([system-install.md](system-install.md#what-install-does)). A commit that started on a generation two upgrades old, and is still
   running when the second upgrade prunes it, loses its files mid-run.
 - **Why rare.** It needs two upgrades in a row while one commit is still being scanned.
-- **If hit.** That commit fails with an error and is not made; committing again runs the live generation.
+- **If hit.** That commit can fail with an error and is then not made; one that no longer needs the removed files finishes.
+  Committing again runs the live generation.
 - **Possible fix.** Keep a generation until no process runs from it (a check of `/proc/*/cwd` and open files before the removal).
 
 ## System install: a Git package change moves the system config
@@ -541,31 +522,31 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **What.** Before its first write, install proves on a scratch copy that Git can add the keys and remove them again without changing
   another byte. Some hand formatting (an unterminated comment line, a section header Git rewrites) fails that proof:
   `Git cannot write the managed keys into <file> without changing other bytes; tidy the file`.
-- **Why rare.** Packaged and hand-written configs are almost always in the form Git writes.
+- **Why rare.** It needs hand formatting Git does not write itself.
 - **If hit.** Nothing changes. Tidy the file (for example end the last line with a newline), then install again.
 - **Possible fix.** None planned: writing the file other than through Git would be a second config writer.
 
 ## System install: no `/usr/bin/ls`
 
-- **What.** Before it can load any library, the clean start judges the source tree with `/usr/bin/ls` at that fixed path. A system
-  without it refuses with `the source tree is not protected at /`.
-- **Why rare.** Every supported distribution, merged-`/usr` or not, ships coreutils' `ls` in `/usr/bin`.
+- **What.** On Linux, before it can load any library, the clean start judges the source tree with `/usr/bin/ls` at that fixed
+  path. A system without it refuses with `the source tree is not protected at /`.
+- **Why rare.** A merged-`/usr` system, the default of current distributions, has it; only a system with `ls` in `/bin` alone lacks it.
 - **If hit.** The refusal names `/`, which misleads. Nothing changes.
 - **Possible fix.** Try `/bin/ls` as a second fixed path, or name the missing tool.
 
 ## System install: an ACL on a machine path
 
-- **What.** Any ACL (an `ls -l` mode ending in `+`) on the source tree, a trusted folder, a tool, the system config, an include or a
-  machine folder refuses that path, even an ACL that grants no write.
+- **What.** On Linux and macOS, any ACL (an `ls -l` mode ending in `+`) on the source tree, a trusted folder, a tool, the system
+  config, an include or a machine folder refuses that path, even an ACL that grants no write.
 - **Why rare.** These are root-owned system paths; ACLs on them are unusual.
-- **If hit.** The refusal names the path. Remove the ACL (`setfacl -b <path>`) and run the command again.
+- **If hit.** The refusal names the path. Remove the ACL (`setfacl -b <path>`; on macOS `chmod -N <path>`) and run the command again.
 - **Possible fix.** Read the ACL with `getfacl` and refuse only write entries; it adds a dependency.
 
 ## System install: a passwd source slower than 30 seconds
 
-- **What.** `install --system` lists the passwd database with `getent passwd` under a 30-second bound, to check the source tree is
-  outside every account home. A directory service (LDAP, SSSD with enumeration) that does not answer in time refuses: `getent passwd
-  failed or took longer than 30 s`. More than 500 accounts refuse too.
+- **What.** On Linux, `install --system` lists the passwd database with `getent passwd` under a 30-second bound, to check the source
+  tree is outside every account home (root's and a home of `/` excepted). A directory service (LDAP, SSSD with enumeration) that
+  does not answer in time refuses: `getent passwd failed or took longer than 30 s`. More than 500 accounts refuse too.
 - **Why rare.** Local accounts answer at once; SSSD does not enumerate by default.
 - **If hit.** Nothing changes. Run it again once the directory server answers.
 - **Possible fix.** A bound the admin can raise for one run.
@@ -585,14 +566,6 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 - **Why rare.** It needs two root lifecycle commands started within a fraction of a second.
 - **If hit.** The install exits 1 with its pending record kept; the next `install --system` rolls it back and installs. Never silent.
 - **Possible fix.** Keep the lock outside the folders the uninstall removes.
-
-## System install: empty folders left by an install that lost a race
-
-- **What.** An `install --system` that loses a race to a simultaneous `uninstall --system` refuses correctly, but can leave an empty
-  `/var/lib/git-secret-guard/generations` and `/opt/git-secret-guard/releases`.
-- **Why rare.** Two root lifecycle commands at once.
-- **If hit.** Nothing to do: the next lifecycle command removes them.
-- **Possible fix.** Remove the folders the run made before it exits, under the lock.
 
 ## System install: a system git takeover record accounts cannot read
 
@@ -664,8 +637,8 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   its work folder `/var/lib/git-secret-guard/audit.XXXXXX` (the passwd copy and the workers' reports, root, mode 700) or a snapshot
   temp file `accounts.tmp.XXXXXX`. Later audits do not remove them, and `uninstall --system` then keeps `/var/lib/git-secret-guard`
   (`it holds files uninstall --system does not remove`). Workers still running end within their 120-second bound.
-- **Why rare.** It needs an untrappable stop in the seconds an audit runs; Ctrl-C and TERM are trapped and clean up. Nothing leaks
-  (root only) and no verdict changes; the kept folder fails safe.
+- **Why rare.** It needs an untrappable stop in the seconds an audit runs; Ctrl-C and TERM are trapped and clean up. The files are
+  root's only and change no verdict.
 - **If hit.** As root, remove the `audit.*` and `accounts.tmp.*` entries of `/var/lib/git-secret-guard`, then the folder if it is
   empty.
 - **Possible fix.** Let the next audit and uninstall remove `audit.*` and `accounts.tmp.*` entries older than the audit bound.
@@ -758,7 +731,7 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
   uninstall `--system` then refuses as designed (`Git did not preserve the mode, owner or label ...`), and its rollback puts the
   bytes back. The type does not come back: Git replaced the file on the forward write and again on the rollback's write, so the file
   ends at the policy's type (`etc_t`), as `restorecon` would give. The check runs after Git's write, so it can refuse but cannot keep
-  the old type. This was the same before #188.
+  the old type.
 - **Why rare.** A hand-set type on `/etc/gitconfig` is unusual, and one set the lasting way (`semanage fcontext`) is kept by
   `restorecon` and accepted.
 - **If hit.** Set the type the lasting way: `semanage fcontext -a -t <type> /etc/gitconfig`, then `restorecon /etc/gitconfig`, then
@@ -779,10 +752,10 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 ## System install on macOS: a disabled-services entry stays after uninstall
 
 - **What.** `uninstall --system` and `--no-auto-update` clear the LaunchDaemon's disabled override with `launchctl enable`.
-  launchd then lists `"com.lightspeeddms.git-secret-guard.system-update" => false` in `launchctl print-disabled system` forever.
+  launchd then keeps listing `"com.lightspeeddms.git-secret-guard.system-update" => false` in `launchctl print-disabled system`.
 - **Why rare.** Only someone reading that list sees it, and it has no effect: no plist of that label remains.
 - **If hit.** Nothing to do; a later `install --system --auto-update` reuses the entry.
-- **Possible fix.** None; launchd offers no command to forget an entry.
+- **Possible fix.** None known; `launchctl` has no command to remove an entry from that list.
 
 ## System install on macOS: a lock holder's pid reused within the same second
 
@@ -796,11 +769,12 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 ## System install: a refused fresh install leaves the empty machine folders
 
 - **What.** `install --system` creates the machine folders (`sys_machine_dirs`) after every check it can make without them,
-  but a few refusals still come later (the machine lock, a pending record, the generation check). A first install refused there
-  prints `nothing changed` and leaves the folders empty: `releases/` under the generation root (`/opt/git-secret-guard` on
-  macOS) and `generations/` under the machine state (`/private/var/db/git-secret-guard` on macOS). Linux behaves the same.
-- **Why rare.** It needs a first install that fails after its checks passed. The folders are root's, empty, and hold no
-  record, so `status --system` still reports no system install.
+  but a few refusals still come later (the machine lock, a pending record, the generation check), and an install can lose a race
+  to a simultaneous `uninstall --system`. A first install refused there prints `nothing changed` and leaves the folders empty:
+  `releases/` under the generation root (`/opt/git-secret-guard`) and `generations/` under the machine state
+  (`/var/lib/git-secret-guard` on Linux, `/private/var/db/git-secret-guard` on macOS).
+- **Why rare.** It needs a first install that fails after its checks passed, or two root lifecycle commands at once. The folders
+  are root's, empty, and hold no record, so `status --system` still reports no system install.
 - **If hit.** `uninstall --system` removes them (it says `nothing to do: no system install found`), or the next install uses them.
 - **Possible fix.** Remove each folder the run created, only when it is still empty, in the exit path of a refused fresh install.
 
@@ -817,19 +791,19 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 ## System install on macOS: a bootout that lands after the quiesce window
 
 - **What.** When `launchctl bootout` takes longer than the quiesce window (20 polls, 0.5 s apart), the pause is refused and the
-  job is enabled again. If the bootout completes after that, the job is enabled but no longer loaded until the next boot.
-- **Why rare.** launchd normally unloads an idle job within a second; the pause has already waited for a running update to end.
-- **If hit.** No hourly update until the machine restarts. `status --system` reports `the identity check: <label> is not
+  job is enabled again. If the bootout completes after that, the job is enabled but not loaded.
+- **Why rare.** The pause has already waited for a running update to end; an idle job's bootout has to outlast the window.
+- **If hit.** No hourly update until the job is loaded again. `status --system` reports `the identity check: <label> is not
   loaded`; `install --system --auto-update` loads it again.
 - **Possible fix.** Load the job again after a refused pause when it was loaded before.
 
 ## System install on Windows: Git for Windows reinstalled into another folder
 
-- **What.** The machine state names the system config of the Git it was made for. When that Git is removed and installed again in another
-  folder, the new Git reads another `etc\gitconfig`, and `install --system` and `uninstall --system` refuse:
-  `the machine state names the system config ..., the selected git reads ...; nothing changed`. `--git ROOT` accepts a changed Git in the
-  same folder only. Commits made with the new Git are not scanned; `status --system` shows the missing keys.
-- **Why rare.** Setup keeps its folder on every upgrade. A change of folder needs an uninstall or another choice in Setup.
+- **What.** The machine state names the system config of the Git it was made for. When that Git is removed and installed again in
+  another folder, the new Git reads another `etc\gitconfig`, and `install --system` and `uninstall --system` refuse:
+  `the machine state names the system config ..., the selected git reads ...; nothing changed`. `--git ROOT` accepts a changed Git
+  in the same folder only. Commits made with the new Git are not scanned; `status --system` shows the missing keys.
+- **Why rare.** Setup keeps its folder on an upgrade. A change of folder needs an uninstall or another choice in Setup.
 - **If hit.** Install Git for Windows into the earlier folder again, run `uninstall --system`, then move Git and install again.
 - **Possible fix.** Let `uninstall --system` finish when the recorded system config no longer exists.
 
@@ -845,32 +819,32 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 
 - **What.** The execution check and the account audit start one-time tasks named `git-secret-guard-run-*`, each with a folder of the
   same name in `C:\ProgramData\git-secret-guard`. If the machine stops while one exists, both stay.
-- **Why rare.** A task lives a few seconds, at most two minutes, and only during these two commands.
+- **Why rare.** A task exists only while one of these two commands runs, bounded by 120 seconds.
 - **If hit.** Nothing runs: the task has no trigger. The next command that starts such a task removes the ones older than an hour.
 - **Possible fix.** Give each task an expiry date, so that Windows deletes it.
 
 ## System install on Windows: a task of the updater's name made by another account first
 
-- **What.** Any account may register a task in the root folder of Task Scheduler. One named `git-secret-guard-system-update`, made before
-  `install --system --auto-update`, is not ours, so the install refuses and changes nothing: `the task ... exists and was not created by
-  git-secret-guard` or `... is not protected: ...`, followed by the two commands to look at it and to delete it.
+- **What.** Any account may register a task in the root folder of Task Scheduler. One named `git-secret-guard-system-update`, made
+  before `install --system --auto-update`, is not ours, so the install refuses and changes nothing: `the task ... exists and was not
+  created by git-secret-guard` or `... is not protected: ...`, followed by the two commands to look at it and to delete it.
 - **Why rare.** It needs an account that knows the name and makes the task on purpose before the administrator turns auto-update on.
-- **If hit.** No auto-update until an administrator looks at the task (`schtasks /Query /TN git-secret-guard-system-update /V /FO LIST`),
-  deletes it (`schtasks /Delete /TN git-secret-guard-system-update`) and runs the install again. Scanning is not affected.
+- **If hit.** No auto-update until an administrator looks at the task (`schtasks /Query /TN git-secret-guard-system-update /V /FO
+  LIST`), deletes it (`schtasks /Delete /TN git-secret-guard-system-update`) and runs the install again. Scanning is not affected.
 - **Possible fix.** Register the task in a folder of Task Scheduler that only administrators can write.
 
 ## System install on Windows: a profile record with an empty path
 
-- **What.** `doctor --system` joins the accounts to the profile records of the registry. A record whose `ProfileImagePath` is empty is
-  read as an account without a profile, which has no config of its own and is reported `complete [no-profile]`.
+- **What.** `doctor --system` joins the accounts to the profile records of the registry. A record whose `ProfileImagePath` is empty
+  is read as an account without a profile, which has no config of its own and is reported `complete [no-profile]`.
 - **Why rare.** Windows writes the path when it creates the profile; an empty one comes from a damaged or hand-edited registry.
 - **If hit.** The account is reported complete, but it may still have a folder with a git config. Its commits are scanned like any other.
 - **Possible fix.** Report such a record as `incomplete`.
 
 ## System install on Windows: a percent sign in a profile path
 
-- **What.** The audit worker of an account runs as a one-time task, and Task Scheduler expands `%NAME%` in its arguments. A profile path
-  holding `%` is therefore refused before any task exists, and the account is `incomplete`.
+- **What.** The audit worker of an account runs as a one-time task, and Task Scheduler expands `%NAME%` in its arguments. A profile
+  path holding `%` is therefore refused before any task exists, and the account is `incomplete`.
 - **Why rare.** Windows names the profile folder after the account; account names with `%` are unusual.
 - **If hit.** `doctor --system` ends with exit 2. The person runs `doctor --account-report` for the account.
 - **Possible fix.** Hand the path to the worker in a file instead of an argument.
@@ -878,22 +852,24 @@ it is rare, what happens when it is hit, and a possible fix. Likely or plausible
 ## System install on Windows: a killed first install leaves its temporary folder
 
 - **What.** Before the state folder exists, a privileged command keeps its temporary files in a private
-  `C:\ProgramData\git-secret-guard-tmp.<numbers>` and removes it when it ends. A command ended by Task Manager or a power loss leaves it.
-- **Why rare.** It needs a hard stop in the seconds before the first install made its folders; Ctrl-C and a closed window still remove it.
+  `C:\ProgramData\git-secret-guard-tmp.<numbers>` and removes it when it ends. A command ended by Task Manager or a power loss
+  leaves it.
+- **Why rare.** It needs a hard stop in the seconds before the first install made its folders; Ctrl-C and a closed window still
+  remove it.
 - **If hit.** An empty or half-filled folder that only SYSTEM and administrators can open. Nothing reads it again; delete it by hand.
 - **Possible fix.** Remove such folders older than an hour at the next start.
 
 ## System install on Windows: a state folder made by a standard account first
 
-- **What.** Any account may create folders in `C:\ProgramData`. A `C:\ProgramData\git-secret-guard` made by a standard account before the first
-  `install --system` is owned by or open to that account, so every `--system` command refuses before it writes a file:
-  `no private folder for temporary files: ... is owned by / open to ...; look at it with: icacls "..."; if no install --system made it, delete it with:
-  rmdir /S /Q "..."; nothing changed`.
-- **Why rare.** It needs a folder of exactly that name before the first install, made by hand or by another program; an install makes it
-  private itself.
-- **If hit.** An administrator looks at the folder with the `icacls` command the message names. If no `install --system` made it (no `releases`
-  below `C:\Program Files\git-secret-guard`), they delete it with the `rmdir` command and start the install again. When an install did make
-  it, the folder holds the machine state and is not deleted: no `--system` command runs while it is open, so an administrator gives it back to
-  SYSTEM and Administrators only ([machine paths](system-install-windows.md#machine-paths), protected as in
-  [what protected means](system-install-windows.md#what-protected-means)) and runs `status --system` again.
+- **What.** Any account may create folders in `C:\ProgramData`. A `C:\ProgramData\git-secret-guard` made by a standard account
+  before the first `install --system` is owned by or open to that account, so every `--system` command refuses before it writes a
+  file: `no private folder for temporary files: ... is owned by / open to ...; look at it with: icacls "..."; if no install --system
+  made it, delete it with: rmdir /S /Q "..."; nothing changed`.
+- **Why rare.** It needs a folder of exactly that name before the first install, made by hand or by another program; an install
+  makes it private itself.
+- **If hit.** An administrator looks at the folder with the `icacls` command the message names. If no `install --system` made it
+  (no `releases` below `C:\Program Files\git-secret-guard`), they delete it with the `rmdir` command and start the install again.
+  When an install did make it, the folder holds the machine state and is not deleted: no `--system` command runs while it is open,
+  so an administrator gives it back to SYSTEM and Administrators only ([machine paths](system-install-windows.md#machine-paths),
+  protected as in [what protected means](system-install-windows.md#what-protected-means)) and runs `status --system` again.
 - **Possible fix.** Let the first install take such a folder over when it is empty.

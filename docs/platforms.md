@@ -4,7 +4,7 @@
 |---|---|
 | RHEL 9-compatible (x86_64) | Supported. RHEL 9-compatible (tested on Rocky Linux 9.7); there `/usr/local/bin/git` is built from source and `/usr/bin/git` 2.52 is left alone. |
 | Ubuntu 24.04 LTS | Supported. The whole suite and an install E2E with real downloads run in a podman `ubuntu:24.04` container, as a non-root user, with mawk as the default awk: `tests/platform/ubuntu.sh`. `install` offers the git upgrade: see [Ubuntu and Debian (apt)](#ubuntu-and-debian-apt). |
-| Ubuntu 22.04 LTS and Debian 13 | Offer tested against stand-ins (2.34.1 on 22.04 takes the PPA in its older `.list` form, Debian takes the source build) and, with real apt, in debootstrap chroots (22.04, 24.04, Debian 13, 20.04). Both ran in podman containers on hosted x86_64 runners ([CI record](platform-testing.md#results)): the `--phase upgrade` E2E (22.04 PPA route in the `.list` form, 28/0; Debian 13 source route, 21/0) and the default phases (install E2E 31/0, whole suite 1108 passed, 0 failed). Debian 13's upgrade E2E also ran on an arm64 Mac ([details](#ubuntu-and-debian-apt)). |
+| Ubuntu 22.04 LTS and Debian 13 | Offer tested against stand-ins (22.04 takes the PPA in its older `.list` form, Debian takes the source build) and with real apt in debootstrap chroots (20.04 to Debian 13); the `--phase upgrade` E2E and the default phases (install E2E, whole suite) run in podman containers on hosted x86_64 runners ([CI record](platform-testing.md#results)). |
 | macOS arm64 (tested on macOS 26.7.1) | Supported, with Homebrew: see [macOS (Homebrew)](#macos-homebrew). The whole suite and an install E2E in a scratch home run on a real Mac, and the whole suite runs on every pull request on a GitHub-hosted Mac: see [CI on a hosted Mac](platform-testing.md#ci-on-a-hosted-mac). |
 | Windows x86_64 (tested on Windows Server 2019) | Supported with Git for Windows: see [Windows (Git for Windows)](#windows-git-for-windows). No weekly timer. The whole suite runs there (CI job `windows-suite`); a test that cannot apply on Windows is reported as skipped with its reason (most are named in `tests/windows-skips.list`): see [The test suite on Windows](platform-testing.md#the-test-suite-on-windows). |
 | WSL (Ubuntu, Debian, RPM distributions) | Implemented, fixture-tested, and run for real on hosted WSL 1 and WSL 2: Ubuntu 22.04 and 24.04 on both, Rocky 9.8 and Fedora 44 on WSL 2 only (the vendor images cannot be imported on WSL 1), a typed yes and No, a `metadata` mount; see [WSL](#wsl-windows-subsystem-for-linux). WSL 1 on Windows Server 2019 blue-screened the host twice in its own driver; the cause is not established. |
@@ -40,36 +40,38 @@ the upgrade changed.
 | Otherwise (RHEL 9, Rocky 9: the repositories carry 2.52) | `source`: the pinned source build below. |
 | `dnf` is missing | no route; the usual refusal follows. |
 
-**The repository query cannot hang or import a key.** It is `dnf --assumeno -q repoquery --latest-limit=1 --queryformat '%{version}\n' git-core`
-(the same on dnf 4 on Rocky 9 and dnf 5 on Fedora 44), with stdin from `/dev/null`, bounded by a timeout (60 seconds, kept short in tests by
-`GSG_GITUP_QUERY_TIMEOUT`), and `--assumeno` answers every prompt, a GPG key import included, with no. The query runs as your user, not as root. A third-party repository that fails for the user while it works for root (the `acli` repository on the reference host; the reason is not established, a key held per user is the likely one) makes the whole query fail; install then asks each enabled
-repository alone (as the user, never root: no privileged command runs before consent), **names the ones that fail** as "could not be read by this unprivileged query" (a repository that works for root can fail there, so it is not called broken), shows
-the first `Error:` line dnf wrote after that sentence and none of its key-import text, and imports nothing. dnf's output is kept in a variable, never in a file, and runs under `LC_ALL=C`.
-**The route follows the repositories that were read.** If one of them offers git-core >= 2.54 and the check was complete, the route is `package`, and the root command is an allow list: `dnf install|upgrade -y --disablerepo=* --enablerepo=<id> ... git-core`, one `--enablerepo` per repository the plan read (from the user's `dnf repolist --enabled`, one more unprivileged call under the same timeout, with stdin from `/dev/null` and `LC_ALL=C`; ids are validated and `*` is one argument, never expanded by a shell). The plan prints that same command and says that only the repositories read are enabled. This fails closed on purpose: dnf 4.14 (`dnf/conf/read.py`) catches the error for a `.repo` file the user cannot read (mode 0600, often because it holds credentials), logs a warning and skips it, so such a repository is absent from the user's list, is never queried and never named, yet root's dnf would still use it and `-y` could import its key and install a git-core the plan never showed. A deny list (`--disablerepo=<failed>`) cannot cover what the plan never saw. The price: a dependency of git-core that lives only in a repository the user could not read makes dnf fail instead of installing it. If the readable repositories offer only an older git-core, the route is `source`, the reason says what they offer, and the plan still names the unread ones as not considered. The check is incomplete when the repository list could not be read or is empty, the retry budget was used up, or the whole query failed with no repository named (every such line is parenthesised, or no repository could be read at all); the route is then `source`. The source route's dependency install stays an open `dnf install -y` of build packages, so its note says plainly that a pending key can be imported; the two routes differ because the package route installs a package from a repository the plan names, and the source route installs build tools from whatever the system trusts.
-That per-repository retry has a total budget (twice the query timeout); repositories beyond it are not tried and the plan says so.
+**The repository query cannot hang or import a key.** It runs as your user, never as root, bounded by a timeout (60 seconds), with
+`--assumeno`, which answers every prompt, a GPG key import included, with no. When the whole query fails, install asks each enabled repository
+alone, **names the ones that fail** as "could not be read by this unprivileged query" (a repository that works for root can fail there, so it
+is not called broken), shows dnf's first `Error:` line, and imports nothing. dnf's output stays in a variable, never in a file.
+**The route follows the repositories that were read.** If one of them offers git-core >= 2.54 and the check was complete, the route is
+`package`, and the root command enables only the repositories the plan read: `dnf install|upgrade -y --disablerepo=* --enablerepo=<id> ... git-core`.
+The plan prints that command. A dependency of git-core that lives only in a repository you could not read then makes dnf fail. If the readable
+repositories offer only an older git-core, or the check was incomplete, the route is `source`, and the plan names the unread repositories as
+not considered. Why an allow list and when the check is incomplete: [maintainer notes](#maintainer-notes).
 
-**The privileged `dnf install -y` is different.** `-y` answers yes to every prompt, a repository GPG key import included (read from dnf's
-`cli/output.py`, `CliKeyImport._confirm`, which returns true under `assumeyes`; not run). A key that is pending for a configured repository would
+**The privileged `dnf install -y` is different.** `-y` answers yes to every prompt, a repository GPG key import included (dnf's
+`cli/output.py`, `CliKeyImport._confirm`). A key that is pending for a configured repository would
 therefore be imported by that step, on the package route and on the source route (the dependency install), and the plan says so before asking.
 Root runs the `dnf` found only in the fixed system path (`/usr/bin:/bin:/usr/sbin:/sbin`), never the one first on your `PATH`; it must be a root-owned file that
 group and others cannot write, and the plan prints its full path (`as root: /usr/bin/dnf install -y ...`). `sudo` and `restorecon` are found the same way
 (`restorecon` lives in `/usr/sbin`, which is why the sbin directories are in the list). The build keeps its own `PATH` of `/usr/bin:/bin`.
 
-**The source route** follows the procedure that worked on the reference host, in this order:
+**The source route**, in this order:
 
-1. Check the free space (at least 800 MB free in the build directory, because the build itself uses about 570 MB, and at least 300 MB free for `/usr/local`) before anything changes. The build directory is a new `gsg-git-build.*` folder in the state dir `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard`, not `/tmp`, because a hardened host mounts `/tmp` noexec (#101); it is in `TMPDIR`, with a note, when the state dir cannot be used (it lies inside `TMPDIR` or `/tmp`, or programs cannot run there; [the rules](install.md#what-install-does)). A program is run from it first, so a folder where nothing runs refuses here.
+1. Check the free space (at least 800 MB free in the build directory and at least 300 MB free for `/usr/local`) before anything changes. The build directory is a new `gsg-git-build.*` folder in the state dir `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard`, not `/tmp`, because a hardened host mounts `/tmp` noexec (#101); it is in `TMPDIR`, with a note, when the state dir cannot be used (it lies inside `TMPDIR` or `/tmp`, or programs cannot run there; [the rules](install.md#what-install-does)). A program is run from it first, so a folder where nothing runs refuses here.
 2. Download `git-<version>.tar.xz` and `git-manpages-<version>.tar.xz` from kernel.org and check both SHA-256 digests against `tools.lock`
    (`git` and `git-manpages`, platform `source`). A mismatch stops here with the machine untouched. (The downloads come before the dependency
    install because a tampered tarball then changes nothing.)
-3. As root: `dnf install -y` with the names among `gcc make perl-interpreter xz tar openssl-devel zlib-devel libcurl-devel expat-devel pcre2-devel perl-ExtUtils-MakeMaker` that `rpm -q` does not know (none installed means no such step). `perl-interpreter`, not the `perl` metapackage, which pulled 141 packages on a host where the build only needs the interpreter and the modules named. A host with only `perl-interpreter` may lack the Perl modules that `git send-email` and similar scripts load at run time (the build itself passed without them); this is a behaviour change from `perl`, and `dnf install perl` adds them. **`dnf install -y` can still upgrade installed packages** when a missing name needs a newer build of one, and it cannot always be undone (an older build may no longer be in the repositories). The plan says so, with the counts of `dnf --assumeno install` of the missing names (no `-q`: dnf 4 hides its table under it). dnf 4 refuses that dry run to a user who is not root, and the plan then names that as the reason it did not count; a timeout is named as a timeout. The plan is computed once; the root commands that run are the ones it printed.
+3. As root: `dnf install -y` with the names among `gcc make perl-interpreter xz tar openssl-devel zlib-devel libcurl-devel expat-devel pcre2-devel perl-ExtUtils-MakeMaker` that `rpm -q` does not know (none installed means no such step). `perl-interpreter`, not the much larger `perl` metapackage: the build needs only the interpreter and the modules named. A host with only `perl-interpreter` may lack the Perl modules that `git send-email` and similar scripts load at run time; `dnf install perl` adds them. **`dnf install -y` can still upgrade installed packages** when a missing name needs a newer build of one, and it cannot always be undone (an older build may no longer be in the repositories). The plan says so, with the counts of `dnf --assumeno install` of the missing names (no `-q`: dnf 4 hides its table under it). dnf 4 refuses that dry run to a user who is not root, and the plan then names that as the reason it did not count; a timeout is named as a timeout. The plan is computed once; the root commands that run are the ones it printed.
 4. As the invoking user, in that build directory, under `env -i PATH=/usr/bin:/bin` with a scratch `HOME` and `TMPDIR`:
    `make prefix=/usr/local NO_RUST=1 NO_TCLTK=1 NO_GETTEXT=1 USE_LIBPCRE2=1 sysconfdir=/etc INSTALL_SYMLINKS=1 all`, then the same with `DESTDIR=<stage> install` (INSTALL_SYMLINKS=1 makes git install its siblings as symlinks, see [CI on real platforms](platform-testing.md#rocky-vm-selinux-enforcing); `sysconfdir=/etc` makes the new git read `/etc/gitconfig`, as the distribution's git does, see [older source builds](#older-source-builds-without-sysconfdir); the plan prints these words); the man pages
-   are unpacked into `<stage>/usr/local/share/man`. Homebrew's tools and libraries on the caller's `PATH` cannot reach the build (a Homebrew
-   `PATH` made the linker fail on the reference host). `NO_RUST=1` is needed: without it git 2.56 wants cargo.
+   are unpacked into `<stage>/usr/local/share/man`. Homebrew's tools and libraries on the caller's `PATH` cannot reach the build.
+   `NO_RUST=1` is needed: without it git 2.56 wants cargo.
 5. Every built binary is checked with `ldd`: a Homebrew path or a missing library refuses.
 6. The manifest of staged files is compared with `/usr/local`: a path that exists there and is **not listed in an earlier `MANIFEST` of ours**
    (`/usr/local/share/doc/git-*-local/MANIFEST`) refuses and is named; nothing is overwritten. A build made by hand with a
-   `MANIFEST` at that path (the reference host's `git-2.56.0-local`) counts as ours.
+   `MANIFEST` at that path counts as ours.
 7. As root, under `umask 022` (the stage is built under it too, so a hardened `umask 027` cannot make root-owned directories unreadable to you or rewrite
    the mode of a shared one such as `share/man`): save the `MANIFEST` as `MANIFEST.partial`, run `cp -dR --remove-destination --preserve=timestamps,links
    <stage>/usr/local/. /usr/local/` (no `mode`: an existing directory keeps its mode), then rename `MANIFEST.partial` to `MANIFEST`. A copy that stops leaves the
@@ -96,7 +98,7 @@ Normal git commands follow the include; `git config --system` alone does not, he
 
 The package-owned git in `/usr/bin` is **not touched** by any of this: `rpm -q git-core` reports the same version and `rpm -V git-core`
 reports nothing. `/usr/local/bin/git` comes first on `PATH` in a login shell, under `sudo` and in the systemd manager, **not** in cron
-(`/etc/crontab` sets `PATH=/sbin:/bin:/usr/sbin:/usr/bin`; a job in `/etc/cron.d` logged `PATH=/usr/bin:/bin` on the reference host; either way there is no `/usr/local/bin`): a script that calls `/usr/bin/git` by its full path is not scanned, and `install`
+(its `PATH` has no `/usr/local/bin`); a script that calls `/usr/bin/git` by its full path is not scanned, and `install`
 keeps warning about it and names `--take-over-system-git`. A Homebrew git is never a route on Linux (it needs Homebrew's glibc and loads
 code from a tree the user owns).
 
@@ -122,9 +124,8 @@ No, offered on every install that finds the old package git next to a qualifying
 - **The six files** are what `rpm -ql git-core` lists in `/usr/bin` on Rocky 9.7 and on Fedora 44: `git`, `git-receive-pack`, `git-shell`,
   `git-upload-archive`, `git-upload-pack` and `scalar`. `/usr/libexec/git-core/git` is an RPM symlink to `../../bin/git`, so it follows.
 - **`excludepkgs` must name every installed package built from the same source RPM** (`git git-core git-core-doc perl-Git`, read from
-  `rpm -qa --qf '%{NAME} %{SOURCERPM}\n'`). Probed against a local repository holding newer packages: `excludepkgs=git-core` alone, or `git git-core`,
-  makes `dnf update` fail on dnf 4 ("package git-core-doc requires git-core = ..., filtered out by exclude filtering") and skip the broken
-  packages on dnf 5; with all four, the rest of the update resolves. dnf 5 reads the same `/etc/dnf/dnf.conf`. An `excludepkgs` line that already
+  `rpm -qa --qf '%{NAME} %{SOURCERPM}\n'`): with fewer, `dnf update` fails on dnf 4 ("filtered out by exclude filtering") and skips the
+  broken packages on dnf 5 (probed against a local repository; the Rocky E2E asserts all four). dnf 5 reads the same `/etc/dnf/dnf.conf`. An `excludepkgs` line that already
   exists is extended, and `restore-system-git` puts the original line back.
 - **The cost, printed before asking:** dnf stops updating git, so git updates arrive only through a pin bump in `tools.lock` and `install --upgrade-git`;
   `rpm -V` reports the files as changed; a broken build in `/usr/local` breaks everything that uses git, `gh` and `glab` included. The RPM stays installed
@@ -146,29 +147,15 @@ No, offered on every install that finds the old package git next to a qualifying
   interruption there would break `/usr/bin/git`. The way out is `restore-system-git`, `install --upgrade-git`, then the takeover again.
 - A takeover is recorded on the machine only by its backup directory and its symlinks; no key was added to the install state.
 
-**Pins.** `tools.lock` holds `git 2.56.0 source` and `git-manpages 2.56.0 source`. The digests came from kernel.org's `sha256sums.asc` over HTTPS
-from two hosts (`www.kernel.org`, `mirrors.edge.kernel.org`) on 2026-11-04; **the GPG signature of that file was not verified** (the key that
-signs it, the one kernel.org lists on its signing-keys page, has no user ID on keys.openpgp.org). To bump: fetch both files from both hosts, compare the digests, change the two
-rows together (a lock whose two versions differ is refused), and run `tests/platform/rpm.sh rocky`.
+**Pins.** `tools.lock` holds `git 2.56.0 source` and `git-manpages 2.56.0 source`; a lock whose two versions differ is refused. How to bump
+them: [maintainer notes](#maintainer-notes).
 
-**The container runs (Linux host).** `tests/platform/rpm.sh rocky|fedora [--dry-run]` starts a podman container the way `tests/platform/ubuntu.sh`
-does (private copy of the tracked files, `env -i`, `CONTAINERS_CONF` with an empty `hooks_dir`, an empty `mounts.conf`, the host namespace ids as arguments,
-`--init`, a kill-after timeout, no proxy variables) and runs the real E2E as a non-root user with sudo: `tests/platform/rpm-upgrade-e2e.sh`.
+**`sudo` and Ctrl-C.** With `use_pty` (on by default since sudo 1.9.14) `sudo` runs the command on its own pseudo-terminal. A Ctrl-C typed
+during a `sudo` call can then be absorbed there and never reach bash, so the interrupt traps of `install` and `restore-system-git` do not fire;
+the privileged command finishes or fails by itself and the run goes on. Every step can be repeated (backup last, partial states are reported
+by `status` and `doctor`).
 
-- Rocky 9.7 (`docker.io/rockylinux/rockylinux:9.7@sha256:53f4c6dcb34e1403bd93207351f0af9a593610faeb7165cb8a037346765199b0`, the pin of `mac-linux.sh`):
-  the stock RPM git 2.52, the refusal without the flag, `install --upgrade-git` with a real build, a blocked fake key, a rerun, the takeover offer and
-  `--take-over-system-git`, a blocked key and `git-upload-pack` through `/usr/bin`, `dnf update` against a local repository holding git 2.99.0
-  packages (control run first), `status`, `uninstall`, `restore-system-git`, `rpm -V` clean, and a real rollback (the sixth rename fails after five
-  links were swapped).
-- Fedora 44 (`registry.fedoraproject.org/fedora:44@sha256:4688bc8003a1a6a7815e5f9d1f1b5c6bc9cafa582654af7cec61435d91655e3b`): the image has no git;
-  `install --upgrade-git` takes the package route (dnf 5), a blocked fake key, a rerun, and the takeover has nothing to do.
-  To bump the digest: `curl -I -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
-  https://registry.fedoraproject.org/v2/fedora/manifests/44` and read `docker-content-digest` (it equals the DIGEST column of `podman images --digests`).
-- **`sudo` and Ctrl-C.** With `use_pty` (on by default since sudo 1.9.14) `sudo` runs the command on its own pseudo-terminal. A Ctrl-C
-  typed during a `sudo` call can then be absorbed there and never reach bash, so the interrupt traps of `install` and `restore-system-git` do not fire; the
-  privileged command finishes or fails by itself and the run goes on. Every step can be repeated (backup last, partial states are
-  reported by `status` and `doctor`). The test suite sends its signals to the process group of the CLI and not through a terminal.
-- **Not run on the reference host:** the takeover and the Rocky E2E. SELinux (labels, `restorecon`, `sshd` serving `git-upload-pack` through the taken-over path) is covered by the enforcing Rocky VM job, see [CI on real platforms](platform-testing.md#rocky-vm-selinux-enforcing).
+How the RPM routes are tested (containers and an SELinux-enforcing VM): [platform-testing.md](platform-testing.md#rpm-containers-testsplatformrpmsh).
 
 ## Ubuntu and Debian (apt)
 
@@ -194,8 +181,8 @@ Without the flag and without a terminal `install` refuses, names `--upgrade-git`
 | Debian class, otherwise | `source`: the pinned source build (Debian has no PPA). |
 | `apt-get`, `apt-cache` or `env` is missing from the system path | no route; the usual refusal follows. |
 
-What the PPA carried on 2026-11-04 (`dists/<release>/main/binary-amd64/Packages.gz`) and the route that gives today: 20.04 focal 2.50.1 (source: a real focal run is refused at the floor, because the PPA's git stays below 2.54; its add-apt-repository 0.99.9.12 writes the key as `git-core_ubuntu_ppa.gpg` with underscores, which the key check reads as well), 22.04 jammy 2.56.0 (stock 2.34.1, measured; security updates stay on it), 24.04 noble 2.56.0 (stock 2.43), 25.10 questing 2.54.0 (at the floor),
-26.04 resolute, 26.10 stonking and 27.04 tenacious 2.56.0 (package or PPA). Supported: **22.04 and later**; earlier releases follow the same rule but are not tested. After a
+Supported: **22.04 and later**; earlier releases follow the same rule but are not tested (20.04's PPA git stays below 2.54, so it takes the
+source build; what the PPA carried per release: [record](platform-testing.md#results)). After a
 package route git updates arrive through the normal `apt upgrade`, and nothing is scheduled by `install`. WSL takes this same rule (it runs real Ubuntu packages): see [WSL](#wsl-windows-subsystem-for-linux).
 
 **The query cannot hang or change anything.** The candidate is read with `apt-cache policy git` (no `apt-get update`, no lock, nothing written), stdin from `/dev/null`, `LC_ALL=C`
@@ -219,10 +206,8 @@ The layouts add-apt-repository wrote on real systems (E2E of 2026-11-05, WSL 1 c
 
 Because the key file name differs between releases, the check does not rely on a name alone: it reads both known names, and it lists `sources.list.d` and `trusted.gpg.d` before and after `add-apt-repository`. A new file is the PPA's, and so removable on failure, only when that is proved: a known name, a sources file whose content names the PPA, or a key holding exactly the pin. Any other new file (a neighbour process's vendor source or key) is named, left alone and never deleted. It does not fail a PPA whose own key passed; but when the route fails and a new key remains that cannot be judged, the upgrade stops (no source build, no root apt install) and names it, because apt trusts that key for every repository. The "removed" sentence lists the files that were removed and nothing else.
 
-3. **Check the key fingerprint against the pin `F911AB184317630C59970973E363C90F8F1B6217`** (Launchpad's `signing_key_fingerprint` for the PPA), in the form this release wrote.
-   Ubuntu 24.04 writes `git-core-ubuntu-ppa-noble.sources` with the key embedded in the `Signed-By:` field; Ubuntu 22.04 (software-properties 0.99.22) writes
-   `git-core-ubuntu-ppa-jammy.list` and puts the key in `/etc/apt/trusted.gpg.d/git-core-ubuntu-ppa.gpg` (read from `softwareproperties/shortcuthandler.py`; the container run for
-   22.04 is what proves it for real). Both forms are read by `gpg --show-keys --with-colons` in a scratch `GNUPGHOME`; `trusted.gpg.d/git-core-ubuntu-ppa.gpg` is read whenever it exists, also next to a `.sources` file. Apt trusts every key in it for every repository, so a key file that holds the pin plus any other key, is over 1 MiB or is
+3. **Check the key fingerprint against the pin `F911AB184317630C59970973E363C90F8F1B6217`** (Launchpad's `signing_key_fingerprint` for the PPA), in the form this release wrote
+   (the table above). Both forms are read by `gpg --show-keys --with-colons` in a scratch `GNUPGHOME`; `trusted.gpg.d/git-core-ubuntu-ppa.gpg` is read whenever it exists, also next to a `.sources` file. Apt trusts every key in it for every repository, so a key file that holds the pin plus any other key, is over 1 MiB or is
    missing for a `.list` file is not the pin; a gpg that exits non-zero is a failure, whatever it printed.
 4. `apt-get update`.
 5. **The PPA candidate must be 2.54 or newer** (a PPA can exist and still lag, as 20.04's does); below the floor counts as a failure.
@@ -240,18 +225,12 @@ paths of `env`, `apt-get` and `add-apt-repository` found only in the fixed syste
 
 **The source route on Debian and as the Ubuntu fallback** is the shared one of [the RPM section](#rhel-rocky-and-fedora-rpm) (verified downloads first, build as your user under `env -i`, `MANIFEST`,
 copy into `/usr/local`). Its dependencies come from `apt-get update` followed by `apt-get install -y --no-install-recommends build-essential libcurl4-openssl-dev libssl-dev libexpat1-dev zlib1g-dev perl libpcre2-dev xz-utils tar`
-and the flags are `NO_RUST=1 NO_TCLTK=1 NO_GETTEXT=1 USE_LIBPCRE2=1` (the same as RPM; the container build of Debian 13 with `libpcre2-dev` was not run by the author). The source route leaves the
+and the flags are `NO_RUST=1 NO_TCLTK=1 NO_GETTEXT=1 USE_LIBPCRE2=1` (the same as RPM). The source route leaves the
 distribution's `/usr/bin/git` in place, so `install` still warns about it; `--take-over-system-git` is refused on these classes.
 
 The container runs: `tests/platform/ubuntu.sh --phase upgrade` (24.04, `.sources` form), `tests/platform/ubuntu.sh --os ubuntu-22.04 --phase upgrade` (22.04, `.list` form) and
 `tests/platform/ubuntu.sh --os debian-13 --phase upgrade` (source route) start from the stock git, run `install --upgrade-git` as a non-root user with real apt, the real PPA and real downloads,
-check the file form of the PPA, a blocked fake key, a rerun and uninstall.
-
-Ran on 2026-11-06 (arm64 Mac, podman). `mac-linux.sh` takes `ubuntu|rocky` only, has no `--os` and always starts the 24.04 image:
-- `ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852`, via `mac-linux.sh ubuntu --phase upgrade`: E2E 27 passed, 0 failed, PPA route (2.43.0 to 2.56.0 from the PPA package).
-- `debian:13@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6` (the `ubuntu.sh` pin), via the same podman command `mac-linux.sh` builds with that image and `ubuntu-container.sh --expect-os debian:13 --skip-isolation <reason> --phase upgrade`: E2E 21 passed, 0 failed, source route (2.47.3 to `/usr/local` 2.56.0).
-
-**In that run, not run:** the Ubuntu 22.04 container (`--os` cannot be forwarded through `mac-linux.sh`) and any x86_64 container; both ran in CI on hosted x86_64 runners ([CI record](platform-testing.md#results)). Earlier real-apt chroot runs (22.04, 24.04, Debian 13, 20.04) covered the file forms.
+check the file form of the PPA, a blocked fake key, a rerun and uninstall ([results](platform-testing.md#results)).
 
 ### By hand
 
@@ -263,8 +242,7 @@ sudo add-apt-repository ppa:git-core/ppa && sudo apt install git     # add-apt-r
 git --version                                     # must say 2.54 or newer, first on PATH
 ```
 
-The PPA (`ppa:git-core/ppa`) carried git 2.56.0 (`1:2.56.0-0ppa1~ubuntu24.04.2`) when this was tested. Debian has no PPA, and a PPA
-may lag behind: then build git from source. The commands are chained with `&&`, so nothing is unpacked or built
+Debian has no PPA, and a PPA may lag behind: then build git from source. The commands are chained with `&&`, so nothing is unpacked or built
 unless the download succeeded and its SHA-256 matches:
 
 ```bash
@@ -301,8 +279,7 @@ bin/git-secret-guard install        # lists what is missing, installs it with br
   manual steps`, because that installer refused one: [Homebrew on an Intel Mac](#homebrew-on-an-intel-mac)), then
   checks four prerequisites and lists the missing ones in the prerequisite report: `bash` (bash 4.4 or newer; macOS ships 3.2),
   `coreutils` (GNU `timeout`, `realpath -m`, `mv -T`, `install -T` ... in `$(brew --prefix)/opt/coreutils/libexec/gnubin`), `util-linux`
-  (`setsid`; keg-only, so it lives in `$(brew --prefix)/opt/util-linux/bin`) and `jq` only when none is on `PATH` (macOS 15 and later ship
-  `/usr/bin/jq`).
+  (`setsid`; keg-only, so it lives in `$(brew --prefix)/opt/util-linux/bin`) and `jq` only when none is on `PATH`.
 - **The machine-wide install.** `install --system` (as root, for Homebrew Git) also needs the `findutils` formula and never runs `brew`
   itself: [system-install-macos.md#requirements](system-install-macos.md#requirements).
 - **When `brew install` runs.** Started by the system bash 3.2 and with no Homebrew bash 4.4 or newer present, `install` first runs
@@ -339,8 +316,8 @@ bin/git-secret-guard install        # lists what is missing, installs it with br
   it names what changed (`the only change made was the Homebrew install of bash in this run`). A failing `brew install` ends the run with brew's
   own message and says Homebrew may have installed part of the list before failing (see `brew list`).
 - **The scanners are never installed with brew.** trufflehog and betterleaks come from the SHA-256-pinned darwin rows of `tools.lock`
-  through the same download, verify, extract and `--version` path as on Linux, into `~/.local/bin`. Brew only has the latest release
-  (trufflehog 3.99.7 against the pin 3.99.2 when this was written), and the documented behaviours are verified per pinned version.
+  through the same download, verify, extract and `--version` path as on Linux, into `~/.local/bin`. Brew only has the latest release,
+  and the documented behaviours are verified per pinned version.
 - **Absolute paths, no `PATH` order.** The settings file records `BASH_BIN` (the Homebrew bash), `GNUBIN_DIR` (the GNU coreutils
   directory), `TIMEOUT_BIN` (`gnubin/timeout`), `SETSID_BIN` and `JQ_BIN`. The hook puts `GNUBIN_DIR` first on its own `PATH`
   (a non-empty value must be an absolute, existing directory or the hook blocks; an empty one adds nothing) and the CLI does the same (it checks only
@@ -364,32 +341,9 @@ bin/git-secret-guard install        # lists what is missing, installs it with br
   platform (install records a bash everywhere, an install from before that has none and is a PROBLEM that says to run install); the
   `launchctl:` line exists on macOS only, whatever the settings hold elsewhere; `GNUBIN_DIR:` is checked on every platform whenever the key is
   set, because the hook blocks on it on every platform (unset prints nothing).
-- **What a commit does with a broken `BASH_BIN`.** Observed with git 2.56 through the fake-uname harness (`tests/platform/test_macos.sh`), **not on a
-  real Mac**; the wording below was written for the older command `'<BASH_BIN>' '<share>/hooks/secret-scan'` and is kept where the new command
-  does not change it. The hook command is now `[ -f '<BASH_BIN>' ] && [ -x '<BASH_BIN>' ] || { <message>; exit 1; }; exec '<BASH_BIN>' '<hook>'`,
-  and git runs it through `sh`. In each case `status` exits 1.
-  - `BASH_BIN` missing, a file without the executable bit, or a directory: the command's own check prints
-    `git-secret-guard: cannot start the bash the install recorded (<BASH_BIN>); nothing was scanned; run git-secret-guard install` and the commit
-    fails (exit 1, no commit made); sh's `No such file or directory` is never reached. A program that is no bash and
-    exits 3 also fails the commit, with no message. A program that is no bash and exits 0 starts nothing: git counts the hook as passed and the
-    commit **lands unscanned**, with no message; `status` and `doctor` are what flag it
-    (`test_a_commit_with_a_recorded_bash_that_cannot_run_fails_and_one_that_is_no_bash_passes_unscanned`).
-  - `BASH_BIN` relative: `hook_command_text` refuses it (`the recorded bash must be an absolute path`), so no command is ever written with it;
-    install and doctor fail and `status` reports the hook config as a PROBLEM. The command already in git config is left as it was.
-    `BASH_BIN` unset (the hook command is then the bare hook path): the hook still starts, under the bash `PATH` or the shebang finds,
-    and ran on to the scanners here because that bash is 5.x. Under a bash 3.2 first on `PATH` the hook's version check blocks every commit (read
-    in `hooks/secret-scan`, not run: no bash 3.2 was available)
-    (`test_status_on_macos_exits_1_when_the_recorded_bash_is_not_an_executable_bash_4_4`).
-  - A relative `GNUBIN_DIR` is the hook's own block, `GNUBIN_DIR in the settings file is not an absolute directory (...); nothing was scanned`
-    (`test_status_on_macos_exits_1_when_gnubin_dir_is_not_an_absolute_directory`).
-- **GNU flags and their answers.** `realpath -m`, `mktemp --suffix`, `mv -T`/`-n`, `install -T`, `chmod 700 -- DIR` and `sort -z` run from
-  the GNU directory. `find -printf` (backup bounds) stays where `find` has it (Linux) and is `find -print0 | xargs stat` elsewhere (GNU or BSD `stat` format chosen by a probe);
-  `find -ls` was tried and dropped, because an owner or group name with a space moves its size column;
-  `find -readable`/`-executable` (doctor's unreadable directories) became `[ -r ]` and `[ -x ]` on the directories `find` lists; BSD `wc`
-  pads its count with spaces, so the report line strips them. `cp -a`, `tar --no-same-owner`, `sed 's/\x1b...//'` and `find -quit` behave
-  as on Linux with the BSD tools.
-- **awk.** macOS `/usr/bin/awk` (one-true-awk 20200816) gives the expected results for `lib/scan/extract.awk`, every malformed diff and the
-  inline programs: `tests/scan/test_awk_portability.sh` runs them under it (named `bwk`) next to the gawk and mawk cases.
+- **A broken `BASH_BIN`.** When the recorded bash is missing or cannot run, every commit is blocked with `cannot start the bash the install
+  recorded (<BASH_BIN>); nothing was scanned; run git-secret-guard install`, and `status` exits 1: run `install` again. A recorded program that
+  is no bash and exits 0 lets commits pass unscanned; `status` and `doctor` flag it ([maintainer notes](#maintainer-notes)).
 - **The CLI folder on `PATH`.** macOS does not put `~/.local/bin` on `PATH`. When it is not there, `install` appends one marked block to the startup file of the account's
   login shell, `~/.zprofile` for zsh or `~/.bash_profile` for bash: `# begin git-secret-guard PATH`, `export PATH="$HOME/.local/bin:$PATH"`, `# end git-secret-guard PATH`.
   The login shell comes from `dscl . -read /Users/<name> UserShell`, not from `$SHELL`, which names the shell that started the process. Left alone, with the reason and the line
@@ -397,15 +351,7 @@ bin/git-secret-guard install        # lists what is missing, installs it with br
   shell other than zsh or bash; a `dscl` that fails. What the file held stays byte for byte; one without a final newline gets a newline before the block, which `uninstall` takes
   back. `uninstall` cuts exactly the block it wrote, only from the file the state names, and removes a file install created once nothing else is in it. A new login shell reads
   the file, one that was open does not. `install --dont-change-path` and the unattended install of auto-update never write it.
-- **Running the suite on a Mac.** `tests/run.sh` puts the Homebrew bash and the GNU directory first on `PATH` itself. The real-scanner
-  suites use the pinned binaries: `tests/fetch-test-tools.sh` downloads them (SHA-256 checked against `tools.lock`) into
-  `~/.cache/git-secret-guard-test-tools`, never into `~/.local/bin`. The brew steps are tested with a recording `brew` stand-in and a
-  fake prefix (never a real `brew install`); the Linux-behaviour lifecycle suites run on a Mac under a fake Linux `uname`. Explained
-  skips: the podman suite (`test_platform.sh`: Linux only), systemd tests (no `systemctl`), `hook.<event>.enabled` (Apple Git has no
-  such key), the gawk and mawk cases when those awks are not installed. The `hook.pre-commit.enabled` halves of `test_status` and
-  `test_doctor` run only when `git_enabled_sections` (`tests/support/lib.sh`) finds that the git under test lists the hook as `event-disabled`
-  (a probe of behaviour, not of the version); the `hook.git-secret-guard.enabled` halves always run. A Mac whose only git is Apple Git
-  2.54.0 passes both files this way. `test_status_shows_the_installation` strips the ` (Apple Git-N)` suffix, as `install_git_version` does.
+- **Running the suite on a Mac:** [platform-testing.md](platform-testing.md#the-test-suite-on-a-mac).
 
 ### Homebrew on an Intel Mac
 
@@ -439,19 +385,17 @@ give it to your user (`sudo chown -R <user>:admin /usr/local/<name>`); `/usr/loc
 
 **Step 4, PATH.** A non-login shell (an `ssh host command`, a GUI client, `env -i`) has `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, so `brew` is not
 found and `install` refuses with "Homebrew (brew) was not found on PATH". A login zsh has `/usr/local/bin` first. In a non-login shell run
-`eval "$(/usr/local/bin/brew shellenv)"` first. `install` never edits a shell profile.
+`eval "$(/usr/local/bin/brew shellenv)"` first. `install` does not add Homebrew to `PATH`.
 
 **Source builds.** Homebrew calls macOS 12 on Intel "a Tier 3 configuration": there are no bottles and every formula builds from source (use
-`HOMEBREW_NO_ANALYTICS=1`). Times on that Mac (12 GB, x86_64), each with its dependencies: bash about 58 minutes
-(`gettext`, `cmake` and `libunistring` take most of it), coreutils about 26, util-linux about 2, jq about 1, git about 1 (3 with its
-dependencies, through `install --upgrade-git`); the five together took about an hour and a half. `install` prints a notice before its
+`HOMEBREW_NO_ANALYTICS=1`). On the tested Mac bash, coreutils, util-linux, jq and git together took about an hour and a half, bash alone about
+an hour. `install` prints a notice before its
 three kinds of `brew install` (see above) and does not time them out; Ctrl-C stops the build (exit 130) and Homebrew may have installed part of
 it (see `brew list`).
 
 **The tested setup.** macOS 12.7.6 (21H1320), x86_64; Homebrew 7.0.14 at `/usr/local` (the clone above); formulae bash 5.3.20, coreutils 9.12,
 util-linux 2.42.4, jq 1.8.2, git 2.56.1; Apple Git 2.37.1 as `/usr/bin/git`; scanners trufflehog 3.99.2 and betterleaks 1.9.0 (the
-`darwin_amd64` and `darwin_x64` rows of `tools.lock`). When this setup was recorded, every GUI and SmartGit commit was blocked because macOS 12 has no `realpath` (`hooks/secret-scan` called it) and SmartGit's launch `PATH` lacked `/usr/local/bin`; commits from a terminal worked. Both are fixed since (see the table above). Run the suite there as [CONTRIBUTING.md](../CONTRIBUTING.md#running-the-tests) says.
-Suite when this setup was recorded (before the fix for the missing `realpath`): `SUMMARY: 1454 passed, 35 failed, 430 skipped (total 1919)`; all 35 failures are the missing `realpath` (`test_smartgit` 27, `test_macos` 6, `test_hook` 1, `test_ui_restore` 1).
+`darwin_amd64` and `darwin_x64` rows of `tools.lock`). Run the suite there as [CONTRIBUTING.md](../CONTRIBUTING.md#running-the-tests) says.
 
 ## Windows (Git for Windows)
 
@@ -490,7 +434,7 @@ that run a git 2.54 or newer, because the hook lives in the global git config.
   auto-update never changes the `Path`.
 - **jq is handled by `install`.** With no `jq` on `PATH`, `install` downloads the pinned `jq.exe` from the jqlang release,
   checks its SHA-256 against `tools.lock`, and places it in `~/.local/bin` beside the scanners. No package manager is
-  needed (the Windows Server 2019 test host has no winget). It follows the scanner rules: all downloads are verified before anything
+  needed. It follows the scanner rules: all downloads are verified before anything
   changes, a rerun keeps it, a pin bump replaces it, and `uninstall --remove-tools` removes it. A `jq` you already have on
   `PATH` is used as it is and never recorded as ours. The one exception is the file `uninstall` left behind: a regular file (not a link) at
   `~/.local/bin/jq.exe` whose SHA-256 equals the `tools.lock` pin is taken as install's own on the next `install`, when it is the `jq`
@@ -508,8 +452,7 @@ that run a git 2.54 or newer, because the hook lives in the global git config.
 - **File names.** The scanners and jq keep their `.exe` names. `~/.local/bin/git-secret-guard` is a small wrapper script,
   not a symlink, and `git-secret-guard.cmd` next to it serves PowerShell and cmd. `uninstall` removes both. `JQ_BIN` names a wrapper in the share dir adding `-b`,
   because a native `jq.exe` otherwise writes CRLF. The wrapper's shebang is the recorded `BASH_BIN` (POSIX form, e.g. `#!/usr/bin/bash.exe`), never
-  `env bash`: the hook runs jq many times a commit, and `env` would start the first bash on `PATH` (#31; the first windows-suite run of
-  `test_recorded_bash.sh` showed it). A shebang holds no whitespace and only a short path, so `install` refuses on Windows a running bash whose path has
+  `env bash`: the hook runs jq many times a commit, and `env` would start the first bash on `PATH` (#31). A shebang holds no whitespace and only a short path, so `install` refuses on Windows a running bash whose path has
   whitespace or is longer than 100 characters (`a shebang cannot hold it`), before any change. Every install rewrites the wrapper
   (`install_prepare_share`, both the in-place and the new-tree write), so an install from before this change is fixed by the next install, the one an
   auto-update runs. Pinned by `tests/install/test_jq_wrapper.sh`, which runs on Linux.
@@ -518,19 +461,14 @@ that run a git 2.54 or newer, because the hook lives in the global git config.
   interval knob of the tests is ignored there. That limit is accepted, not a bug: on a machine nobody logs on to, run `git-secret-guard update`
   by hand. Details: [Auto-update on Windows](auto-update.md#auto-update-on-windows).
 - **Line endings.** A checkout keeps LF whatever `core.autocrlf` says (`.gitattributes`), so the bash files run as they
-  are. The warning `LF will be replaced by CRLF` in your own repositories comes from Git for Windows' default config and
+  are; only the `.cmd` files get CRLF. The warning `LF will be replaced by CRLF` in your own repositories comes from Git for Windows' default config and
   has nothing to do with the scan.
 - **UTF-16.** Windows PowerShell 5.1 can write UTF-16 with `>` and `Out-File`. Git treats such a file as binary, so it is
   [not scanned](scan.md#limits). Use `Set-Content -Encoding utf8`, or PowerShell 7.
 - **Stopping a scan.** There are no process groups: on an interrupt or a timeout the hook finds every process below each
   scanner and stops them with `taskkill /T /F`, without a grace period, then removes its work dir. An interrupt while a scanner
   is still starting can rarely leave that dir: [rarities.md](rarities.md#windows-an-interrupted-scan-can-leave-its-work-dir).
-- **What was checked by hand.** On Windows Server 2019 with git 2.56.0.windows.4, from a machine with no jq: install from Git
-  Bash and from PowerShell, a rerun, `status`, `doctor` (including a worktree and a repository with the hook disabled),
-  `doctor --recheck`, the coverage reminder, `--replace-hooks-path` and the restore on uninstall, `uninstall --remove-tools`
-  from Git Bash and from PowerShell, a foreign scanner moved aside and restored, and a `jq` of the user's left alone. In
-  commits: a clean one passes and a leak is blocked from Git Bash and PowerShell, findings from both scanners,
-  `.secret-scan-ignore`, `--no-verify` and a broken probe repository blocking with `nothing was scanned` from Git Bash.
+- **Tested:** [the suite on Windows](platform-testing.md#the-test-suite-on-windows) and [the runs by hand](platform-testing.md#windows-upgrade-runs).
 
 ### Upgrading Git for Windows
 
@@ -542,10 +480,10 @@ When the git on `PATH` is older than 2.54, `install` offers to upgrade Git for W
 bin\git-secret-guard.cmd install --upgrade-git
 ```
 
-- **Route.** winget when it is on `PATH`, otherwise the pinned installer. The Windows Server 2019 test host has no winget, so it took the installer route. The installer is `Git-2.56.0.4-64-bit.exe` of the
+- **Route.** winget when it is on `PATH`, otherwise the pinned installer. The installer is `Git-2.56.0.4-64-bit.exe` of the
   release `v2.56.0.windows.4` of git-for-windows/git, pinned in `tools.lock` (row `git-for-windows`, not a scanner) with its SHA-256. `install` downloads it over HTTPS, checks the
-  digest and removes a file that differs. The winget route was run for real on a windows-2025 runner (see [CI on real platforms](platform-testing.md#ci-on-real-platforms)): it ran with `--scope machine`, winget checked the installer hash itself and git was upgraded (whether the scope was kept was not asserted by that scenario); the Windows Server 2019 host has none. The runner passes
-  `--scope machine` or `--scope user` as planned and the plan says the rest is not tested.
+  digest and removes a file that differs. On the winget route winget checks the installer hash itself; the runner passes
+  `--scope machine` or `--scope user` as planned and the plan says the rest is not tested. Both routes ran for real: [records](platform-testing.md#windows-upgrade-runs).
 - **Why the hand-off.** The upgrade replaces the `bash.exe` that `install` runs in, so bash only decides, plans, downloads and verifies. `lib/gitup/gitup_windows.sh` writes a hand-off file
   (`route`, `scope`, `version`, installer path; no digest) into a directory below the profile (NTFS ignores chmod, so the profile ACL is what keeps it private; a state directory outside the profile has no such protection) and returns the module status "finish outside this process": `install` stops with exit 3.
   `bin/gsg-gitup.ps1` then runs the upgrade from Windows PowerShell, outside bash:
@@ -564,11 +502,10 @@ bin\git-secret-guard.cmd install --upgrade-git
   and stays open until the installer has ended: a test holds the runner between the checks and the start and fails to write, delete or rename the file, its directory and the directory above it.
 - **What is not defended.** Code running as the same user. It can edit `bin/gsg-gitup.ps1`, `tools.lock` or the hand-off, and so is not stopped by any of the above. The checks defend against
   a changed or substituted installer file and against a hand-off that vouches for itself, not against a compromised account.
-- **What the signature status means here.** `Valid` does not prove that the signing certificate is unrevoked: Windows checks revocation from its cache only in this call (probed with a CAPI2 trace:
-  cache-only retrieval, revocation result "offline", status still `Valid`). It also rests on the timestamp countersignature, because the signing certificate of 2.56.0.4 expired on 2026-10-27.
-  The chain ends in a Microsoft root of 2020; a stale host without it may report `UnknownError`, and the runner then refuses with Windows' own message and tells the user to install Git for Windows by hand
-  (a rerun cannot help). That case was not reproduced. A test checks the real asset against the production pins without starting it (`test_real_the_pinned_installer_...`; it skips with a reason when
-  the pinned file named by the lock row is not in the tools cache; `tests/run.sh` fetches it on Windows when it is missing, and a fetch that fails prints a warning and the test skips, except that with `CI` set the test fails instead of skipping). It can never start the installer: it checks before running that the runner has no start path besides the two `Start-Process` calls, and the wrapper fails closed for any mode but the listed ones.
+- **What the signature status means here.** `Valid` does not prove that the signing certificate is unrevoked: Windows checks revocation from its cache only in this call (shown by a CAPI2 trace,
+  [record](platform-testing.md#windows-upgrade-runs)). It also rests on the timestamp countersignature, because the signing certificate of 2.56.0.4 expired on 2026-10-27.
+  A host whose chain does not reach a trusted root may report `UnknownError`, and the runner then refuses with Windows' own message and tells the user to install Git for Windows by hand
+  (a rerun cannot help); not reproduced. The test of the real asset against the production pins never starts the installer: it checks before running that the runner has no start path besides the two `Start-Process` calls, and the wrapper fails closed for any mode but the listed ones.
 - **The hand-off is used once.** The runner deletes it before it starts anything, and deletes the installer after a successful run, so an old hand-off cannot downgrade git later.
   `uninstall` removes both leftovers from both places.
 - **Scope is kept, never switched.** The plan reads the Inno Setup record `HKLM` or `HKCU` `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Git_is1` whose `Inno Setup: App Path` contains
@@ -578,40 +515,32 @@ bin\git-secret-guard.cmd install --upgrade-git
   exit 15 and is not called a decline. **The real dialog was never declined by a person.** A per-user install is never started from an elevated prompt (exit 14, nothing ran), because the
   setup might then install machine-wide; that behaviour of the setup was not tested either.
 - **Flags.** `/VERYSILENT /NORESTART /NOCANCEL /SP-`. No `/DIR`, `/LOADINF` or component flag is passed.
-- **What a real run proved (Windows Server 2019, no winget, machine-wide install, elevated prompt, nothing else holding Git open).** From Git for Windows 2.53.0.3 to the pinned 2.56.0.4 with
-  `bin\git-secret-guard.cmd install --upgrade-git`: the setup record `Git_is1` differed afterwards only in `InstallDate` (install directory, selected and deselected components, every
-  `Inno Setup CodeFile:` option, setup type and icon group were kept), `etc/gitconfig` was byte-identical, the file set was identical except `unins000.dat`, and `usr\bin\bash.exe` was replaced
-  cleanly (no pending file renames naming Git, although 72 unrelated ones existed before the run; no `.tmp`/`.old` leftovers). The runner's `-Wait` followed the installer and its helper processes; the rerun of install started after the installer tree was gone.
-  Commits were scanned afterwards (a clean one passed, a fake key was blocked). Nothing was passed for the directory or the options.
-- **Still unproven:** a real UAC decline by a person, a typed yes at a real prompt (the real runs used the flag; a pseudo console on the hosted runner returned no text), and a Windows client. Files in use, a killed installer, a refusal for a wrong signer pin (the signature itself was valid; an invalid signature was not produced), a refusal in the rerun and the winget route were run on a hosted runner.
-- **A downgrade is never allowed.** In that run the 2.53 installer, started under `/VERYSILENT` without `/ALLOWDOWNGRADE=1`, stopped on a Yes/No "really downgrade?" message box and waited until it was
-  killed. So a stale hand-off run after git has moved past the pin could hang under the runner's unbounded `-Wait` (a hypothesis: the stale case itself was not run). The runner therefore reads the installed
+- **An upgrade keeps the setup.** A real run kept the install directory, the components, the options and `etc/gitconfig`, and no file was
+  passed for the directory or the options ([record](platform-testing.md#windows-upgrade-runs), with what is still unproven).
+- **A downgrade is never allowed.** A Git for Windows installer started under `/VERYSILENT` without `/ALLOWDOWNGRADE=1` stops on a Yes/No "really downgrade?" message box and waits
+  ([record](platform-testing.md#windows-upgrade-runs)), so a stale hand-off run after git has moved past the pin could hang under the runner's unbounded `-Wait`. The runner therefore reads the installed
   version (`Git_is1` `DisplayVersion`, `HKLM` for machine-wide and `HKCU` for per-user) after its checks and, when it is not older than the pin, deletes the stale hand-off and installer and exits 17 with
   "nothing is needed". It never passes `/ALLOWDOWNGRADE`. The wait itself is not bounded: `Start-Process -Wait` also waits for helper processes, and a bound that is simple and safe was not found. A killed
   runner or installer leaves whatever the installer had done by then. Check `git --version`. If `git-secret-guard` still starts, run `git-secret-guard install --upgrade-git` again. If it says Git for Windows
   "looks half installed" (exit 127: the stopped installer removed `usr\bin\bash.exe`), run the installer file the first run kept, `%LocalAppData%\git-secret-guard\git-upgrade\Git-<version>-64-bit.exe`, by hand
-  with `/VERYSILENT /NORESTART /NOCANCEL /SP-` (measured: that repaired the machine and `install --upgrade-git` then completed); the exit 12 text and the `.cmd` message say the same. Programs of other users are
+  with `/VERYSILENT /NORESTART /NOCANCEL /SP-` (that repairs it; then run `install --upgrade-git` again); the exit 12 text and the `.cmd` message say the same. Programs of other users are
   not seen without elevation (`Get-Process` gives no path for them), so with one of them running from the install directory the silent installer can still wait.
 - **Where the hand-off is.** From `git-secret-guard.cmd` it is in `%LocalAppData%\git-secret-guard\git-upgrade`; started from Git Bash it is in the state directory, `~/.local/state/git-secret-guard/git-upgrade`.
   Files are removed after a run, the empty directories stay until `uninstall`.
 - **After the upgrade** open a new terminal when `PATH` changed. The IDE and GUI client warning stays: this changes the Git for Windows that `PATH` finds, not a git an IDE bundles.
 - **Exit codes of the runner:** 0 done; 10 installer refused (digest, signature, signer, junction or missing) and nothing ran; 11 elevation declined, nothing changed; 12 installer or winget
   returned non-zero (check `git --version`, run again); 13 invalid, unknown or already used hand-off, or a missing or unusable `tools.lock`; 14 per-user install from an elevated prompt (nothing ran); 15 the installer could not be
-  started for another reason; 16 unexpected error; 17 the installed Git for Windows is not older than the pin (stale hand-off, nothing ran); 18 its version string is not a plain a.b.c[.d] version (for example `garbage`, `2.57.0-rc1`), so it cannot be compared, nothing ran and the user is pointed to a manual install (an empty or missing record goes on); 19 programs of the install directory (a Git Bash, an editor terminal) are running: nothing ran, the hand-off is kept and the message names them (measured: with one running, the silent installer gave no output for 15 minutes until the harness killed it); 1 PowerShell itself refused to run the script (for example a group policy that blocks `-ExecutionPolicy Bypass`).
-- **What the tests run on the Windows host:** `tests/gitup/test_gitup_windows.sh` (its safety nets, the path guards, the never-start guards and the certificate hygiene, are tested in `tests/project/test_windows_harness_safety.sh`) drives the module with registry, `whoami` and `winget` stand-ins (the sandbox stands for System32 through
-  `GSG_GITUP_ROOT`), the runner with Windows PowerShell and a compiled stand-in installer carrying a throw-away signature, `git-secret-guard.cmd` (checkout and installed copy) with real
-  `cmd.exe`, and the real `bin/git-secret-guard install --upgrade-git` with a fake old git. The module logic also runs on Linux through a faked `uname`; the runner and `.cmd` tests skip there.
-  The runner reads no variable for its checks: tests run a sandbox copy of it with its own `tools.lock` (and its signer line), changed in one line for the untrusted test signature and for the elevation check,
-  and wrap `Start-Process` to record, hold, fail or skip the start. The self-signed test signer is built once into the tools cache and its key and store copies are deleted. No test starts
-  a real Git for Windows installer or winget.
+  started for another reason; 16 unexpected error; 17 the installed Git for Windows is not older than the pin (stale hand-off, nothing ran); 18 its version string is not a plain a.b.c[.d] version (for example `garbage`, `2.57.0-rc1`), so it cannot be compared, nothing ran and the user is pointed to a manual install (an empty or missing record goes on); 19 programs of the install directory (a Git Bash, an editor terminal) are running, which would make the silent installer hang: nothing ran, the hand-off is kept and the message names them; 1 PowerShell itself refused to run the script (for example a group policy that blocks `-ExecutionPolicy Bypass`).
+- **The tests:** [the Git for Windows upgrade tests](platform-testing.md#the-test-suite-on-windows); no test starts a real Git for Windows installer or winget.
 
 ## WSL (Windows Subsystem for Linux)
 
 > **WSL 1 warning.** On a Windows Server 2019 machine (build 17763, `lxcore.sys` 10.0.17763.2268) WSL 1 blue-screened the host twice, both
-> times in its own driver (bugcheck `0x3B`, `LXCORE.SYS+0xa223c`, stack through `Wof.sys` and `FLTMGR.SYS`). The first came under heavy load, the second about two
-> minutes after a plain `wsl.exe -d Ubuntu -- git --version` with no tests running. The first crash came in the same minute that a script renaming the directory of a running script was written (it may or may not have run); the rename probe of the workflow is that same kind of operation, so it runs last. **The cause is not established.** It is not known that git-secret-guard caused
-> it, and not known that it did not. Do not run installs or the test suite in WSL 1 on a machine that must not crash; the real WSL checks run on a disposable
-> GitHub runner (see [WSL test runs](platform-testing.md#wsl-test-runs)), never on such a machine. Nothing of this was seen with WSL 2 on a current Windows.
+> times in its own driver (bugcheck `0x3B`, `LXCORE.SYS+0xa223c`): once under heavy load, once about two minutes after a plain
+> `wsl.exe -d Ubuntu -- git --version`. The first came in the same minute that a script renaming the directory of a running script was
+> written. **The cause is not established**, nor whether git-secret-guard played a part. Do not run installs or the test suite in WSL 1 on a
+> machine that must not crash; the real WSL checks run on a disposable GitHub runner ([WSL test runs](platform-testing.md#wsl-test-runs)).
+> Nothing of this was seen with WSL 2 on a current Windows.
 
 WSL support is implemented for Ubuntu, Debian and RPM-family distributions. Hosted run coverage and the known limits are in [WSL test runs](platform-testing.md#wsl-test-runs).
 WSL runs a real Linux distribution, so `install` takes the Linux path and the distribution's own git route: Ubuntu and Debian follow
@@ -637,39 +566,20 @@ results: [platform-testing.md](platform-testing.md).
 
 ## GitHub Desktop on Linux
 
-Behaviour and commands: [install.md](install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git); a plain `install` links Desktop by itself, `--dont-link-desktop-git` turns that off for one run. This section holds what was measured and what was not.
-
-**Measured on Fedora 45 (2026-11-13), read only on the installed Desktop (`github-desktop` 3.4.13.linux1, the shiftkey fork), with its real `bin/git` 2.45.3 run in scratch repositories and a scratch `HOME`:**
-
-- `renderer.js` runs `process.env.LOCAL_GIT_DIRECTORY = path.resolve(__dirname, "git"), delete process.env.GIT_EXEC_PATH` at the top level of the renderer entry module, before any git call; dugite's `exec` and `spawn` exist only in `renderer.js` (`main.js` has none). A `LOCAL_GIT_DIRECTORY` set by a launcher or by `environment.d` is therefore overwritten before git runs, and a replacement git directory cannot be used. This is why the first design (a git directory under the share dir) was dropped.
-- `core.hooksPath` through `GIT_CONFIG_PARAMETERS` (`'core.hooksPath=<dir>'`) is honoured by the bundled git: our `pre-commit` ran with no argument and `commit-msg` with the message file; the scope is `command`, it beats a repository's own `core.hooksPath=.husky` (scope `local`), and `git config --show-scope -z --get-all core.hooksPath` lists both. The wrapper finds the repository's hook with `git rev-parse --git-path hooks/<event>`, our entry removed from `GIT_CONFIG_PARAMETERS` for that call ([install.md](install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git)).
-- `GIT_CONFIG_PARAMETERS` survives both branches of Desktop's network code in `renderer.js`. The default branch sets `GIT_CONFIG_COUNT=2` with `credential.helper=` and `credential.helper=desktop` (git showed our path and the helper `desktop` both); the preview branch, taken only with `GITHUB_DESKTOP_PREVIEW_FEATURES=1`, appends `'credential.helper=' 'credential.helper=desktop'` to an existing `GIT_CONFIG_PARAMETERS`. The install check runs both, each with a fake token that must be blocked.
-- **Cost of the wrappers** (Desktop's real git 2.45.3 in a scratch home, one wrapper = one bash and one git call, two runs on a 12-core host, plain then wrapped, seconds): a fetch of 2000 tags 0.07 and 0.07, then 0.07 and 0.08 (no wrapper runs, `reference-transaction` is not wrapped); a rebase of 30 commits 0.03 and 0.03, then 0.44 and 0.53; 20 checkouts 0.08 and 0.08, then 0.23 and 0.28. That is about 7 to 10 ms per hook run. The first design (two bash starts, `git config` and `git rev-parse`, and a `reference-transaction` wrapper) measured, by review, 49.7 s for the same fetch (4000 runs), 6.2 s for the rebase and 1.9 s for 20 checkouts. The suite guards the design by counting, not by time (`test_a_checkout_through_the_wrappers_starts_one_bash_and_one_git_per_hook_run`: a counting `bash` and a counting git in the fixture show that each hook run of a checkout starts exactly one bash and one git call, and that the scan never runs). Time cannot guard it: wrapped checkouts take about 3.7 times the plain ones by construction, and an earlier ceiling of three times plain plus five seconds failed on macOS CI by 65 ms. The timings came from a measurement script (not shipped).
-- **Decision: no `reference-transaction` wrapper.** A repository's own `reference-transaction` hook does not run in Desktop under the link; the other 27 hooks are chained.
-- Our hook runs unchanged under git 2.45.3 started from the wrapper: its `git` resolves through the exec path to Desktop's own, `write-tree`, `diff-tree` and the message scan work, a fake token in a file and one only in the message are blocked with the usual text, a clean commit prints the pass line, and the repository's own hooks (a husky-style `core.hooksPath`, `.git/hooks/pre-commit`, `pre-push` with its arguments and standard input) ran with their exit status. Nothing in the hook needed git 2.54 or newer.
-- The `.desktop` entry survives GLib's own parser: the generated file was launched through `Gio.DesktopAppInfo` for directory names with spaces, quotes, `$`, backticks, backslashes and `%`, and git read each directory back exactly (`test_the_launcher_exec_survives_desktop_entry_parsing_and_git_parameter_parsing_for_awkward_paths`).
-- When `LOCAL_GIT_DIRECTORY` is set Desktop does not set `GIT_SSL_CAINFO`; the link does not set it either, so nothing changes about certificates.
-
-**Not measured:** a real Desktop GUI run (the suite and the install check use Desktop's git binary with Desktop's environment, not its Electron process); Desktop started other than from the menu entry; a Desktop that builds its environment differently from the 3.4.13 code read here; the Flatpak and Snap builds (out of scope); the cost on a slower disk or a repository with many more hook events than the three scenarios above (every index write runs `post-index-change`, which is why a rebase costs more than a fetch).
-
-**Owner's check in the real GUI, still to do** (record the result here):
-
-1. `git-secret-guard install`, then quit Desktop completely and start it from the applications menu.
-2. In a scratch repository add a file with a fake token and commit it in Desktop: the commit must be blocked and the message shown. A clean commit must pass.
-3. Sign in, fetch, push and an LFS action must still work (the credential helper and the LFS filter are Desktop's own).
-4. A repository with husky or other hooks must still run them.
-5. `git-secret-guard status` and `doctor` must show `GitHub Desktop: linked`.
-
-Result: not yet recorded.
+Behaviour and commands: [install.md](install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git); a plain `install` links Desktop by itself, `--dont-link-desktop-git` turns that off for one run.
+Desktop's renderer resets `LOCAL_GIT_DIRECTORY` before any git call, so the bundled git cannot be replaced; the link passes `core.hooksPath`
+through `GIT_CONFIG_PARAMETERS`, which its git 2.45.3 honours on both of Desktop's network branches. A repository's own `reference-transaction`
+hook does not run in Desktop under the link; the other 27 hooks are chained. What was measured (Desktop 3.4.13 on Fedora 45, the wrapper
+cost) and the owner's GUI check still to do: [platform-testing.md](platform-testing.md#github-desktops-bundled-git).
 
 ## Maintainer notes
 
 - **One `uname` answer per process (#35).** Every platform check (`gsg_is_windows`, its wrappers `proc_is_windows` and `tools_is_windows`, `wsl_is`,
   `brew_is_macos`, `brew_is_intel_mac`, the platform key of install, status and doctor, the SmartGit launch path) reads `GSG_UNAME_S` (`uname -s`) and
-  `GSG_UNAME_M` (`uname -m`), filled by `gsg_os_fill` and `gsg_arch_fill` in `lib/core/common.sh`. Before, each check forked `uname` (57 `uname -s` in one
-  install, 17 in one commit). Rules: (1) **never exported and never read from the environment**: `bin/git-secret-guard` and `hooks/secret-scan` `unset` both
+  `GSG_UNAME_M` (`uname -m`), filled by `gsg_os_fill` and `gsg_arch_fill` in `lib/core/common.sh`. Rules: (1) **never exported and never read from the environment**: `bin/git-secret-guard` and `hooks/secret-scan` `unset` both
   before anything is sourced, so a value a caller exports is ignored, and every new process (the bootstrap's `exec` of a newer bash, the hook worker, the two
-  scanner runners) asks `uname` itself; a commit therefore runs `uname -s` four times, once per hook process, and never `uname -m`. (2) **The fill must run
+  scanner runners) asks `uname` itself; a hook run therefore runs `uname -s` once per process (supervisor, worker, each scanner runner),
+  and never `uname -m`. (2) **The fill must run
   in the shell that needs the answer**: a fill inside `$(...)` dies with the subshell, so a function reached only through `$(...)` pays a `uname` per call
   until some earlier code in the main shell has filled it (the CLI does by its first check). `uname -m` is filled only by the code that needs it:
   install and status fill it in their main shell, and `doctor_check_tools` fills both before its scanner loop, because `doctor_pinned` runs inside `$(...)`
@@ -689,18 +599,13 @@ Result: not yet recorded.
   still wins, the load guards) and `tests/install/test_platform_once.sh` (install, commit and doctor counted through a `uname` on `PATH`, an inherited
   `GSG_UNAME_S` ignored by the CLI and the hook).
 
-- **The hook interpreter on Windows (#28, #31).** A git without its own `bash` (MinGit has only `sh`) used to run the script through its
-  `#!/usr/bin/env bash` shebang, which searches the Windows `PATH` and finds `C:\Windows\System32\bash.exe`, the WSL launcher. The hook command
-  now names the bash install recorded: `BASH_BIN` is the Git for Windows bash that ran install (`$BASH`, with `.exe` added where the file exists),
-  and `hook_command_text` writes it, and the hook path, through `cygpath -m` (`C:/.../usr/bin/bash.exe`), the form a native git passes to any `sh`
-  it can start. The command's own `[ -f ] && [ -x ]` check runs first, so a git whose `sh` cannot reach that file (a MinGit without the Git for
-  Windows tree) blocks with `cannot start the bash the install recorded (<bash>); nothing was scanned; run git-secret-guard install`, and
-  never reaches `System32\bash.exe`. The command is not the only script that starts a bash: the jq wrapper (see File names above) and doctor's git shim
-  name the recorded or running bash in their shebangs too, found by the first windows-suite run, which failed `test_recorded_bash.sh` until the
-  wrapper stopped using `env bash`. Both use the POSIX form of the bash (`shebang_path`: `cygpath -u`, `/usr/bin/bash.exe`): after the hook's `exec`
-  of the mixed path `$BASH` reads `C:/Program Files/Git/usr/bin/bash.exe`, and the space would stop a shebang (the first push of this change made
-  `doctor --recheck` exit 2 and broke the coverage reminder). `install_record_bash` converts the same way, so an install started through a mixed or
-  spaced path (the update task) records `/usr/bin/bash.exe`; `shebang_unusable` stays the last guard. `tests/install/test_recorded_bash.sh` puts a script named `bash` first on `PATH` and asserts it is never
+- **The hook interpreter on Windows (#28, #31).** A `#!/usr/bin/env bash` shebang run by a git without its own `bash` (MinGit has only `sh`)
+  finds `C:\Windows\System32\bash.exe`, the WSL launcher. So the hook command names the recorded `BASH_BIN` (the Git for Windows bash that ran
+  install, `.exe` added where the file exists), written with the hook path through `cygpath -m` (`C:/.../usr/bin/bash.exe`); its own
+  `[ -f ] && [ -x ]` check blocks a git whose `sh` cannot reach that file, never reaching `System32\bash.exe`. The jq wrapper and doctor's git
+  shim name the recorded or running bash in their shebangs too, in the POSIX form (`shebang_path`: `cygpath -u`, `/usr/bin/bash.exe`), because
+  the space of `C:/Program Files/...` would stop a shebang. `install_record_bash` converts the same way, so an install started through a
+  mixed or spaced path (the update task) records `/usr/bin/bash.exe`; `shebang_unusable` stays the last guard. `tests/install/test_recorded_bash.sh` puts a script named `bash` first on `PATH` and asserts it is never
   started; it never starts WSL (no `wsl.exe`, `wsl`, `ubuntu.exe`, no real `bash.exe` from `System32`) and runs in `windows-suite`. Not shown
   by any run here; `windows-suite` shows it for Git for Windows' own git only (no workflow uses MinGit). **Untested Hook gap:** a MinGit beside a
   full Git for Windows starting that tree's `bash.exe` with MinGit's own `sh` (different msys runtimes), and whether a script named `bash.exe`
@@ -712,7 +617,7 @@ Result: not yet recorded.
   `curl -I -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
   https://registry-1.docker.io/v2/library/ubuntu/manifests/24.04` and read `docker-content-digest`. It equals the DIGEST column of
   `podman images --digests` and one of the two `podman image inspect --format '{{.RepoDigests}}'` entries (the other is the platform manifest,
-  not the list). Then `podman pull` the new reference, change `IMAGE` and the digest in this file (`test_the_docs_state_the_platform_test_trust_decisions`
+  not the list). Then `podman pull` the new reference, change `IMAGE` and the digest in [platform-testing.md](platform-testing.md#testsplatformubuntush-the-repeatable-container-run) (`test_the_docs_state_the_platform_test_trust_decisions`
   asserts it). The Rocky image (`ROCKY_IMAGE` in `tests/platform/mac-linux.sh`, `test_the_mac_runner_uses_the_pinned_images`) is bumped the same way.
 - **Bumping the PPA key fingerprint.** On 24.04 `add-apt-repository` writes `/etc/apt/sources.list.d/git-core-ubuntu-ppa-noble.sources` with the
   key inlined in an indented `Signed-By:` block (blank armor lines as ` .`) and nothing under `trusted.gpg.d`; on 22.04 it writes `git-core-ubuntu-ppa-jammy.list` and
@@ -720,28 +625,30 @@ Result: not yet recorded.
   scratch `GNUPGHOME` and prints field 10 of the first `fpr` record after each `pub`. To bump `GITUP_APT_PPA_FPR` (same file), read the new fingerprint the same way inside a
   container and compare it with Launchpad's page for the PPA before changing the constant. `test_real_gpg_reads_the_fingerprint_of_both_ppa_file_forms` runs the real gpg on
   both forms; the other tests use a stand-in gpg that prints the real colon format for a `STUBKEY:` marker.
-- **Bumping the 22.04 and Debian images.** `IMAGE_2204` and `IMAGE_DEBIAN` in `tests/platform/ubuntu.sh` are bumped like `IMAGE` above (repository `library/ubuntu` with tag
-  `22.04`, `library/debian` with tag `13`; the method reproduced the pinned 24.04 digest on 2026-11-05). The mount and `/dev` baselines (`ISOLATION_MOUNT_RULES`,
-  `ISOLATION_ALLOWED_DEV`) were derived on the 24.04 image; check them on each new image before trusting a run, and add an image for each new LTS.
-- **shellcheck digests.** koalaman publishes no digests for the release tarballs; `SHELLCHECK_SHA256_X86_64` and `SHELLCHECK_SHA256_AARCH64` in
-  `tests/platform/ubuntu-container.sh` were computed once from the downloads.
-- **Deriving the mount table.** Podman's default masked and read-only paths are strings in its binary:
-  `strings "$(command -v podman)" | grep -oE '/(proc|sys)/[A-Za-z0-9_./-]+'` (the Go strings run together, so read them by name). Probing a
-  mask needs a path that exists: crun skips an absent masked path (no mount, rc 0), and `--tmpfs` on sysfs fails with `Permission denied`.
-  Use an existing directory, for example `--security-opt mask=/sys/devices/virtual/misc`; the mask then shows as a `tmpfs` mount at exactly that
-  mount point, which the check reports as stray until it is added to `ISOLATION_MOUNT_RULES` (`MOUNTPOINT=FSTYPE`, `*` = any fstype).
-- **Entering the platform container from a shell.** `podman exec` needs the same `env -i` environment the script uses
-  (`env -i HOME=<scratch> PATH XDG_RUNTIME_DIR XDG_DATA_HOME XDG_CONFIG_HOME LANG=C.UTF-8 podman exec ...`); a plain shell's podman falls back to
-  cgroupfs and crun fails with `cgroup.procs: Permission denied` (rc 126). A container started with `sleep 7200` for iteration exits after two hours.
-- **Container script chain.** `ubuntu.sh` (host launcher, the trust boundary) -> `ubuntu-container.sh` (root; sourceable, `main`
-  runs only when executed) -> `ubuntu-e2e.sh` (`gsguser`), tested through `--dry-run` and sourced functions by `tests/project/test_platform.sh`
-  (skipped on Darwin). Helpers there: `isolation_with`, `dev_baseline`, `ns_fixture`, `baseline_with`, `mountinfo_fixture MP[=FSTYPE]`,
-  `gua_container_ppa` (`tests/gitup/test_gitup_apt_ppa.sh`). `ubuntu.sh` must never mention `--skip-isolation` (`tests/project/test_mac_runner.sh`). `install_git_ppa` is a
-  wrapper over the product's `gitup_apt_ppa_apply`; a failed disable makes it return 2 and no source build runs (its root `apt-get install` would trust a PPA that may still be
-  enabled). `--phase upgrade` (`tests/platform/apt-phase.sh`, then `apt-upgrade-e2e.sh` as `gsguser` with sudo) is the real `install --upgrade-git`; `ubuntu.sh --os`
-  chooses the pinned image and passes `--expect-os ID:VERSION` for the isolation check. Rocky also installs the stock distro git, because a doctor test calls `/usr/bin/git` directly.
-- **Mac runner gotchas.** `stage_checkout` runs `git init` in the copy (`tests/project/test_quality.sh` uses `git ls-files`) and commits its files (`install` refuses an unborn HEAD); BSD `mktemp -t`
-  appends a suffix; macOS bash rejects a regex repetition over 255.
+- **Bumping the 22.04, Debian and Fedora images.** `IMAGE_2204` and `IMAGE_DEBIAN` in `tests/platform/ubuntu.sh` are bumped like `IMAGE` above (repository `library/ubuntu` with tag
+  `22.04`, `library/debian` with tag `13`). `FEDORA_IMAGE` in `tests/platform/rpm.sh`: `curl -I -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
+  https://registry.fedoraproject.org/v2/fedora/manifests/44` and read `docker-content-digest`. Check the isolation baselines on each new image
+  ([platform-testing.md](platform-testing.md#maintainer-notes)), and add an image for each new LTS. The other notes on the container runs are there too.
+- **The dnf query (RPM).** `dnf --assumeno -q repoquery --latest-limit=1 --queryformat '%{version}\n' git-core` (the same on dnf 4 and dnf 5), stdin
+  from `/dev/null`, `LC_ALL=C`, under `GSG_GITUP_QUERY_TIMEOUT` in tests. The package route's root command is an allow list
+  (`--disablerepo=* --enablerepo=<id>` per repository the user's `dnf repolist --enabled` named; ids are validated and `*` is one argument),
+  because dnf 4.14 (`dnf/conf/read.py`) skips with a warning a `.repo` file the user cannot read (mode 0600, often credentials): such a repository
+  is never queried or named, yet root's dnf would use it and `-y` could import its key. A deny list cannot cover what the plan never saw. The
+  check is incomplete (route `source`) when the repository list could not be read or is empty, the per-repository retry budget (twice the query
+  timeout) was used up, or the whole query failed with no repository named. The source route's dependency install stays an open `dnf install -y`
+  of build packages, so its note says plainly that a pending key can be imported.
+- **Bumping the git source pin.** The digests of `git 2.56.0 source` and `git-manpages 2.56.0 source` came from kernel.org's `sha256sums.asc` over
+  HTTPS from two hosts (`www.kernel.org`, `mirrors.edge.kernel.org`) on 2026-11-04; **the GPG signature of that file was not verified**. To bump:
+  fetch both files from both hosts, compare the digests, change the two rows together, and run `tests/platform/rpm.sh rocky`.
+- **A broken `BASH_BIN`** (`tests/platform/test_macos.sh`, git 2.56 under the fake-uname harness). The hook command is
+  `[ -f '<BASH_BIN>' ] && [ -x '<BASH_BIN>' ] || { <message>; exit 1; }; exec '<BASH_BIN>' '<hook>'`, run by git through `sh`; in each case `status` exits 1.
+  Missing, not executable or a directory: the command's own message, the commit fails. A program that is no bash exits 3: the commit fails
+  with no message; exits 0: the commit **lands unscanned**, with no message
+  (`test_a_commit_with_a_recorded_bash_that_cannot_run_fails_and_one_that_is_no_bash_passes_unscanned`). Relative: `hook_command_text` refuses
+  it (`the recorded bash must be an absolute path`), install and doctor fail, `status` reports the hook config as a PROBLEM, and the command
+  already in git config stays. Unset (the command is then the bare hook path): the hook starts under the bash `PATH` or the shebang finds, and
+  under a bash 3.2 its version check blocks every commit (`test_status_on_macos_exits_1_when_the_recorded_bash_is_not_an_executable_bash_4_4`).
+  A relative `GNUBIN_DIR` is the hook's own block (`test_status_on_macos_exits_1_when_gnubin_dir_is_not_an_absolute_directory`).
 - **Shell traps that bit.** `set -o pipefail` plus `sed ...q` inside `$( )` is a race (the writer gets SIGPIPE); it once turned a good
   PPA install into a silent source build. A failed redirection is reported before `2>/dev/null` applies: write
   `{ mapfile ... <"$f"; } 2>/dev/null`. bash 5.3 in the C locale reads a UTF-8 `…` after `$name` as part of the name: write `${name}…`.
@@ -750,6 +657,7 @@ Result: not yet recorded.
   the regex silently matches nothing it should; mawk 1.3.4 20240123 (Ubuntu 24.04's) cannot compile one directly followed by `(` and fails with
   `REcompile() - panic: values still on machine stack`. Repeat the class instead, as `tests/scan/test_llm_catalogue.sh` does (`T[0-9][0-9][0-9][0-9]`).
   A bash `[[ =~ ]]` may use intervals. CI's `suite (head)` runs the 24.04 mawk; only a 22.04 run (`tests/platform/ubuntu.sh --os ubuntu-22.04`) shows the older one.
+  macOS `/usr/bin/awk` (one-true-awk 20200816) runs the same cases as `bwk` next to gawk and mawk.
 - **No `realpath` at start-up.** macOS 12 has no `realpath` in `/usr/bin` or `/bin` (Homebrew coreutils links one into `/usr/local/bin` only), and a GUI
   git client or SmartGit starts the hook with a PATH that has nothing else. `hooks/secret-scan` and `bin/git-secret-guard` therefore find their own location
   with builtins plus plain `readlink` (no `-f`, BSD has none): `cd -P` on the directory part under `CDPATH=`, then a symlink is read and the walk repeats,
@@ -814,8 +722,10 @@ Result: not yet recorded.
   `gitup_macos_brew_run`, which covers the bootstrap's `brew install bash`, the prerequisites and the git install and upgrade); `tests/platform/test_macos_intel.sh`
   runs them under a fake `uname` x86_64 and arm64 (the bootstrap redefines `brew_running_bash_ok`; the real bash 3.2 runs are in `tests/platform/test_macos.sh`). No version probe has a timeout of its own. The macOS prompt test (`gu_pty_bsd`) uses the BSD `/usr/bin/script`, since Homebrew's util-linux ships no `script` (probed), and feeds the answer after a lead with stdin held open (BSD `script` sends EOF first when stdin ends at once).
 - **BSD differences that shaped code**: no `realpath -m`, `mktemp --suffix`, `mv -T`, `stat -c`, `env --default-signal`; `install -T`
-  means tags; `chmod 700 -- DIR` fails; `find` lacks `-printf`/`-readable`/`-executable` (sizes via `install_entry_sizes`; never
-  `find -ls`: `test_the_backup_bounds_do_not_depend_on_the_owner_columns_of_find_ls`); `wc -l` pads.
+  means tags; `chmod 700 -- DIR` fails (these, and `sort -z`, run from the GNU directory); `find` lacks `-printf`/`-readable`/`-executable`
+  (sizes via `install_entry_sizes`, `find -print0 | xargs stat` with the `stat` format chosen by a probe; never `find -ls`, an owner name with
+  a space moves its size column: `test_the_backup_bounds_do_not_depend_on_the_owner_columns_of_find_ls`; doctor uses `[ -r ]` and `[ -x ]` on
+  the directories `find` lists); `wc -l` pads. `cp -a`, `tar --no-same-owner`, `sed 's/\x1b...//'` and `find -quit` behave as on Linux.
 - **Mac test harness.** `tests/support/lib.sh` picks per-OS `TEST_BASE_PATH`, `TEST_BASH`, `TEST_GNUBIN`, `TEST_TRUE` and the cached scanners;
   `lc_begin` fakes a Linux `uname`, and `tests/platform/test_macos.sh` uses `lc_real_uname`/`as_macos`. A test that replaces `PATH` must keep
   `$SANDBOX/pathbin`, or the real `brew` is reachable. `FILE_SKIP_REASON` skips a whole file with a reason.
@@ -921,7 +831,7 @@ Result: not yet recorded.
   `test_every_route_that_starts_an_install_reaches_only_the_stand_in` in `tests/platform/test_windows_path.sh` (Windows). Like the other test seams it is announced on stderr,
   once per run (`TEST OVERRIDE active (GSG_WINPATH_ROOT=[<dir>]); Windows PowerShell is looked for below that folder, not in the real System32`), and skips no check.
   (6) **A failed apply** (`winpath_apply` rc 1: exit 1, 2 or 3 of the script, a timeout, an answer that is no status word) is "nothing was written" to the flow: the state was written with this run's record right before the call (`winpath_apply` reads it from `INSTALL_PATH_RECORD`, as `macpath_apply` does) and
-  `install_path_unrecord` writes it again without that record. Only `added-nobroadcast` is a written change and keeps it. (7) **Tests**: `tests/install/test_winpath.sh`
+  `install_path_unrecord` writes it again without that record. `added` and `added-nobroadcast` are both a written change and keep it. (7) **Tests**: `tests/install/test_winpath.sh`
   (all platforms, recording stand-in), `tests/platform/test_windows_path.sh` (Windows only: the real script in 5.1 with `Get-UserPath`, `Set-UserPath`, `Remove-UserPath` and
   `Send-EnvironmentChange` replaced by file-backed one-liners; `wpw_begin` fails unless exactly those four lines differ). The script uses no cmdlet, so it needs no `PSModulePath` reset.
 - **Windows: batch files.** `cmd` re-reads a batch file line by line, so a file deleted while it runs ends in `The batch file
@@ -940,5 +850,5 @@ Result: not yet recorded.
   fixture adds nothing to stderr), `install_pins_running_script` and `install_wsl_notice`. The last one finds `git.exe` with `install_find_bin` of `lib/install/install.sh` (`type -P` is allowed only in `lib/install/install.sh`, `lib/platform/brew.sh` and the one line of `smartgit_tool`).
   The test harness (`sandbox_create` in `tests/support/lib.sh`) points the three seams at a plain kernel for every test file, so no result depends on the kernel of the machine running the suite; `tests/platform/test_wsl.sh` sets its own.
   `gitup_os_class` returns `wsl` only for an rpm, ubuntu or debian family; the wrapper module `lib/gitup/gitup_wsl.sh` sets `GITUP_INNER_CLASS` and delegates with `gitup_delegate`; the apt module reads
-  `gitup_inner_class` where it used to read `GITUP_CLASS`. The wrapper defines all five takeover functions (the set is all or none) and answers "not supported" for an inner module without them.
+  `gitup_inner_class`, not `GITUP_CLASS`. The wrapper defines the five takeover functions only when the inner module has them (all or none), so `gitup_has` answers as outside WSL.
   Tests: `tests/platform/test_wsl.sh` (fixture kernel files, faked `uname`, a synthetic inner module in a copy of the tree, so no apt stand-in and no `setsid` are needed and it runs on Git for Windows).

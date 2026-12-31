@@ -4,7 +4,7 @@ Fixes #
 
 ## What and why
 
-<!-- What changes for a user or a contributor, and why. A reviewer reads this before the diff. -->
+<!-- What changes for a user or a contributor, and why. -->
 
 ## Tests
 

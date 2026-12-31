@@ -8,6 +8,5 @@ platform-specific descriptor, lookup, link resolution, and trust checks includin
 
 The unknown-gid and another-account primary-group cases need root on Linux to set the fixture's group.
 
-- **Covers:** `lib/core/`.
 - **Helpers owned:** none. The tests load only `tests/support/lib.sh`.
 - **Runs:** `tests/run.sh tests/core`.

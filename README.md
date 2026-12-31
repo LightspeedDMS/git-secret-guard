@@ -2,12 +2,13 @@
 
 [![tests](https://github.com/LightspeedDMS/git-secret-guard/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/LightspeedDMS/git-secret-guard/actions/workflows/tests.yml?query=branch%3Amain)
 
-A machine-wide git hook that scans staged changes, added file paths, commit messages, and author and committer identities
+A global git hook that scans staged changes, added file paths, commit messages, and author and committer identities
 for secrets. Findings from either scanner block the commit.
 [TruffleHog](https://github.com/trufflesecurity/trufflehog) · [Betterleaks](https://github.com/betterleaks/betterleaks) · [Scan coverage and limits](docs/scan.md#limits).
 
-- **Global and additive.** It is a git config-based hook (git 2.54+), so it covers every repository, including ones cloned
-  later, and runs alongside the hooks a repository brings (husky, the pre-commit framework, `.git/hooks`).
+- **Global and additive.** It is a git config-based hook (git 2.54+), so it covers every repository of your user, including ones cloned
+  later, unless one switches it off (`doctor` lists those), alongside the hooks a repository brings (husky, the pre-commit
+  framework, `.git/hooks`).
 - **Pattern scans fail closed.** A missing scanner, broken scanner settings or a scanner error blocks the commit.
 - **LLM check, on by default.** Eligible staged changes go to the provider of the local CLI (`claude`): [docs/llm-scan.md](docs/llm-scan.md).
 - **Whole-repository scan.** `git-secret-guard scan` runs both scanners and the LLM check over every commit on every branch,
@@ -41,10 +42,10 @@ curl -fsSL https://github.com/LightspeedDMS/git-secret-guard/releases/latest/dow
 irm https://github.com/LightspeedDMS/git-secret-guard/releases/latest/download/install.ps1 | iex
 ```
 
-It clones the newest release to `~/.local/src/git-secret-guard`, installs it with auto-update (and sets up SmartGit and GitHub
-Desktop when present), then runs `status` and `doctor`; run it again to upgrade. To check the script against `SHA256SUMS` before
-running it, and for steps, exit codes and settings: [the one-line install](docs/install.md#the-one-line-install).
-**Or by hand**, from a clone you keep:
+It clones the newest release to `~/.local/src/git-secret-guard`, installs it with auto-update (one plain install if that does not
+finish; sets up SmartGit and GitHub Desktop when present), then runs `status` and `doctor`; run it again to upgrade. To check the
+script against `SHA256SUMS` before running it, and for steps, exit codes and settings: [the one-line install](docs/install.md#the-one-line-install).
+**Or by hand:**
 
 ```bash
 git clone https://github.com/LightspeedDMS/git-secret-guard.git
@@ -56,8 +57,8 @@ bin/git-secret-guard install --auto-update   # Windows PowerShell or cmd: bin\gi
 config; it refuses to replace a global `core.hooksPath` unless you pass `--replace-hooks-path`. `PATH` setup, every flag and step: [docs/install.md](docs/install.md).
 
 **`--auto-update` is the recommended install** (Linux, macOS and Windows): an hourly job of your own user fetches this clone,
-fast-forwards it to the newest released tag and installs that, so keep the clone where it is. Where that job cannot run, use
-plain `install`: [how](docs/auto-update.md#auto-update---auto-update-and-update).
+fast-forwards it to the newest tag `vX.Y.Z` on `main` signed by a recorded release key and installs that, so keep the clone
+where it is. Where that job cannot run, use plain `install`: [how](docs/auto-update.md#auto-update---auto-update-and-update).
 
 ## Usage
 
@@ -67,11 +68,11 @@ git-secret-guard status             # what is installed and what git resolves; e
 git-secret-guard doctor             # which repositories and gits on this machine are not protected, and why
 git-secret-guard scan [<repo>]      # check a repository's whole history and uncommitted work (text, JSON or SARIF)
 git-secret-guard llm-scan disable   # turn off the LLM check (enable, disable, timeout, cli)
-git-secret-guard uninstall          # restore what was there before
+git-secret-guard uninstall          # undo what install changed; the scanners stay unless --remove-tools
 git-secret-guard help               # every command and flag, llm-scan's too
 ```
 
-A clean commit prints one line, so a scan that ran can be told from a hook that never ran:
+A clean commit prints one pass line, so a scan that ran can be told from a hook that never ran:
 
 ```
 git-secret-guard: scanned 2 files, 3 added lines (betterleaks 1.9.0; trufflehog 3.99.2 at commit-msg): no findings, 2s
@@ -81,7 +82,7 @@ A blocked commit lists each finding without its value. While `doctor` has a cove
 ends with a reminder such as `1 coverage problem still open`; it never changes the commit's outcome. Output, settings and internals: [docs/scan.md](docs/scan.md); the coverage report: [docs/doctor.md](docs/doctor.md).
 
 **Before you publish a repository, run `git-secret-guard scan`**: the hook guards new commits, but a secret that got in earlier
-is still in the history. `scan` changes nothing, runs to the end (a step that fails is listed as a gap), exits 0 clean, 1 findings,
+is still in the history. `scan` changes nothing in the repository, lists a step that fails as a gap and goes on, exits 0 clean, 1 findings,
 3 incomplete, and `--dry-run` first shows what its LLM check would send and cost: [docs/audit.md](docs/audit.md).
 
 ## False positives
@@ -98,15 +99,14 @@ Exemptions are read from the last commit (HEAD), so a commit cannot exempt itsel
 
 ## Limits
 
-- Commits made by a git older than 2.54 are not scanned: check the git your IDE or GUI client bundles
+- A git older than 2.54 ignores config hooks: check the git your IDE or GUI client bundles
   ([SmartGit](docs/smartgit.md), [GitHub Desktop on Linux](docs/install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git));
   `install` sets up both by itself.
-- Merge scans check added lines relative to every parent. Reverts, cherry-picks, `git am`, `rebase -i` picks, squash and fixup,
+- Merge scans check added lines relative to every parent. Reverts, cherry-picks, `git am`, `rebase -i` picks, squashes and fixups,
   tags and notes fall outside these checks. [Coverage by Git command](docs/scan.md#the-commit-message).
 - Binary files, including UTF-16 text, are not scanned.
-- The pattern scanners block PII too (US SSN, credit cards, IBAN, phone numbers), with limits; a HEAD `.gitleaks.toml` that loads turns them off
-  ([docs/scan.md#pii-rules](docs/scan.md#pii-rules), [accepting a PII false positive](docs/exemptions.md#accepting-a-pii-false-positive)).
-- Pattern scanners run without credential verification.
+- The pattern scanners run without credential verification and block PII too (US SSN, credit cards, IBAN, phone numbers), with limits;
+  a HEAD `.gitleaks.toml` that loads turns them off ([PII rules](docs/scan.md#pii-rules), [accepting a PII false positive](docs/exemptions.md#accepting-a-pii-false-positive)).
 - Each commit waits for both scans, the LLM step up to its timeout: [time per commit](docs/llm-scan.md#limits-and-commit-outcomes).
 - The full list: [docs/scan.md#limits](docs/scan.md#limits).
 
@@ -117,13 +117,13 @@ Exemptions are read from the last commit (HEAD), so a commit cannot exempt itsel
 | [docs/architecture.md](docs/architecture.md) | how the parts fit together: the commit path, the CLI, `lib/`, the trust model, the platforms |
 | [docs/install.md](docs/install.md) | install, upgrade, uninstall, `status`, the `core.hooksPath` takeover, GitHub Desktop on Linux; auto-update and signed releases: [docs/auto-update.md](docs/auto-update.md); rare cases: [docs/rarities.md](docs/rarities.md); the machine-wide install for every account (`--system`, as root or administrator): [docs/system-install.md](docs/system-install.md) (macOS with Homebrew Git: [docs/system-install-macos.md](docs/system-install-macos.md); Windows: [docs/system-install-windows.md](docs/system-install-windows.md)) |
 | [docs/scan.md](docs/scan.md) | how a scan runs, its output, the settings file, signals, Git LFS, the scan's limits; scanning a whole repository's history and work tree with `git-secret-guard scan`: [docs/audit.md](docs/audit.md) |
-| [docs/llm-scan.md](docs/llm-scan.md) | what the LLM check sends, controls, warnings and outcomes |
+| [docs/llm-scan.md](docs/llm-scan.md) | what the LLM check sends, controls, warnings and outcomes; the Claude Code fact check: [docs/llm-claude-code.md](docs/llm-claude-code.md) |
 | [docs/exemptions.md](docs/exemptions.md) | `.secret-scan-ignore`, inline markers, betterleaks config, local switches, and the per-scanner exemption recipes |
 | [docs/doctor.md](docs/doctor.md) | the coverage report, its checks and exit status, the weekly timer |
 | [docs/platforms.md](docs/platforms.md) | supported platforms and the git upgrade on Linux, macOS, Windows and WSL |
 | [docs/smartgit.md](docs/smartgit.md) | using SmartGit with a git 2.54+ instead of its bundled git, and installing Git LFS |
 | [docs/platform-testing.md](docs/platform-testing.md) | how each platform is tested: containers, VMs, CI on real platforms, recorded results |
-| [docs/bypass-detection-scenarios.md](docs/bypass-detection-scenarios.md) | the bypass and detection scenario catalog and what the hook answers |
+| [docs/bypass-detection-scenarios.md](docs/bypass-detection-scenarios.md) | the bypass and detection scenario catalog and what the hook answers; the checks left to Security and IT: [docs/rollout-checklist.md](docs/rollout-checklist.md) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | development setup, running the tests, rules for changes, signing off commits ([DCO.txt](DCO.txt)); maintainers and the release key: [docs/maintainers.md](docs/maintainers.md) |
 | [SECURITY.md](SECURITY.md) | how to report a vulnerability privately |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | how people working on the project treat each other, and how to report a problem privately |

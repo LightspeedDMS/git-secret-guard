@@ -3,8 +3,7 @@
 Release tags `v<x.y.z>` are signed with an SSH release key, and auto-update installs only a tag signed by a key its install
 recorded. How installs check, record and select releases is in
 [auto-update.md#signed-releases](auto-update.md#signed-releases); the release steps are in [agents.md#releases](agents.md#releases)
-("step 6.3" below means step 6, sub-step 3 there). This page is what a maintainer does with a key: create it, join as a
-signer, review a change to who signs, sign with an assisting AI agent, rotate it, retire it.
+("step 6.3" below means step 6, sub-step 3 there).
 
 An AI agent that assists a maintainer reads this whole page first and follows [The assisting agent](#the-assisting-agent)
 to the letter.
@@ -238,7 +237,7 @@ export SSH_AUTH_SOCK='<sock_dir>/agent.sock'
 ssh-add -t 600 <key file>
 ```
 
-3. Wait at most 5 minutes for the key; when it is not there, go to step 5 and ask the maintainer:
+3. Wait for the key, 150 checks 2 seconds apart (about 5 minutes); when it is not there, go to step 5 and ask the maintainer:
 
 ```
 found=no
@@ -275,7 +274,7 @@ pick the case; every other maintainer's key stays in the file in each of them:
 
 | Case | Key file of the next release | Signed with | After it |
 |---|---|---|---|
-| Planned: you replace your key, the old one still works | every current key plus your new one | your old key | a later release drops your old key ("A new release key" in [agents.md#releases](agents.md#releases) is this case with one signer) |
+| Planned: you replace your key, the old one still works | every current key plus your new one | your old key | a later release drops your old key and is signed with the new one |
 | A maintainer leaves, no new key | every current key except theirs | a key that stays and that installs already recorded | nothing more ([The order](#the-order), step 4) |
 | Your key is lost or leaked, another maintainer's key is recorded | every current key except yours, plus your new one | another maintainer's key that installs already recorded | nothing more; for a leak first [The order](#the-order), steps 1 to 3 |
 | The only key is lost or leaked | your new key only | your new key | [The trust reset](#the-trust-reset); for a leak first [The order](#the-order), steps 1 to 3 |
@@ -372,10 +371,6 @@ How a record changes is in [auto-update.md#signed-releases](auto-update.md#signe
 
 ### Limits of the code
 
-- No revocation: every check passes git an empty `gpg.ssh.revocationFile` (`release_key_git_args`); a key stops being
-  trusted only by a release without it, install by install.
-- No threshold: one recorded key signs a release alone (the last bullet of
-  [What installs do](#what-installs-do-with-a-key-that-leaves-the-file)).
-- No automatic recovery for an install whose record holds no key that signs current releases (a pinned one included): its
-  user resets it ([The trust reset](#the-trust-reset)).
-- No command that only pauses auto-update on macOS (Linux and Windows: [auto-update.md#uninstalling-it](auto-update.md#uninstalling-it)).
+No revocation: every check passes git an empty `gpg.ssh.revocationFile` (`release_key_git_args`); a key stops being trusted
+only by a release without it, install by install. No threshold, no automatic recovery and no macOS pause either:
+[What installs do](#what-installs-do-with-a-key-that-leaves-the-file), [The trust reset](#the-trust-reset), [The order](#the-order) step 5.

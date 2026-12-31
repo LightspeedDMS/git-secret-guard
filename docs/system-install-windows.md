@@ -114,9 +114,8 @@ Git's Setup replaces its own files. The state records which Git the install was 
 - **What runs.** The task runs `C:\ProgramData\git-secret-guard\update-task.cmd`, which runs `C:\Program Files\git-secret-guard\update-action`. The action
   reads the live generation from the state and starts its `update --system`. Only SYSTEM and Administrators can change the task or either file.
 - **Log.** `C:\ProgramData\git-secret-guard\update.log`, every line with its UTC time. A log over 1 MiB moves to `update.log.1`.
-- **Ownership.** The task's definition and both files are recorded by hash. A task or file of that name that git-secret-guard did not
-  make, or one changed afterwards, is refused and never replaced or removed. For a task the refusal names the commands to look at it and to
-  delete it ([rarities.md](rarities.md#system-install-on-windows-a-task-of-the-updaters-name-made-by-another-account-first)).
+- **Ownership.** As for [the Linux job](system-install.md#the-job), with the task's definition recorded by hash too. For a foreign task
+  the refusal names the commands to look at it and to delete it ([rarities.md](rarities.md#system-install-on-windows-a-task-of-the-updaters-name-made-by-another-account-first)).
 - **Off and uninstall.** `--no-auto-update` and `uninstall --system` turn the task off, wait up to 90 seconds for a running
   update, then delete the task before any file. If the update is still running they refuse with `nothing changed` and turn the task back on if it was on.
 - **Status.** The job row reads `task git-secret-guard-system-update, every hour; last result 0x00000000, next run <time>`. `0x00000000` means the last
@@ -139,9 +138,7 @@ The results and exit codes are those of [the account audit](system-install.md#th
   Administrators can change the task.
 - **An account Windows does not start** is `incomplete`, so the audit ends with exit 2. No result is made up. The reasons:
   - `Windows lets an administrator register a task of another account only with that account's password, and none is asked for`.
-    **Known limit (#211):** Task Scheduler
-    lets an administrator register such a task for another account only with that account's password
-    ([Security Contexts for Tasks](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)), so
+    **Known limit (#211**, [Security Contexts for Tasks](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)):
     a standard account ends here (measured on the runner, see the maintainer notes);
   - `the account has no right to log on as a batch job`;
   - the account is disabled, or belongs to a service;

@@ -27,7 +27,7 @@ br_origin() {
     gitx clone -q --bare "$src" "$SANDBOX/br-origin.git"
 }
 
-# ^ coupled docs/install.md "What one run does"; a shallow, off-main, dirty or ahead clone is a skip => current proves none of them held
+# ^ coupled doc:auto-update.md#what-one-run-does; a shallow, off-main, dirty or ahead clone is a skip => current proves none of them held
 test_the_real_install_from_the_one_liner_clone_updates_with_no_skip() {
     local co
     lc_begin && lc_make_fixtures && lc_use_fixtures && br_origin || return 1

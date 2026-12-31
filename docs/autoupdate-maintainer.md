@@ -8,9 +8,8 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
 - **Every doubtful case is a skip, never a guess.** A skip sets the outcome and returns before the share, the state or `HEAD` changes (a
   failed fetch can still have moved `refs/remotes/origin/main`; the record is written); exit 0 is
   for `current`, `updated` and `skipped`, 1 for `failed` (`autoupdate_finish`). The skip tests compare the share files, the
-  state file and the checkout's refs, `HEAD` and status before and after. One test runs every group in turn, each removing its
-  obstacle again, and ends in one control run that installs once every obstacle is gone
-  (`test_every_doubtful_case_is_skipped_and_nothing_changes`). The owner's checks keep their order, shallow,
+  state file and the checkout's refs, `HEAD` and status before and after
+  (`test_every_doubtful_case_is_skipped_and_nothing_changes`, ending in a control run that installs). The owner's checks keep their order, shallow,
   no origin, not on `main`, dirty (`autoupdate_owner_checks`). `bad-version` for the installed version is judged in
   `autoupdate_prepare`, before the fetch, so that skip leaves the refs alone too.
 - **The off check comes before the lock.** `autoupdate_run` reads the state, and with `auto_update` not `yes` prints the one
@@ -48,9 +47,8 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   in `$(( ))` (a leading `08` is an error there; alone, `gitup_version_at_least` reads a missing part as 0 and would take
   `1.0` for `1.0.0`).
 - **The merge target is the checked commit id**, `git merge --ff-only $AU_SIGNED_COMMIT`, after
-  `merge-base --is-ancestor HEAD $AU_SIGNED_COMMIT` and followed by the assertion that `HEAD` is that commit. The fast-forward
-  makes no merge commit (`test_the_owner_moves_to_the_newest_released_tag_and_installs_from_its_export`). Nothing turns the
-  owner's hooks off.
+  `merge-base --is-ancestor HEAD $AU_SIGNED_COMMIT` and followed by the assertion that `HEAD` is that commit
+  (`test_the_owner_moves_to_the_newest_released_tag_and_installs_from_its_export`). Nothing turns the owner's hooks off.
 - **The version-gap rule** (`autoupdate_needs_install`). `install_write_state` records the new `version` before
   `install_publish` runs, so after a failed copy the state names a version that is not installed. "Needs install" is
   therefore: newer than the state's `version` **or** newer than `$GSG_SHARE/VERSION`, and an installed copy without a
@@ -132,7 +130,7 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   there, not the preparation, the staging or `install_share_tidy`, and exits with them after
   (`test_an_int_to_the_whole_group_during_the_shielded_rename_exits_130_consistent`; a signal while the temp file is made leaves
   share and record as they were, `test_an_int_to_the_whole_group_while_the_record_temp_file_is_made_changes_neither_share_nor_record`). **KILL has no automatic repair**
-  (round 4 maintainer decision: the earlier `release_key_settle` could not run without the share and trusted leftovers by shape).
+  (maintainer decision: a repair could not run without the share and would trust leftovers by shape).
   Each case fails safe, as docs/auto-update.md states: (a) no share, the timer's `update` cannot start (exit 127, nothing changes),
   `install` again restores (`test_a_kill_between_the_two_renames_leaves_no_share_until_install_runs_again`); (b) a record behind the
   share, or none, update reads the record only (`bad-signature` or `no-signing-key`), `install` again records through the
@@ -143,10 +141,10 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   (`test_a_leftover_beside_the_share_is_removed_only_when_provably_ours`); the remove-or-name step is `install_leftover_remove`
   (over the checks of `install_leftover_ours`), shared with `install_release_key_tidy`, which runs right after it and removes a
   stale `allowed_signers.staged.??????` of the state dir (a regular file, never this run's `IRK_RECORD_TMP`), the file a KILL in
-  (a) or (b) leaves behind (review r6 N1; `test_the_next_install_removes_only_a_staged_record_file_provably_its_own`).
+  (a) or (b) leaves behind (`test_the_next_install_removes_only_a_staged_record_file_provably_its_own`).
   `uninstall_update_record` removes it with the state (`test_uninstall_right_after_a_killed_install_removes_the_staged_record_file`).
-  The `staged.` part is a name no user picks: a bare six-character suffix took a user's `allowed_signers.backup` (review r7 N3;
-  `test_a_record_copy_named_allowed_signers_backup_survives_install_and_uninstall`).
+  The `staged.` part is a name no user picks: a bare six-character suffix took a user's `allowed_signers.backup`
+  (`test_a_record_copy_named_allowed_signers_backup_survives_install_and_uninstall`).
   **Verified bytes:** `install_release_key_tree_blobs` lists `ls-tree -r --full-tree` of HEAD's commit for the copied items (at most
   `GSG_RELEASE_TREE_MAX_FILES`), and each work-tree file must be a regular file whose `hash-object --no-filters` equals its blob, so
   autocrlf, smudge filters and `ident` cannot pass a changed byte (`test_a_crlf_or_smudged_work_tree_file_is_no_verified_release`).
@@ -206,7 +204,7 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   findings lock for milliseconds). A process is **let in without taking the lock** only when
   the lock names `GSG_UPDATE_LOCK_PID` and that pid is its parent or its grandparent (`autoupdate_is_ancestor PID ""`; the
   machine let-in of #188 passes the holder's start time as the second argument, reads the ppid from `/proc/<pid>/stat` and
-  checks the identity, see [system-install.md#maintainer-notes](system-install.md#maintainer-notes)). The
+  checks the identity, see [system-install-autoupdate-maintainer.md](system-install-autoupdate-maintainer.md)). The
   grandparent is needed because the child install's parent is `timeout`; `$PPID` alone lets nobody in. A process let in
   never releases the lock (`AU_LOCK_HELD` stays 0). A wrong or missing `GSG_UPDATE_LOCK_PID` is refused
   (`test_a_child_of_the_lock_holder_is_let_in_and_leaves_the_lock`, `test_the_child_install_of_an_update_run_is_let_in`).

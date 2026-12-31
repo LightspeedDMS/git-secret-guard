@@ -9,12 +9,12 @@ VM launchers that CI calls by path; `run.sh` does not run them ([platform-testin
 on a missing or unlistable folder (tested in `tests/project/test_platform_noexec.sh`).
 `release-fixture.sh` is sourced by `ubuntu.sh` and `mac-linux.sh`: it puts the `git archive` of the release tag the signed-update tests
 install into the container copy (tested in `tests/project/test_platform_release.sh`; rules in [platform-testing.md](../../docs/platform-testing.md)).
-`macos-system-e2e.sh` is the root E2E that the `macos-system` job of `platforms.yml` runs on a disposable arm64 Mac, never on a
-machine you keep. It uses the report and check helpers of `autoupdate-e2e-lib.sh` and the sandbox signing helpers of
-`tests/support/release_key.sh`. `windows-system-e2e.sh` with `windows-system-e2e.ps1` is the same for the `windows-system` job, on a
-disposable Windows runner; both refuse anywhere else
+`macos-system-e2e.sh` is the root E2E that the `macos-system` job of `platforms.yml` runs on a disposable arm64 Mac, or by hand on a
+test Mac whose baseline is checked before and after; it refuses when its accounts or a system install already exist. It uses the
+report and check helpers of `autoupdate-e2e-lib.sh` and the sandbox signing helpers of `tests/support/release_key.sh`.
+`windows-system-e2e.sh` with `windows-system-e2e.ps1` is the same for the `windows-system` job and refuses outside GitHub Actions
 ([platform-testing.md#ci-on-real-platforms](../../docs/platform-testing.md#ci-on-real-platforms)).
 
 - **Covers:** `lib/platform/`.
-- **Helpers owned:** none for the tests. The launchers are not helpers of the tests.
+- **Helpers owned:** none.
 - **Runs:** `tests/run.sh tests/platform`.

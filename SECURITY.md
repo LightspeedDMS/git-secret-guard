@@ -6,7 +6,7 @@ Please report a vulnerability **privately**, and do not open a public issue, pul
 
 Use GitHub's private vulnerability reporting: open the
 [Security tab of LightspeedDMS/git-secret-guard](https://github.com/LightspeedDMS/git-secret-guard/security/advisories/new)
-and choose **Report a vulnerability**. Only the maintainers can see the report.
+and choose **Report a vulnerability**.
 
 What counts: a way to get a secret past the hook without the user's consent, a way for a repository or a commit to
 change what is scanned or to run code during a scan, a secret (or part of one) printed or written somewhere it should

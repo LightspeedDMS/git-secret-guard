@@ -13,12 +13,10 @@ account it covers judge the generation that account runs ([Machine checks](#mach
 every account with `doctor --system [--with-repos]`; an account sees its own part with `doctor --account-report`
 ([the account audit](system-install.md#the-account-audit-doctor---system)).
 
-The default root is your home directory on every platform, so a repository is covered wherever it was cloned. The search
-goes through everything below it except hidden directories (a name that starts with `.`, such as `~/.cache`) and
-`node_modules`, and takes as long as your home is large; the repository checks then cost a few git calls each. `--roots`
-narrows it, and a root it names is searched even when its own name starts with `.`. **On macOS** a default run also leaves
-out `~/Library` (system data, and reading it raises privacy prompts), and the first run still asks for access to folders such
-as Desktop, Documents and Downloads: allow it, or those folders are listed as unreadable. `--roots ~/Library` searches it anyway.
+The default root is your home directory on every platform. The search leaves out hidden directories, `node_modules`, `~/Library`
+on macOS, network and FUSE mounts on Linux and the folders of your skip list, goes at most 31 levels deep, and takes as long as your
+home is large; the repository checks then cost a few git calls each. A folder doctor may not read (on macOS, one privacy protection
+blocks) is listed as unreadable. `--roots` narrows the search. The rules: [Repository discovery](#repository-discovery).
 
 `--roots` takes one or more directories (relative ones are resolved; overlapping roots count a repository once) and cannot
 be combined with `--recheck`. `--roots` with no directory, an unknown option or a stray argument is a usage error (exit
@@ -31,10 +29,7 @@ and, for a repository with a `.gitleaks.toml` at HEAD, the same betterleaks pre-
 git config and no install state; the record is its one and only write (with its lock and temp file beside it, and the
 state directory, mode 700, created if it is missing). Doctor keeps scratch data in a private directory under `$TMPDIR`
 (or `/tmp`). It stages its Git wrapper separately in a private folder in an existing state directory, with a checked
-`TMPDIR` fallback. Both folders are removed on exit. `tests/inspect/test_doctor_readonly.sh` checksums every file of a sandbox (hashes,
-modes, sizes, modification times: config files, repositories, state and share dirs) before and after a run, and a
-`--recheck`, over repositories with every kind of problem, leaving out only the record and its lock, and requires the temp
-directory to be empty afterwards. Before any HEAD read it exports
+`TMPDIR` fallback. Both folders are removed on exit (proof: `tests/inspect/test_doctor_readonly.sh`). Before any HEAD read it exports
 `GIT_NO_REPLACE_OBJECTS=1`, unsets the four `GIT_*_PATHSPECS` variables and every repository-local `GIT_*` variable (a
 `GIT_DIR` inherited from a calling hook cannot point every check at one repository), and sets `GIT_OPTIONAL_LOCKS=0`.
 
@@ -47,9 +42,7 @@ committer's own repository, where git already runs that config, and it never loa
 harmless: `gc.auto` and `maintenance.auto` (no command doctor runs triggers them), `core.hooksPath` hooks such as
 `reference-transaction` and `post-index-change` (doctor updates no ref and writes no index), diff and textconv drivers
 (doctor diffs nothing in the repositories). A repository git refuses for ownership reasons (`safe.directory`) is listed as
-`cannot be inspected: fatal: detected dubious ownership ...`, not a doctor error. `tests/inspect/test_doctor_readonly.sh` plants a
-marker-writing fsmonitor and hooks, and a `--filter=blob:none` partial clone served by a local `file://` remote with a
-marker-writing `uploadpack`, and requires no marker file and an unchanged object store.
+`cannot be inspected: fatal: detected dubious ownership ...`, not a doctor error.
 
 **It is time-bounded.** Every git call of the repository phase runs under the settings' `timeout`, limited by
 `DOCTOR_TIMEOUT_SECONDS` in the settings file (default 30, a whole number from 1 to 999999; an invalid value is a machine
@@ -72,39 +65,37 @@ outer bound.
 | State records | `tools_installed_by_us`, `tools_placed` or `tools_replaced` hold an invalid word or a tool install does not manage (PROBLEM); two hashes for one tool (an install did not finish placing it) or an aside file recorded in `tools_replaced` that is gone (WARNING) |
 | Last install | never a PROBLEM: each line of `<state dir>/reenabled`, what the last install turned back on (`info`) or could not (WARNING), is listed once as `last install: ...`, the same lines `status` shows ([install.md](install.md#what-install-does), Re-enable); a record that is not valid is one WARNING |
 | Release key | the recorded release key cannot be used (a link, not a regular file, not yours, writable by group or others, not a key file): PROBLEM; none recorded while auto-update is on: WARNING. With the `installed release v<x.y.z>:` line (verified at install or update, not verified, or unknown) these are the lines `status` shows, same words and levels ([auto-update.md](auto-update.md#signed-releases)) |
-| Hook config | `hook.git-secret-guard.event` is not exactly two values, one `pre-commit` and one `commit-msg` (the text counts the "wanted events" among the values and never prints a value), `.command` is not exactly one value equal to the command install writes (the check of the recorded bash and `exec '<recorded bash>' '<hook>'` on every platform, the `C:/...` form of the paths on Git for Windows; an unset `BASH_BIN` leaves the bare hook path as the wanted command), that file is missing or not executable, or git does not run the hook: the machine section asks `git hook list pre-commit` and `git hook list commit-msg` in an empty bare repository (the reader `status` shares; an event missing because the config shape is wrong is explained by the config line, not reported twice), and `disabled` or `event-disabled` is a PROBLEM that names the setting git blamed (key, scope, file; the value of an `enabled` key is shown, cut at 40 characters, never a `command` or `event`; `hook.commit-msg.enabled=false` reads `disables the commit-msg event: commit messages are not scanned (lines still are)`, the other keys `switches the hook off everywhere`), located by a scan that parses each value with git's own boolean parser (the last valid value is the one named; it never decides); when the scan cannot name it the line says `git reports the hook disabled; the setting could not be located`. A key without a value in any scope is a PROBLEM too (every git command fails with exit 128 until it is removed; `git hook list` fails in the probe). An absent hook or a failed step is a PROBLEM only when no config-shape problem above explains it. A wrong count is reported as `has 2 values (global <file>; global <file>), 1 of them the installed hook`: **never the values**, a global command can hold a token and the timer writes this output to the journal |
-| Tools | the settings file is missing, unreadable or invalid (also a bad `SCAN_TIMEOUT_SECONDS`): one `settings:` PROBLEM and no tool line follows; or `TRUFFLEHOG_BIN`, `BETTERLEAKS_BIN`, `JQ_BIN`, `SETSID_BIN` (`TASKKILL_BIN` on Git for Windows), `TIMEOUT_BIN` is not an absolute executable, or a scanner does not report the version `tools.lock` pins (judged exactly like `install` and `status`); a scanner is also a PROBLEM when `tools.lock` has no pinned version for this platform or when `timeout` is unusable (`version not checked, timeout is unusable`); a `BASH_BIN` (install writes it on every platform) that is missing from the settings (an install from before it), not executable or older than bash 4.4 |
-| Rule file | `<share>/lib/scan/betterleaks-rule.toml` does not match the `BETTERLEAKS_RULE_SHA256` the settings record, the record is not a SHA-256 or the file cannot be hashed (the hook blocks every commit: `nothing was scanned`; reinstall from a checkout or a release), or the settings hold no record, an install from before the check (`run git-secret-guard install`). The verdict is `rule_file_hash_check` of `lib/core/common.sh`, the hook's own, as in `status` (`rule file:`); a file that cannot be read prints no line |
+| Hook config | `hook.git-secret-guard.event` is not exactly one `pre-commit` and one `commit-msg`, `.command` is not exactly the command install writes (the recorded bash running the hook; `C:/...` paths on Git for Windows), that file is missing or not executable, or git does not run the hook (`git hook list pre-commit` and `git hook list commit-msg` in an empty bare repository, the probe of [`status`](install.md#status-and-version)). `disabled` or `event-disabled` names the setting git blamed (key, scope, file; an `enabled` value is cut at 40 characters) or says `the setting could not be located`. A key without a value in any scope is a PROBLEM too (`git hook list`, and so every commit, fails with exit 128 until it is removed). A failed step is a PROBLEM only when no config-shape problem explains it. A wrong count reads `has 2 values (global <file>; global <file>), 1 of them the installed hook`: **never the values**, since a global command can hold a token and the timer writes this output to the journal |
+| Tools | the settings file is missing, unreadable or invalid (also a bad `SCAN_TIMEOUT_SECONDS`): one `settings:` PROBLEM and no tool line; a tool path (`TRUFFLEHOG_BIN`, `BETTERLEAKS_BIN`, `JQ_BIN`, `SETSID_BIN` or `TASKKILL_BIN` on Git for Windows, `TIMEOUT_BIN`) that is not an absolute executable; a scanner that does not report its `tools.lock` pin (judged like `install` and `status`), has no pin for this platform, or cannot be checked because `timeout` is unusable; a `BASH_BIN` that is missing, not executable or older than bash 4.4 |
+| Rule file | `<share>/lib/scan/betterleaks-rule.toml` does not match the recorded `BETTERLEAKS_RULE_SHA256` or cannot be hashed (the hook blocks every commit; reinstall), or no SHA-256 is recorded (an install from before the check: `run git-secret-guard install`); the hook's own verdict, as in `status`; a file that cannot be read prints no line |
 | `core.hooksPath` | any global value is left, including one in the XDG config or in an included file (the file is named) |
 | System git takeover | only where the OS module supports `install --take-over-system-git` (the RPM module, also for an RPM distribution in WSL): `ok` while it is active, a PROBLEM when it is half done, partly undone or its record is missing or unreadable (the line names `restore-system-git` or `install --take-over-system-git`); no line when there is none, see [install.md](install.md) |
 | git build | WARNING `UNFINISHED: an interrupted copy of git into <prefix> left <MANIFEST.partial>; run: git-secret-guard install --upgrade-git to finish it` when an upgrade's copy was interrupted |
-| git | WARNING for every reachable git older than 2.54: all `git` on `PATH` plus `/usr/bin/git` (2.52 on the RHEL host) and the git GitHub Desktop bundles (`/usr/lib/github-desktop/resources/app/git/bin/git`, which the warning names: a commit made by it was measured to skip the scan, see [CI on real platforms](platform-testing.md#ci-on-real-platforms)), by path and version. Such a git ignores config hooks silently, so commits made with it are **not scanned**. Doctor itself needs the git first on `PATH` to be 2.54 or newer (otherwise it exits 2) |
+| git | WARNING for every reachable git older than 2.54: all `git` on `PATH` plus `/usr/bin/git` and the git GitHub Desktop bundles (`/usr/lib/github-desktop/resources/app/git/bin/git`, which the warning names: a commit made by it was measured to skip the scan, see [CI on real platforms](platform-testing.md#ci-on-real-platforms)), by path and version. Such a git ignores config hooks silently, so commits made with it are **not scanned**. Doctor itself needs the git first on `PATH` to be 2.54 or newer (otherwise it exits 2) |
 | Timer | only when the state says a timer is installed: both unit files exist, were written by install, and `SYSTEMCTL_BIN` in the settings is usable; on macOS the LaunchAgent plist exists, was written by install, and `LAUNCHCTL_BIN` is usable |
 
-**SmartGit.** Each SmartGit settings directory found (one per major version; macOS `~/Library/Preferences/SmartGit/<major>`, Linux `~/.config/smartgit/<major>` and the Flatpak's, Windows `%APPDATA%\syntevo\SmartGit\<major>`) gets one line: `ok` when its Git Executable runs git 2.54 or newer, a PROBLEM `SmartGit <major> (<dir>): Git Executable is the bundled git 2.53.0 ... run: git-secret-guard install` when it is older (the version is read from the git it names, never assumed; for the Flatpak, whose `/app` paths exist only inside its sandbox, through `flatpak run --command=<git> com.syntevo.SmartGit --version` under the doctor time bound; a Flatpak or tarball still on its bundled git 2.53.0 is this PROBLEM; a `~/...` Git Executable, as SmartGit writes it for the Flatpak wrapper, is read as that path in your home), and a WARNING when the version cannot be read, the directory is a symbolic link or not yours, the file has an unexpected shape (the link, owner and shape cases say `cannot tell whether SmartGit's commits are scanned` and give the check by hand: Preferences, Commands, Git Executable must be a git 2.54 or newer), or no SmartGit installation was found for the directory. A new SmartGit major version shows up as its own line after the update. Within one settings root the newest major SmartGit has set up is the one it uses (a newer directory with no `preferences.yml`, no `startup` file off macOS, or that is a symbolic link or not yours demotes nothing; a newer directory with a `startup` file whose `preferences.yml` cannot be read is a WARNING, never a PROBLEM, and the older one is left over); after an upgrade run `doctor` once, so a record written by the older install stops reminding after commits; an older major counts only when a detected install has exactly that major (read on macOS and for the Flatpak). Any other older major is **left over** (what a major update leaves behind): it gets one `info` line (`SmartGit <major> (<dir>): left over, SmartGit uses the newer <major> here; this directory is not edited or counted and can be deleted once SmartGit <major> is no longer used`), is never a PROBLEM or a WARNING, is not recorded (the commit reminder never names it) and is never edited. A directory in use whose major this tool has not recorded (it edits 26.1 only) and whose git is older gets the by-hand step (`by hand: in SmartGit open Preferences, Commands, choose "Other Git Executable" ...`) in place of `run: git-secret-guard install`, which would refuse it. The portable SmartGit archive for Windows keeps its settings in its own directory and is not found, so it gets no line: an `ok` here says nothing about it ([smartgit.md](smartgit.md#windows-portable-smartgit-not-detected)). See [smartgit.md](smartgit.md).
+**SmartGit** (where its settings live: [smartgit.md](smartgit.md#the-automatic-way-a-plain-install)). Each SmartGit settings directory found gets one line: `ok` when its Git Executable runs git 2.54 or newer, a PROBLEM `SmartGit <major> (<dir>): Git Executable is the bundled git 2.53.0 ... run: git-secret-guard install` when it is older (the version is read from the git it names, never assumed; a `~/...` path is read in your home), and a WARNING when the version cannot be read, the directory is a symbolic link or not yours, the file has an unexpected shape (`cannot tell whether SmartGit's commits are scanned`, with the check by hand), or no SmartGit installation was found for the directory. Within one settings root the newest major SmartGit has set up is the one it uses (a newer directory without `preferences.yml`, without `startup` off macOS, a link or not yours demotes nothing); an older major counts only when a detected install has exactly that major. Any other older major is **left over** (what a major update leaves behind): one `info` line, never a PROBLEM or a WARNING, not recorded (the commit reminder never names it) and never edited. After a SmartGit upgrade run `doctor` once, so a record written for the older major stops reminding after commits. A directory in use whose major this tool has not recorded (it edits 26.1 only) and whose git is older gets the by-hand step in place of `run: git-secret-guard install`, which would refuse it. The portable SmartGit archive for Windows is not found, so an `ok` here says nothing about it ([smartgit.md](smartgit.md#windows-portable-smartgit-not-detected)).
 
-**GitHub Desktop.** On Linux one line, and only when Desktop's bundled git is found or a link of ours exists. Not linked and the bundled git older than 2.54: `info`, `GitHub Desktop: git 2.45.3 is not linked, so commits made in Desktop are not scanned; run: git-secret-guard install` (never a PROBLEM or a WARNING; a plain install links it unless it refused or was given `--dont-link-desktop-git`; the install warning about the old git stays). A bundled git of 2.54 or newer: `info`, no link needed. Linked and current: `ok` (27 wrappers, no `reference-transaction` one: a repository's own hook of that name does not run in Desktop), and the old-git WARNING of the `git` row above is not printed for Desktop's bundled git then. Linked with a wrapper or the shared file missing, changed or not executable, a launcher entry missing, the system launcher entry it is made from unreadable, or Desktop gone while its link is left: a PROBLEM that says `MISMATCH`, names up to three files and gives the command (`install`, or `unlink-desktop-git` when Desktop is gone). A launcher entry that only differs from what would be written now (a Desktop update changed the system entry) is a WARNING with the same text, and only when the entry still has an `Exec=` line and every `Exec=` line starts with our exact `env "GIT_CONFIG_PARAMETERS='core.hooksPath=<our hooks directory>'"` argument (`desktop_git_launcher_sets_path`; a line counts as an `Exec` key in every spelling GLib reads, with blanks before the key or around `=`, because the last duplicate key wins there): then commits are still scanned (`status` still exits 1 on it). An entry that lost the argument, names another directory, has an `Exec=` line without it or has no `Exec=` line starts Desktop unscanned: a PROBLEM, `MISMATCH the launcher entry no longer sets core.hooksPath for Desktop`, like a missing entry. On macOS and Windows one `info` line when Desktop is found in the default place, recommending the latest release ([install.md](install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git)).
+**GitHub Desktop.** On Linux one line, and only when Desktop's bundled git is found or a link of ours exists. Not linked and the bundled git older than 2.54: `info`, `GitHub Desktop: git 2.45.3 is not linked, so commits made in Desktop are not scanned; run: git-secret-guard install` (never a PROBLEM or a WARNING; a plain install links it unless it refused or was given `--dont-link-desktop-git`; the install warning about the old git stays). A bundled git of 2.54 or newer: `info`, no link needed. Linked and current: `ok` (27 wrappers, no `reference-transaction` one: a repository's own hook of that name does not run in Desktop), and the old-git WARNING of the `git` row above is not printed for Desktop's bundled git then. Linked with a wrapper or the shared file missing, changed or not executable, a launcher entry missing, the system launcher entry it is made from unreadable, or Desktop gone while its link is left: a PROBLEM that says `MISMATCH`, names up to three files and gives the command (`install`, or `unlink-desktop-git` when Desktop is gone). A launcher entry that only differs from what would be written now (a Desktop update changed the system entry) is a WARNING with the same text while it has an `Exec=` line and every one still starts Desktop with our `core.hooksPath` (commits are still scanned; `status` still exits 1 on it). An entry that no longer does starts Desktop unscanned: a PROBLEM, `MISMATCH the launcher entry no longer sets core.hooksPath for Desktop`, like a missing entry. On macOS and Windows one `info` line when Desktop is found in the default place, recommending the latest release ([install.md](install.md#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git)).
 
 **Auto-update** ([auto-update.md](auto-update.md#auto-update---auto-update-and-update)). Judged from the state, the update record and plain files only: doctor never runs `systemctl`, `loginctl`, `launchctl` (macOS) or `schtasks` (Windows). A state file without `source_checkout` (an install whose state predates that key, or one run from a copy that is no checkout) gets no finding of any kind.
 
 | `auto_update` | Line | Severity |
 |---|---|---|
 | not `yes` | `auto-update: off` | info |
-| any, checkout recorded and present | `auto-update: the installed version <installed> is older than <checkout>/VERSION (<checkout version>); install from the checkout: <checkout>/bin/git-secret-guard install`, when the checkout's plain `VERSION` file is newer than the state's `version` **or** the installed copy's `VERSION` (the version-gap rule of `update`). The plain file is read, never git objects, so a follower can read it. A version that is not `x.y.z` gives no line | PROBLEM |
+| any, checkout recorded and present | `auto-update: the installed version <installed> is older than <checkout>/VERSION (<checkout version>); install from the checkout: <checkout>/bin/git-secret-guard install`, when the checkout's plain `VERSION` file is newer than the state's `version` **or** the installed copy's `VERSION` (the version-gap rule of `update`). A version that is not `x.y.z` gives no line | PROBLEM |
 | `yes` | `auto-update: the recorded checkout <path> is missing; ...` | PROBLEM |
-| `yes` | `auto-update: timer inactive: <why>`, at most one: an update unit is missing or not ours, `timers.target.wants/git-secret-guard-update.timer` is missing (the timer is not enabled), the timer unit has no `OnUnitActiveSec` line install writes, the record cannot be read or its `checked_at` is not a UTC time, or the last check is older than 3 × the interval + 1h (the interval comes from the timer unit: `1h`, or the test value `<n>s`). Without a record the timer unit's modification time stands in for the last check, so a timer that never ran is reported once the same limit has passed. When the clock can be read, a finding from the age rule ends with the hint `; see: journalctl --user -u git-secret-guard-update.service (without a user journal: cat <state dir>/update)` (the path shell-quoted; without the `cat` part when the record cannot be read). `status` applies the same age rule as a WARNING ([install.md](install.md#status-and-version)) | PROBLEM |
+| `yes` | `auto-update: timer inactive: <why>`, at most one: an update unit is missing or not ours, `timers.target.wants/git-secret-guard-update.timer` is missing (the timer is not enabled), the timer unit has no `OnUnitActiveSec` line install writes, the record cannot be read or its `checked_at` is not a UTC time, or the last check is older than 3 × the interval + 1h (the interval comes from the timer unit: `1h`, or the test value `<n>s`). Without a record the timer unit's modification time stands in for the last check, so a timer that never ran is reported once the same limit has passed. When the clock can be read, a finding from the age rule ends with the hint `; see: journalctl --user -u git-secret-guard-update.service (without a user journal: cat <state dir>/update)` (no `cat` part when the record cannot be read). `status` applies the same rule as a WARNING ([install.md](install.md#status-and-version)) | PROBLEM |
 | `yes` | `auto-update: linger is off for <user> (/var/lib/systemd/linger/<user> is missing); ... run: loginctl enable-linger` | WARNING |
-| any, the update record a signature skip (`bad-signature`, `bad-signing-key`, `no-signing-key`, `no-ssh-keygen`) | `auto-update: the last update refused a release (<reason>): <detail>; nothing was installed`, the detail without a final period (git's `No principal matched.` stays as written in the record and in `status`) ([signed releases](auto-update.md#signed-releases)) | WARNING |
+| any, the update record a signature skip (`bad-signature`, `bad-signing-key`, `no-signing-key`, `no-ssh-keygen`) | `auto-update: the last update refused a release (<reason>): <detail>; nothing was installed` ([signed releases](auto-update.md#signed-releases)) | WARNING |
 | `yes`, none of the PROBLEMs | `auto-update: on, following <checkout> every 1h; last check <checked_at> <result> <reason>` (or `no update run is recorded yet`) | ok |
 
 **On macOS** the update LaunchAgent plist (`com.lightspeeddms.git-secret-guard.update.plist`) takes the place of the two units: the same `timer inactive` finding names the plist, the interval is its `StartInterval`, the age rule reads its mtime when no run is recorded and its hint names `update.log`, and there is no `timers.target.wants` check and no linger warning ([auto-update.md](auto-update.md#auto-update---auto-update-and-update)).
 
-**On Windows** the update wrapper `update-task.cmd` takes the place of the two units: `auto-update: timer inactive: <path> is missing` (or `was not written by git-secret-guard`) is the unit finding, the interval is always `1h`, the age rule reads the wrapper's mtime when no run is recorded and its hint names `update.log`, there is no linger line, and `schtasks` is never run.
+**On Windows** the update wrapper `update-task.cmd` takes the place of the two units: `auto-update: timer inactive: <path> is missing` (or `was not written by git-secret-guard`) is the unit finding, the interval is always `1h`, the age rule reads the wrapper's mtime when no run is recorded and its hint names `update.log`, and there is no linger line.
 
 **LLM check.** After auto-update the machine section prints the [LLM check status](llm-scan.md#status-and-doctor).
 Machine discovery does not exclude repository directories. LLM warnings count in the report's warning total.
-
-These are machine lines like the others: a PROBLEM is recorded in the findings record and comes back in `--recheck`.
 
 ## Repository discovery
 
@@ -112,8 +103,7 @@ With no `--roots` the root is **your home directory** (`$HOME`), on Linux, macOS
 the directories it names. Every directory at most **31 levels** below a root that holds a `.git` entry (directory or
 file) is a repository: `ROOT/a`, `ROOT/a/b`, ... down to `ROOT/d1/.../d31`, and the root itself. The search is bounded on purpose; a repository
 deeper than that is not found. `node_modules` directories are not entered, at any depth. **Hidden directories below a
-root are not entered** (a name that starts with `.`, at any depth; nobody keeps source code there, and test suites leave
-fixture repositories in such folders), so a repository inside one is not found and an unreadable one is no finding; a
+root are not entered** (a name that starts with `.`, at any depth; test suites leave fixture repositories in such folders), so a repository inside one is not found and an unreadable one is no finding; a
 repository's own `.git` is found as before, and a root named with `--roots` is searched even when its own name starts with
 `.` (`--roots ~/.cache`). Commit scanning is unaffected: the hook scans every commit in any repository where it is enabled.
 Symlinks are not followed. **On macOS a default run also leaves out `~/Library`** (system data; reading it raises privacy
@@ -199,12 +189,13 @@ The text below is what `doctor` prints to a pipe, a file or a log, and it is byt
 machine:
   ok       installed: version <x.y.z> (state /home/me/.local/state/git-secret-guard/state)
   ok       state records: 2 placed hash(es), 0 original(s) moved aside
-  ok       hook: hook.git-secret-guard.event=pre-commit and commit-msg, command=/home/me/.local/share/git-secret-guard/hooks/secret-scan (executable)
+  ok       hook: hook.git-secret-guard.event=pre-commit and commit-msg, command=<the command install writes> (executable)
   ok       trufflehog: /home/me/.local/bin/trufflehog 3.99.2 (pinned 3.99.2)
   ok       betterleaks: /home/me/.local/bin/betterleaks 1.9.0 (pinned 1.9.0)
   ok       jq: /usr/bin/jq
   ok       setsid: /usr/bin/setsid
   ok       timeout: /usr/bin/timeout
+  ok       bash: /usr/bin/bash
   ok       core.hooksPath: no global value
   ok       git: /usr/local/bin/git 2.56.0
   WARNING  git: /usr/bin/git is git 2.52.0; it ignores config-based hooks without any message, so commits made with it are NOT scanned
@@ -217,7 +208,7 @@ summary: 57 repos, 56 covered
 warnings: 1 (listed above, they do not change the exit status)
 ```
 
-`<x.y.z>` stands for the installed version (the `VERSION` the state records). The machine section is always printed in full, in this order: install, state records and last install, hook config, tools and the rule file, timer,
+The example is abbreviated; `<x.y.z>` stands for the installed version (the `VERSION` the state records). In a full report the machine section comes first, in this order: install, state records and last install, hook config, tools and the rule file, timer,
 `core.hooksPath`, system git takeover, SmartGit, GitHub Desktop, auto-update, the release key, llm-scan, an unfinished git build, then every reachable git. Unreadable
 directories follow under `not searched:` (see discovery). Only repositories with a finding follow it. A repository counts as
 **covered** when it has no PROBLEM (warnings and info do not change that). `warnings:` appears only when there are some.
@@ -236,10 +227,10 @@ These are doctor's own statuses. A failure of the CLI before doctor starts (a li
 bootstrap, a missing GNU tools directory on macOS) exits 1 with its message and no report.
 
 PROBLEM, WARNING and info are the three severities; a PROBLEM names what to do (`run git-secret-guard install`, remove a
-key from a named file). Nothing from a file's content, a secret or the environment is printed: not a reason text, not a
-command override value, not the probe value of the pre-flight. Repository names, paths and tool-provided text pass
-through a filter that turns control characters into `?`, as the hook does. Values doctor cuts (a
-repository-local `core.hooksPath` value at 120 characters, a catch-all pattern at 60, state record words at 80, git's own
+key from a named file). No environment value, reason text, hook `command` or `event` value or pre-flight probe value is
+printed; the config values doctor does show are the ones below. Repository names, paths and tool-provided text pass
+through a filter that turns control characters into `?`, as the hook does. Values doctor cuts (an `enabled` value at 40
+characters, a repository-local `core.hooksPath` value at 120, a catch-all pattern at 60, state record words at 80, git's own
 error text at 200) end with `…`, and a value that fits is printed whole, so a cut path is never mistaken for a complete,
 different one. Two exceptions: a global `core.hooksPath` value in the machine section is printed whole, and the line
 quoted from a malformed state file is cut at 80 characters without `…` (the message around it is cut at 200 with `…`).
@@ -247,8 +238,7 @@ quoted from a malformed state file is cut at 80 characters without `…` (the me
 **Limits.** The hook-effective check runs in every worktree, but the HEAD files (`.secret-scan-ignore`, `.gitleaks.toml`)
 are read at the HEAD of one checkout: the main checkout when the search found it, otherwise the first linked worktree it
 found. Another worktree on another branch can carry a different `.secret-scan-ignore`, which is not read. A linked worktree outside `--roots` is not checked: only `.git` entries under the roots are looked at, even when its
-main repository is inside them. Bare repositories, repositories deeper than 31 levels below a root and repositories
-inside a hidden directory below a root are not found.
+main repository is inside them. What the search does not find: [Repository discovery](#repository-discovery).
 Doctor reports what the config files say: before it looks it drops every variable that `git rev-parse --local-env-vars`
 lists, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` included, so a switch-off exported in your shell (or `--no-verify`)
 is not visible to it. A git older than 2.54 shows up only as the git warning above. `doctor` does not ask systemd whether
@@ -257,7 +247,7 @@ the timer is enabled (see below).
 ## The findings record and `--recheck`
 
 A finished full run (manual or from the timer) writes `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/findings`: the run
-time and one line per **PROBLEM**, the text exactly as printed (so already free of values and control characters). WARNING
+time and one line per **PROBLEM**, its finding text exactly as printed (so already free of values and control characters). WARNING
 and info are never recorded. It is **doctor's one and only write**; a run that ends with exit status 2 does not touch it,
 and a write that fails makes the run exit 2.
 
@@ -302,7 +292,7 @@ shape (`machine:` and `repos with findings:`, PROBLEM lines only), so a caller c
 
 | `--recheck` exit status | Meaning |
 |---|---|
-| 0 | nothing remains (no findings file, a zero-byte one or one without findings), or the global config selection differs from the installation's: **nothing is printed and no git runs** |
+| 0 | nothing remains (no findings file, a zero-byte one or one without findings: **nothing is printed and no git runs**), or the global config selection differs from the installation's (nothing is printed) |
 | 1 | at least one PROBLEM remains (printed) |
 | 2 | it could not run: invalid record, git older than 2.54, a record that cannot be written, a lock that stays taken |
 
@@ -337,9 +327,7 @@ is active, remove <lock>`. A lock that can be neither created nor read is `canno
 before it changes anything; when a live run holds it, uninstall changes nothing (the installed CLI, the hook section, the
 share dir and the state stay), exits 1 and says to run `uninstall` again once no doctor run is active. Otherwise it removes
 the record and every `findings.XXXXXX` temp file with the rest and releases the lock before the state directory
-goes. Residual: two
-runs that both find the same dead holder can each remove a lock the other just made, a window of microseconds that needs a
-crashed holder first.
+goes.
 
 ## The weekly timer
 
@@ -365,12 +353,12 @@ without an absolute `HOME`). Because doctor
 exits 1 on a PROBLEM, the unit is shown as failed in `systemctl --user status git-secret-guard-doctor.service` whenever
 the machine has a finding, which is what a timer can act on.
 
-- **Without `--with-timer` nothing is installed**, and `systemctl` is never called (a timer an earlier install recorded
-  only has its own units refreshed, see below).
+- **Without `--with-timer` nothing is installed**, and `systemctl` is called only for `--auto-update` (a timer an earlier
+  install recorded only has its own units refreshed, see below).
 - **In WSL** `--with-timer` needs systemd running in the distribution; without it (and always on WSL 1) install refuses
   before any change, see [WSL](platforms.md#wsl-windows-subsystem-for-linux).
 - `systemctl` is looked up on `PATH` at install time, and its absolute path is written to the settings file as
-  `SYSTEMCTL_BIN`, like `jq`, `setsid` and `timeout`. Uninstall and doctor use that path and never search `PATH`
+  `SYSTEMCTL_BIN`, like `jq`, `setsid` and `timeout`. Uninstall runs that path and doctor checks it; neither searches `PATH`
   (`test_systemctl_is_looked_up_only_in_lib_install_sh`). A missing `systemctl` refuses the install before anything changes.
 - Before any change `install --with-timer` asks your systemd user manager a read-only `systemctl --user show --property=Version`;
   without an answer (no session bus, no linger) it refuses with `--with-timer needs your systemd user manager, and it cannot be
@@ -412,7 +400,7 @@ schtasks /Delete /TN git-secret-guard-doctor /F
 ```
 
 - The task keeps the coverage reminder current: doctor rewrites its findings record on every run, and commits read it.
-- Like a failed systemd unit, the task shows last result `1` whenever doctor found a PROBLEM.
+- The task's last result is doctor's exit status: `1` whenever doctor found a PROBLEM. The project's tests do not run this recipe.
 - This task is yours: `uninstall` does not know about it, so delete it before you uninstall, or it fails every week.
 
 ## The weekly timer on macOS (launchd)
@@ -428,8 +416,8 @@ tail ~/.local/state/git-secret-guard/doctor.log                            # rea
 It writes `~/Library/LaunchAgents/com.lightspeeddms.git-secret-guard.doctor.plist` and loads it with
 `launchctl bootstrap gui/<uid> <plist>`. The plist runs `<recorded bash> <share>/bin/git-secret-guard doctor` (the bash recorded
 as `BASH_BIN`, because the CLI needs bash 4.4 and a LaunchAgent does not use your shell), every Monday at 10:00
-(`StartCalendarInterval`; launchd runs a slot missed while the Mac slept once it wakes, but not a slot missed while the Mac
-was powered off, so unlike `Persistent=true` on Linux a week can pass without a run). Its
+(`StartCalendarInterval`; per launchd.plist(5) a slot missed while the Mac slept runs once it wakes, and nothing promises
+a run for a slot missed while it was powered off, so unlike `Persistent=true` on Linux a week can pass without a run). Its
 `EnvironmentVariables` hold the `PATH` of the git install found first followed by `/usr/local/bin:/usr/bin:/bin`, and each of
 `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and `GIT_CONFIG_GLOBAL` that was set when you ran install (a LaunchAgent
 starts with a bare environment). Stdout and stderr go to `doctor.log` in the state directory, which uninstall removes.
@@ -437,17 +425,16 @@ starts with a bare environment). Stdout and stderr go to `doctor.log` in the sta
 - **Without `--with-timer` no doctor plist is installed**, and `launchctl` is called only for `--auto-update` (its own
   LaunchAgent, [auto-update](auto-update.md#auto-update---auto-update-and-update)).
 - `launchctl` is looked up on `PATH` only by install, and its absolute path is written to the settings file as
-  `LAUNCHCTL_BIN`, like `SYSTEMCTL_BIN` on Linux. Uninstall and doctor use that path and never search `PATH`
+  `LAUNCHCTL_BIN`, like `SYSTEMCTL_BIN` on Linux. Uninstall runs that path and doctor checks it; neither searches `PATH`
   (`test_launchctl_is_looked_up_only_in_lib_install_sh`). A missing `launchctl` refuses the install before anything changes.
 - Before any change `install --with-timer` runs a read-only `launchctl print gui/<uid>`; an account with no login to the Mac's
   desktop (SSH only) has no such domain, and install refuses with `--with-timer needs the launchd domain gui/<uid> of a login to
   this Mac's desktop, and it cannot be reached` instead of failing at `bootstrap` after every change (#95), the probe
   `--auto-update` makes too, run once when both flags are given.
 - The state records `timer_installed=yes` before the plist is written, so an interrupted install can still be uninstalled.
-  The plist is written atomically. It starts with the xml declaration and the DOCTYPE; the marker is an XML comment on line 3
-  (Python's `plistlib` rejects a comment ahead of the DOCTYPE and launchd's libxpc parser is not CoreFoundation, so
-  `plutil -lint` passing proves nothing about launchd; the standard header is used. An XML comment
-  cannot hold a double hyphen, so the marker differs from the systemd one). Install refuses to overwrite a plist with the same label that it did not write, before
+  The plist is written atomically. It starts with the standard xml declaration and DOCTYPE; the marker is an XML comment on
+  line 3 (`plutil -lint` passing proves nothing about launchd's own parser; an XML comment cannot hold a double hyphen, so
+  the marker differs from the systemd one). Install refuses to overwrite a plist with the same label that it did not write, before
   anything changes; uninstall leaves such a plist alone and says so.
 - A path or variable is XML-escaped (`&`, `<`, `>`, `"`); a control character cannot be written into a plist at all and
   refuses the install. A relative `GIT_CONFIG_GLOBAL` is refused like on Linux.
@@ -467,7 +454,7 @@ starts with a bare environment). Stdout and stderr go to `doctor.log` in the sta
   the unload is what failed, and running `uninstall` again finishes.
 - `doctor` reports a PROBLEM when the state says a timer is installed and the plist is missing or not ours, or `LAUNCHCTL_BIN`
   in the settings cannot run. It does not ask launchd whether the agent is loaded.
-- **macOS 13 and later shows a "Background Items Added" notice** when the agent is first loaded; the item is named `bash`,
+- **macOS 13 and later showed a "Background Items Added" notice** (observed 2026-11-18) when the agent was first loaded; the item is named `bash`,
   because the plist runs the Homebrew bash. If you turn it off in System Settings (Login Items, Allow in the Background),
   macOS stops running the agent. `doctor` cannot detect that (it reads the plist and the settings, it does not ask launchd),
   so a report that stops arriving is the sign; turn the item back on there.
@@ -542,10 +529,7 @@ and `autoupdate_status_lines` turns the same result into `auto-update: installed
   Tests: `test_an_interrupt_during_discovery_stops_doctor_and_leaves_no_find_behind` (stalled `find` stand-in, Ctrl-C to doctor's
   group, exit 130, stand-in gone) and `test_the_discovery_finds_run_in_the_foreground_not_in_a_process_substitution`.
   Bash defers a trap until the foreground child exits, so a TERM or HUP sent to doctor's pid alone now waits for the walk (Ctrl-C, the timeout and cgroup stops signal the group and are unaffected); same trade-off as `hooklist_read`.
-  **Measured on Linux (bash 5.3.9, Fedora 44):** against the old process-substitution code the behaviour test fails (`find (pid ...) was
-  still running after SIGINT ended doctor`), so the leak was real there too, not only on the Mac; it passes with the foreground
-  form. **Mac (`macos-suite`, macOS 26.7.2 arm64, Homebrew bash 5.3.20):** both new tests PASS with the foreground form.
-  The old code was not run on the Mac, so the Mac leak itself stays unmeasured; the Linux failure on the same bash series is the evidence.
+  Evidence: on Linux bash 5.3.9 the old process-substitution code fails the behaviour test; both tests pass on Linux and macOS.
 - **Worktrees**: `doctor_check_worktrees` runs `doctor_repo_hook` per checkout; repeats are dropped through `DR_SEEN` and
   `DR_TREE_LABEL`.
 - **Time bounds**: `doctor_bound_git` writes a `git` shim (first on `PATH`, also `GSG_GIT`) that runs git under
@@ -574,7 +558,8 @@ and `autoupdate_status_lines` turns the same result into `auto-update: installed
   config cannot replace machine or repository findings. The format stays at version 1. See `test_reminder_global_config.sh`.
 - **Lock** (`doctor_rec_lock`): stale when the holder is dead or the link is older than a minute (`doctor_rec_lock_old`).
   On Windows the wait also stops at `GSG_FINDINGS_LOCK_WAIT_SECONDS_WINDOWS` (45): 300 attempts there outlast the one-minute
-  stale age (probed), and a live holder would be broken instead of refused.
+  stale age (probed), and a live holder would be broken instead of refused. Residual: two runs that both find the same dead
+  holder can each remove a lock the other just made, a window of microseconds that needs a crashed holder first.
   **A directory at the lock path:** `ln -s PID DIR` makes `DIR/PID` and returns 0, so every run would think it holds the
   lock. A symlink whose text is all digits is a lock link whatever it points at (`doctor_rec_pid_link`; a directory named
   like the pid may exist, `-d` follows the relative target): `doctor_rec_attempt` never runs `ln` on it, because `ln` would
@@ -592,7 +577,7 @@ and `autoupdate_status_lines` turns the same result into `auto-update: installed
   update records `skipped locked` (detail `a directory, not a lock, is at <path>`, the reason first because the detail is
   cut at 160 characters), install and uninstall refuse as for a live holder.
   Git Bash `ln -s` refuses a missing target, so the lock sets `MSYS=winsymlinks:sys` inline; uninstall needs this lock too. Tests shorten the wait with a stand-in `sleep` on the sandbox `PATH`, not a production flag. `uninstall_run` takes the lock
-  right after `state_read`, holds it through `uninstall_steps`, releases it on every return path and only then removes the
+  after `state_read`, the takeover check and the update lock (`autoupdate_lock_take`), holds it through `uninstall_steps`, releases it on every return path and only then removes the
   state dir; the refused-lock test reruns with the **installed** CLI (a checkout-run test once hid a half-done uninstall).
   The lock-scope guard is a source test, because the probes are bash builtins no `PATH` stand-in can see.
 - **systemd timer**: units carry `GSG_TIMER_MARKER` on line 1 and only marked files are touched. `SYSTEMCTL_BIN` is in the

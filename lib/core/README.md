@@ -6,15 +6,14 @@ Used by the hook and the CLI. Holds `common.sh` (constants, `load_settings`, the
 (the commit message check), `llm-settings.sh` and `llm-notice.md` (the LLM check's settings).
 
 - **LLM check settings.** `llm-settings.sh` needs `common.sh` and `llm-cli/registry.sh` sourced first (it refuses to load otherwise); `llm-cli/claude.sh`
-  is needed for `llm_adapter_display`. It holds the settings file `llm-scan` in the state dir (`llm_settings_read` validates it: rc 0 read or absent, 1 unreadable, 2 malformed; the file is opened once and read as one snapshot, counted in bytes, and a NUL byte or a size of 13,065 bytes or more is malformed; the folder is always `state_dir_path`, never an inherited `GSG_STATE_DIR`;
-  `llm_settings_apply OP` (`enable`, `disable`, `reenable` for install: `enabled=1`, cooldowns kept, rc 4 when not off, and the other operations) rewrites it under the `llm-scan.lock` folder, bounded by `GSG_LLM_LOCK_TRIES` and `GSG_LLM_LOCK_POLL`, from a temp file and a rename),
-  the cooldown reader `llm_cooldown_get`, the cause texts `llm_cause_text`, the outcome record `llm-scan.last` (`llm_record_write` and `llm_record_read`, nine fixed lines
-  holding only epochs, counts and the words of the failure model), the repository opt-out `llm_optout_read` (`git config --local --type=bool gsg.llmScan`), and the
-  first-use notice `llm_notice_text` (text in `llm-notice.md`, revision `GSG_LLM_NOTICE_REV`). The CLI (`lib/cli/llm_scan.sh`), status and doctor
-  (`lib/inspect/llm_status.sh`) and install (`lib/install/install_llm_notice.sh`) call it.
+  is needed for `llm_adapter_display`. It holds the settings file `llm-scan` of the state dir (`llm_settings_read`; `llm_settings_apply OP`
+  rewrites it under the `llm-scan.lock` folder), the cooldowns, the cause texts, the outcome record `llm-scan.last`, the repository
+  opt-out `gsg.llmScan` and the first-use notice (`llm-notice.md`, `GSG_LLM_NOTICE_REV`); return codes and bounds are in each
+  function's header. The CLI (`lib/cli/llm_scan.sh`), status and doctor (`lib/inspect/llm_status.sh`) and install
+  (`lib/install/install_llm_notice.sh`) call it.
 
 - **Commit identity.** `git_identity_read` in [common.sh](common.sh) reads each Git author or committer identity into
-  `GSG_IDENT_NAME`, `GSG_IDENT_EMAIL`, and `GSG_IDENT_FULL`. The commit-message scanner scans the full identity. The LLM
+  `GSG_IDENT_NAME`, `GSG_IDENT_EMAIL`, and `GSG_IDENT_FULL`. The hook scans the full identity as a scope of its own; the LLM
   answer checker uses the same fields to filter identity findings.
 - **LLM CLI lookup.** Source `common.sh`, `llm-cli/registry.sh`, `llm-cli/claude.sh`, and `llm-locate.sh` in that order.
   The first name in `GSG_LLM_CLIS` is the default adapter. In `llm-cli/claude.sh`, `llm_cli_claude_describe` reads the filled platform

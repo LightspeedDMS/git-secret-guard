@@ -1,7 +1,7 @@
 # Contributing to git-secret-guard
 
-Thanks for helping. git-secret-guard is plain bash (no Python or Node), and it guards commits for people who rely on
-it, so changes are held to a high bar: every behaviour has a test, and every user-visible behaviour is documented.
+git-secret-guard is bash, with a few PowerShell and `.cmd` entry points under `bin/` for Windows; no Python or Node. A change
+comes with tests for its behaviour and docs for what a user sees.
 
 ## Reporting
 
@@ -68,15 +68,11 @@ sits where it would not be found).
 Run the suite from a clone with the project's release tags (a plain `git clone` has them): a shallow clone (`--depth 1`) fails
 `tests/autoupdate/test_signed_update.sh`, which installs the real v1.5.1.
 
-With more than one job (`GSG_TEST_JOBS`, the CPU count on Windows) the runner starts the files with the highest known cost first, so a long file does
-not start behind short ones and stretch the end of the run. The costs are the seconds per file in `tests/test-costs.list` (Windows column on
-Windows, Linux column elsewhere and as the tie-break); a file missing from the list, or on a malformed line, starts first. Only the start order
-changes: the results are still printed in the order the files were given (by base name when no argument names them), and a run with one job is untouched.
-A run with more than one job also prints one line `TIME    <name> <seconds>s` (for example `TIME    test_status 416s`) right after the results of each file: the
-whole seconds the file ran, measured in its worker from just before it starts to just after it ends, so the time of a file is not the time it is printed at. A log timestamp is
-the print time, which is why the Windows column comes from these lines in the `windows-suite` log. List them with `grep -E '(^| )TIME    '` (a raw CI log has a timestamp before each line). To update a value, take the
-per-file time from the `TIME` lines of a CI log or time `tests/run.sh FILE`, and edit that line; `tests/project/test_cost_list.sh` fails on a test file without a
-line, a line for a file that is gone, a repeated name and a malformed line.
+With more than one job (`GSG_TEST_JOBS`, the CPU count on Windows) the runner starts the files with the highest cost in
+`tests/test-costs.list` first (Windows column on Windows, Linux column elsewhere); a file missing from the list starts first. The results
+still print in the given order. Such a run also prints `TIME    <name> <seconds>s` after each file, the seconds it ran (a log timestamp is
+only the print time). To update a cost, take that line from a CI log (`windows-suite` for the Windows column) or time `tests/run.sh FILE`;
+`tests/project/test_cost_list.sh` fails on a test file without a line, a line for a file that is gone, a repeated name and a malformed line.
 
 Always go through the runner on macOS and Windows: on macOS it puts Homebrew's bash and the GNU tools first on `PATH`, on
 Windows it fetches the test tools and `tests\run.cmd` finds Git for Windows' bash (never the WSL one in `System32`).
@@ -88,13 +84,11 @@ on `PATH` and a git of 2.54 or newer, and a non-login shell (an `ssh host comman
 PATH=/usr/local/bin:/usr/local/opt/coreutils/libexec/gnubin:$PATH GSG_TEST_GIT=/usr/local/bin/git /usr/local/bin/bash tests/run.sh
 ```
 
-Apple Git (`/usr/bin/git`) is older than 2.54 there, which is why `GSG_TEST_GIT` names the Homebrew one. Homebrew builds every formula from
-source on that Mac, so the first setup takes about an hour and a half; the suite itself runs as on any Mac.
+Apple Git (`/usr/bin/git`) is older than 2.54 there, which is why `GSG_TEST_GIT` names the Homebrew one.
 
 On Windows a test that cannot apply there is reported as `SKIPPED` with its reason, never as passed: see
-[what the suite covers on Windows](docs/platform-testing.md#the-test-suite-on-windows). The suite is slower there, because starting
-a process costs far more than on Linux: files run in parallel by default (`GSG_TEST_JOBS` sets how many, default the number of
-processors; also on Linux and macOS, where the default is one), and during development it is best to run the files you touched.
+[what the suite covers on Windows](docs/platform-testing.md#the-test-suite-on-windows). The suite is slower there; files run in parallel
+by default (`GSG_TEST_JOBS`, default the number of processors there and one on Linux and macOS).
 
 The runner prints one `PASS`, `FAIL` or `SKIPPED` line per test and ends with `SUMMARY: N passed, N failed, N skipped (total N)`;
 it exits 0 only when nothing failed. A test file is killed after `GSG_TEST_FILE_TIMEOUT` seconds (default 900, 2400 on Windows),
@@ -115,7 +109,7 @@ they are not part of `tests/run.sh`.
   `claude` CLI, [tests/scan/README.md](tests/scan/README.md#the-claude-stand-in)) exist to drive cases the real tools cannot produce on demand.
 - **No secret-looking literals, anywhere.** Fake credentials are built at runtime from fragments (`fake_aws_key`,
   `fake_github_token` in `tests/support/lib.sh`) and never printed. `tests/project/test_quality.sh` scans the tree with the real
-  scanners, and this repository is guarded by its own hook.
+  scanners.
 - **Never dump the environment** (`env`, `set`, `export -p`) in a test or debug hook: it can print real tokens.
 - **Fail closed.** When the hook cannot scan what it is meant to scan, it blocks the commit and says why: an unusable
   tool, a settings or exemption file it cannot load, a failed extraction, an LFS object it cannot verify, a scanner that
@@ -124,7 +118,8 @@ they are not part of `tests/run.sh`.
   [docs/scan.md](docs/scan.md#limits). Check every return value, keep
   loops bounded, use `set -u`.
 - **Lint clean:** shellcheck 0.11.0 with no findings (info included). Comments use the coded form `# ^ tag clause`,
-  checked by `awk -f tests/comment-rules.awk FILE` (`tests/run.sh tests/project/test_quality.sh` runs both).
+  checked by `awk -f tests/comment-rules.awk FILE` (`tests/run.sh tests/project/test_quality.sh` runs both). A local named like a
+  sourced array (`lines`) trips SC2178/SC2128; names must not be confusable (`INSTALL_TIMEOUT_BIN` is a path).
 - **Keep files under 1000 lines;** split by responsibility when one grows past that.
 - **Document behaviour changes** in the matching file under `docs/` (and `README.md` when it is part of the overview).
   `tests/project/test_quality.sh` checks several documented promises.
@@ -175,14 +170,13 @@ the other entry points stay directly in `tests/`; nothing else does. `tests/proj
    (`test_the_hook_never_looks_tools_up_on_PATH`).
 2. **The line** in `gitup_registry` (`lib/gitup/gitup.sh`). Every class `gitup_os_class` detects (`rpm`, `ubuntu`, `debian`, `macos`, `windows`, `wsl`, `other`) has its line, and
    all have a module except `other) REPLY="" ;;`, the one reserved line left: a module for `other` replaces its `REPLY=""` by `REPLY=<module>`. A new class also needs
-   `gitup_os_class` to detect it, and adds its own `name) REPLY=<module> ;;` line before `other)`. **Keep the comment line between the entries:** git treats two changed
-   lines that touch as one conflict (real merges showed it); with a comment line between them, branches that each change a different existing line merge cleanly. Two
-   branches that both add a line at the same place still conflict. `test_branches_that_each_take_one_reserved_registry_line_merge_without_conflicts` (`tests/gitup/test_gitup_contract.sh`) runs those merges
-   on a copy of the registry where every class line is made reserved (`REPLY=""`), so it always runs and needs no reserved line in the library. The registry is a plain `case`; there is no globbing and no
-   generated name outside `gitup_call`. `gitup_os_class` already detects every class, WSL (class `wsl`, the wrapper module `lib/gitup/gitup_wsl.sh`) included. Shared files a module branch does
-   not edit: `tests/coverage.sh` globs `lib/gitup/gitup*.sh`, the registry test reads the class list from the library, the merge test (`test_branches_that_each_take_one_reserved_registry_line_merge_without_conflicts`) takes the class lines from the library, the CLI loads only the shared `gitup` and
-   `gitup_source`, a module sources its own helper libraries (`gitup_rpm.sh` does it for `gitup_takeover.sh`), and the contract tests use synthetic classes
-   (`gu_tree_add_class` in `tests/support/gitup.sh`), so they need no edit. **What a class branch does edit:** the tests that pin today's refusal for that class, because the
+   `gitup_os_class` to detect it, and adds its own `name) REPLY=<module> ;;` line before `other)`. **Keep the comment line between the entries:** git
+   merges two branches that each change a different existing line cleanly only with a line between them; two that add a line at the same
+   place still conflict (`test_branches_that_each_take_one_reserved_registry_line_merge_without_conflicts`, `tests/gitup/test_gitup_contract.sh`). The registry is a
+   plain `case`; there is no globbing and no generated name outside `gitup_call`. A module branch edits no shared file: `tests/coverage.sh`
+   globs `lib/gitup/gitup*.sh`, the registry and merge tests read the class lines from the library, the CLI loads only the shared `gitup` and
+   `gitup_source`, a module sources its own helper libraries (`gitup_rpm.sh` does it for `gitup_takeover.sh`), and the contract tests use
+   synthetic classes (`gu_tree_add_class` in `tests/support/gitup.sh`). **What a class branch does edit:** the tests that pin today's refusal for that class, because the
    refusal goes away when the class gets a module (`test_a_class_with_no_module_keeps_todays_refusal_and_offers_nothing` in `tests/gitup/test_gitup.sh`, the cases of that class
    in `tests/install/test_prerequisites.sh`, and the takeover refusal in `tests/gitup/test_gitup_takeover.sh`). Two branches that both change the same test conflict there; agree who
    goes first.
@@ -245,14 +239,13 @@ The copy of the script on the pull request's base judges it, so a change to the 
 `.github/scripts/check-dco.sh origin/main HEAD` (exit 0 all signed, 1 unsigned commits, 2 a usage or git error; a range of more
 than 1000 commits, `DCO_MAX_COMMITS`, is refused rather than cut short).
 
-**Dependabot's pull requests** (`.github/dependabot.yml`) are the one exception. Dependabot cannot sign off as its author: its
-trailer names `support@github.com`, its commits a noreply address, and GitHub has no setting to change either. CI passes the
-pull request's author from the event (`DCO_PR_AUTHOR`), and when that author is `dependabot[bot]`, a commit whose author is
-exactly `dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>` passes without a sign-off; the pass line counts
-them. Anyone can write that author into a commit, but not open a pull request as `dependabot[bot]`, so the same commit in anyone
-else's pull request fails. Any other commit on a Dependabot branch, a maintainer's fix-up included, needs its author's sign-off
-as usual. Only someone with write access can push to Dependabot's branch, so the exception trusts them not to push a commit
-authored as Dependabot. How such a pull request is handled: [docs/agents.md](docs/agents.md#dependabot-pull-requests).
+**Dependabot's pull requests** (`.github/dependabot.yml`) are the one exception: its trailer names `support@github.com`, its
+commits a noreply address. CI passes the pull request's author from the event (`DCO_PR_AUTHOR`), and when that author is
+`dependabot[bot]`, a commit whose author is exactly `dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>` passes
+without a sign-off; the pass line counts them. Anyone can write that author into a commit, but not open a pull request as
+`dependabot[bot]`, so the same commit in anyone else's pull request fails. Any other commit on a Dependabot branch, a maintainer's
+fix-up included, needs its author's sign-off; the exception trusts those with write access, the only ones who can push there, not
+to author a commit as Dependabot. How such a pull request is handled: [docs/agents.md](docs/agents.md#dependabot-pull-requests).
 
 ## Pull requests
 
@@ -277,7 +270,7 @@ authored as Dependabot. How such a pull request is handled: [docs/agents.md](doc
      can only run on a Mac to that list (the `macos-list-complete` job fails when one is missing).
    - **A docs-only pull request** (every changed file is Markdown, `*.md`, other than `lib/cli/usage.md`, the CLI help the tests
      read) skips `suite (head)`, `suite (base)`, `compare`, `windows-suite`, `macos-suite` and `macos-list-complete` (branch
-     protection takes a skipped job as passed). The `docs` job runs instead, in a few minutes: `tests/project/test_quality.sh` (docs lint,
+     protection takes a skipped job as passed). The `docs` job runs instead: `tests/project/test_quality.sh` (docs lint,
      links) and every test file that reads a Markdown file of the project (`.github/scripts/docs-tests.sh` lists them), and it
      fails on any failure. If the `plan` job fails, no suite is skipped: the head suites all run, without a base run (so any
      failure counts), and `docs` is skipped.
@@ -286,7 +279,8 @@ authored as Dependabot. How such a pull request is handled: [docs/agents.md](doc
    request: see [CI on real platforms](docs/platform-testing.md#ci-on-real-platforms) and
    [WSL test runs](docs/platform-testing.md#wsl-test-runs). `release.yml` runs only when a release tag is pushed or by hand
    ([Versions](#versions)), never on a pull request.
-5. Link the issue in the PR description. The pull request template (`.github/pull_request_template.md`) holds this list as a checklist.
+5. Link the issue in the PR description. The pull request template (`.github/pull_request_template.md`) asks for it, the tests you
+   ran and a checklist of sign-off, tests, docs, `VERSION` and secrets.
 
 ## Versions
 
@@ -308,12 +302,11 @@ and `status` shows it). It follows [Semantic Versioning](https://semver.org/):
   never moved: [docs/agents.md](docs/agents.md#releases).
 - **Docs, tests and CI only** keep the version: merged alone, they need no release. Tests read `VERSION`, never a literal.
 - **After the release pull request is merged** its merge commit on `main` gets the tag `v<VERSION>`, **signed** with a
-  maintainer's SSH release key, and the tag is pushed. Installs check every release tag against the recorded release keys, so an unsigned tag is installed by no one.
-  The key is unlocked into `ssh-agent` only (`ssh-add -t 600 <encrypted private key file>`), the tag signed through the agent
-  (`git -c gpg.format=ssh -c user.signingkey=<public key file> tag -s v<VERSION> -m "v<VERSION>" <merge commit>`), and the agent
-  emptied (`ssh-add -D`): the decrypted key never touches disk. Step by step, with the check before the push: [docs/agents.md](docs/agents.md#releases).
-  The tag ruleset `release tags v*` lets only the maintainers create a `v*` tag. A tag is never moved, replaced or deleted and re-created: a
-  mistake gets the next version.
+  maintainer's SSH release key, and the tag is pushed. Installs and auto-update check release tags against the recorded release keys
+  ([docs/auto-update.md](docs/auto-update.md#signed-releases)). The key is unlocked into a dedicated `ssh-agent`, never the one of
+  your SSH logins, and the decrypted key never touches disk: [docs/maintainers.md](docs/maintainers.md#sign-a-release); step by step,
+  with the check before the push: [docs/agents.md](docs/agents.md#releases). A tag is never moved, replaced or deleted and re-created:
+  a mistake gets the next version.
 
 ## License
 

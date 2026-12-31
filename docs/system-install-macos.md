@@ -15,7 +15,7 @@ cd / && env -i /bin/bash /opt/src/git-secret-guard/bin/git-secret-guard uninstal
 ## Trust: the Homebrew owner
 
 Homebrew belongs to one account, not to root. A system install runs Homebrew's bash, git and GNU tools as root. Whoever owns
-the Homebrew prefix can therefore **act as root** through them. git-secret-guard does not hide this:
+the Homebrew prefix can therefore **act as root** through them.
 
 - The first `install --system` needs `--trust-homebrew-owner <account>`, naming the account that owns `<prefix>/bin`. The
   account must exist in the local directory (`dscl .`) and must be that owner. Otherwise the install refuses with
@@ -23,7 +23,8 @@ the Homebrew prefix can therefore **act as root** through them. git-secret-guard
 - The choice is recorded in `/private/var/db/git-secret-guard/brew-owner` (root, mode 600): the uid, name, prefix and time.
   Reruns, `uninstall --system` and the hourly update use the record. `uninstall --system` removes it, also after a first
   install that was rolled back (`removed the Homebrew owner record <path>`), so the next install needs the flag again.
-- If the prefix changes hands, every `--system` command refuses until the flag names the new owner again:
+- If the prefix changes hands, every `--system` command refuses until the flag names the new owner again (`update --system` takes
+  no flag: run `install --system --trust-homebrew-owner <account>`):
   `--system on macOS needs --trust-homebrew-owner <account>: <prefix> belongs to <name> (uid N), and the record names ...`.
 - `uninstall`, `status` and `doctor --system` take the flag for one run, and do not record it. As root, without a record and
   without the flag, every `--system` command exits 2 at the start, before it reads anything else, when every formula is
@@ -78,9 +79,9 @@ the generation's `settings` first on `PATH`. macOS has no `setpriv`, so there is
 
 ## Apple Git
 
-`/usr/bin/git` (the Xcode or Command Line Tools git) is older than 2.54 and ignores config hooks. Commits made with it, from
-Xcode or from tools that call it, are **not scanned**. Install and `status --system` name it: `... ignores config hooks: its
-commits are not scanned; use <prefix>/bin/git`.
+`/usr/bin/git` (the Xcode or Command Line Tools git) is a separate git. Install and `status --system` say which case holds: not
+installed; older than 2.54, so commits made with it, from Xcode or from tools that call it, are **not scanned** (`... ignores config
+hooks: its commits are not scanned; use <prefix>/bin/git`); or new enough, and then whether it reads the same system config.
 
 ## The LaunchDaemon (`--auto-update`)
 
@@ -96,20 +97,18 @@ both.
 
 - **Loading.** The install runs `launchctl enable`, then `bootstrap`, then checks that the label is loaded from our plist.
   A plist without our marker, or our label loaded from another file, is refused and never replaced.
-- **Off and uninstall.** Before `--no-auto-update` and `uninstall --system` take the lock, the daemon is disabled and booted out,
-  the same as the systemd pause. An update never stops its own job. A run in progress is not killed: after the disable they print
-  `waiting for a running update of <label>` once and wait for it to end (at most 120 checks, 1 s apart). A run still going after
-  that makes the command refuse with `nothing changed`; the job is enabled again, unless it was already disabled by hand before
-  the command, in which case it stays disabled.
-- **Removal.** `--no-auto-update` and `uninstall --system` boot the job out and wait for it to be gone, at most 20 polls
-  0.5 s apart. Only then do they remove the plist, the action and the checkout. A job still loaded after that is a named
-  failure, and nothing is removed.
+- **Off and uninstall.** Before `--no-auto-update` and `uninstall --system` take the lock, the daemon is disabled, the same as the
+  systemd pause; an update never stops its own job. A run in progress is not killed: they print `waiting for a running update of
+  <label>` once and wait for it to end (at most 120 checks, 1 s apart); a run still going then makes the command refuse with
+  `nothing changed`, and the job is enabled again unless it was disabled before the command. Under the lock they boot the job out
+  and wait for it to be gone (at most 20 polls 0.5 s apart), and only then remove the plist, the action and the checkout; a job
+  still loaded is a named failure, and nothing is removed.
 - **Status.** The job row reads `LaunchDaemon <label>, every hour; last exit N (R runs)`, from `launchctl print`. Other rows:
   - `missing`: not loaded;
   - `disabled`: listed by `launchctl print-disabled system`;
   - `loaded from another file`: the file's path is not printed.
 
-  launchd has no next-run time.
+  The row gives no next-run time.
 
 ## The account audit: `doctor --system`
 
@@ -138,8 +137,8 @@ with these differences:
   `sys_status_ld_row`, `acct_tcc_scope` with `GSG_UNAME_S=Darwin`), and they run on both platforms.
 - **Pending record.** On macOS it also holds `cfg_owner=uid:gid`, read through `sys_pending_load` and checked by
   `sys_record_value_ok`.
-- **The hook's tools under a GUI `PATH`.** A commit from a GUI app runs the hook with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`,
-  where macOS 12 has no `sha256sum`, `timeout` or `setsid`. Each generation's `settings` records `GNUBIN_DIR` = the protected
+- **The hook's tools under a GUI `PATH`.** A commit from a GUI app can run the hook with a minimal `PATH`
+  (`/usr/bin:/bin:/usr/sbin:/sbin`), which holds no GNU `timeout` or `setsid` and, on older macOS, no `sha256sum`. Each generation's `settings` records `GNUBIN_DIR` = the protected
   coreutils `gnubin` of the prefix (`sys_gnubin_dir`); the hook and the generation check put it first on `PATH`. jq, the
   scanners, `setsid` and `timeout` are recorded absolute paths. The update checkout's git runs with `GIT_CONFIG_NOSYSTEM=1` and
   `credential.helper=`, so Homebrew's `osxkeychain` helper in `<prefix>/etc/gitconfig` is never asked (#189 D3).

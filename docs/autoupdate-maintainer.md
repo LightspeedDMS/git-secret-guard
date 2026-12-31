@@ -5,11 +5,11 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
 `lib/autoupdate/timer.sh`, the removal `lib/install/uninstall.sh`. All are lifecycle libraries: none is in `GSG_HOOK_LIBS`, and `autoupdate` is in
 `GSG_LIFECYCLE_RE` (`test_the_hook_never_loads_the_install_time_libraries`).
 
-- **Every doubtful case is a skip, never a guess.** A skip sets the outcome and returns before anything is changed; exit 0 is
+- **Every doubtful case is a skip, never a guess.** A skip sets the outcome and returns before the share, the state or `HEAD` changes (a
+  failed fetch can still have moved `refs/remotes/origin/main`; the record is written); exit 0 is
   for `current`, `updated` and `skipped`, 1 for `failed` (`autoupdate_finish`). The skip tests compare the share files, the
-  state file and the checkout's refs, `HEAD` and status before and after. One test runs every group in turn, each removing its
-  obstacle again, and ends in one control run that installs once every obstacle is gone
-  (`test_every_doubtful_case_is_skipped_and_nothing_changes`). The owner's checks keep their order, shallow,
+  state file and the checkout's refs, `HEAD` and status before and after
+  (`test_every_doubtful_case_is_skipped_and_nothing_changes`, ending in a control run that installs). The owner's checks keep their order, shallow,
   no origin, not on `main`, dirty (`autoupdate_owner_checks`). `bad-version` for the installed version is judged in
   `autoupdate_prepare`, before the fetch, so that skip leaves the refs alone too.
 - **The off check comes before the lock.** `autoupdate_run` reads the state, and with `auto_update` not `yes` prints the one
@@ -17,13 +17,13 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   plus `auto_update=no` would write a `locked` record. Under the lock the state is read again (`autoupdate_cycle`), so an
   install that finished a moment ago is seen.
 - **The role is a pure function of the two paths** (`autoupdate_role`: `[ -O co ] && [ -O co/.git ]`; rc 1 when `.git` is no
-  directory). It has no seam: `test_the_role_is_a_pure_function_of_the_two_paths` uses a `.git` that is a link to the
+  directory; Windows asks git instead, see below). It has no seam: `test_the_role_is_a_pure_function_of_the_two_paths` uses a `.git` that is a link to the
   root-owned `/usr`, and the follower
   tests replace the function in the test shell and run git with `GIT_TEST_ASSUME_DIFFERENT_OWNER=1`, under which every git
   call on the checkout fails unless it carries the follower's `safe.directory`
   (`test_a_follower_installs_from_the_tag_export_and_never_fetches`). A follower owned by a real second user runs only in the
   container (`tests/platform/autoupdate.sh`, `autoupdate-e2e.sh`, and the probe `autoupdate-probes.sh`).
-- **Every git call** goes through `AU_GIT` (`autoupdate_git_init`): `-c core.fsmonitor=false --no-optional-locks`, for a
+- **Every git call on the checkout** goes through `AU_GIT` (`autoupdate_git_init`): `-c core.fsmonitor=false --no-optional-locks`, for a
   follower `-c safe.directory=<checkout>` (the exact path, command line only), then `-C <checkout>`. `autoupdate_git_env`
   unsets git's repository-local variables (a calling hook's `GIT_DIR` cannot redirect the cycle) and exports
   `GIT_TERMINAL_PROMPT=0`. Each call runs in the foreground into `git.out` and `git.err` of the work dir and its `$?` is
@@ -47,9 +47,8 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   in `$(( ))` (a leading `08` is an error there; alone, `gitup_version_at_least` reads a missing part as 0 and would take
   `1.0` for `1.0.0`).
 - **The merge target is the checked commit id**, `git merge --ff-only $AU_SIGNED_COMMIT`, after
-  `merge-base --is-ancestor HEAD $AU_SIGNED_COMMIT` and followed by the assertion that `HEAD` is that commit. The fast-forward
-  makes no merge commit (`test_the_owner_moves_to_the_newest_released_tag_and_installs_from_its_export`). Nothing turns the
-  owner's hooks off.
+  `merge-base --is-ancestor HEAD $AU_SIGNED_COMMIT` and followed by the assertion that `HEAD` is that commit
+  (`test_the_owner_moves_to_the_newest_released_tag_and_installs_from_its_export`). Nothing turns the owner's hooks off.
 - **The version-gap rule** (`autoupdate_needs_install`). `install_write_state` records the new `version` before
   `install_publish` runs, so after a failed copy the state names a version that is not installed. "Needs install" is
   therefore: newer than the state's `version` **or** newer than `$GSG_SHARE/VERSION`, and an installed copy without a
@@ -77,7 +76,7 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   `GIT_NO_REPLACE_OBJECTS=1` (`test_a_replace_ref_in_the_checkout_cannot_swap_the_checked_commit`). A tag not signed returns
   `AU_RC_UNSIGNED`; `autoupdate_pick_signed` tries **every** candidate newest first (maintainer decision A, no count cap; the list is
   bounded by `GSG_UPDATE_MAX_TAGS`), and no verify-tag starts `GSG_UPDATE_SCAN_SECONDS` (600) after the first (failed run), so a client
-  behind a key rotation installs the transition first however many releases followed it
+  behind a key rotation installs the transition first within those bounds
   (`test_a_client_offline_across_a_key_rotation_installs_the_transition_first`, six releases after it). A follower
   makes one scan: `autoupdate_tags_select HEAD X` (tags merged into HEAD, none newer than X), `autoupdate_head_tagged` (HEAD must be
   the captured commit of vX, else `not-at-tag`), then the same `autoupdate_pick_signed` over vX and the older tags needing installing
@@ -108,8 +107,8 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   checkouts so) is "not a verified release"; a `.git` with content and no `HEAD` refuses
   (`test_a_populated_git_dir_without_head_refuses_before_any_change`), as do a repository git cannot read, a failed call, more than
   `GSG_UPDATE_MAX_TAGS` tags at HEAD and a timeout. HEAD's commit id is taken once; the tags at it come from one
-  `for-each-ref --points-at=<id>` with their object ids, which verify-tag checks. The copied files are compared with that commit
-  through the fresh index (`read-tree <id>`, `diff --no-ext-diff --no-textconv --quiet`, `ls-files --others`), so index flags cannot
+  `for-each-ref --points-at=<id>` with their object ids, which verify-tag checks. A fresh index (`read-tree <id>`, `ls-files --others`)
+  finds untracked files, and the copied files' bytes are compared as under **Verified bytes** below, so index flags cannot
   hide a change (`test_an_assume_unchanged_file_cannot_pass_for_the_signed_one`). The precheck probes ssh-keygen with a real sign,
   find-principals and verify (`install_release_key_keygen_probe`); an install with auto-update (flag or recorded) refuses without a
   usable one (decision B, `test_an_auto_update_install_without_a_usable_ssh_keygen_refuses_before_any_change`). It runs
@@ -131,7 +130,7 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   there, not the preparation, the staging or `install_share_tidy`, and exits with them after
   (`test_an_int_to_the_whole_group_during_the_shielded_rename_exits_130_consistent`; a signal while the temp file is made leaves
   share and record as they were, `test_an_int_to_the_whole_group_while_the_record_temp_file_is_made_changes_neither_share_nor_record`). **KILL has no automatic repair**
-  (round 4 maintainer decision: the earlier `release_key_settle` could not run without the share and trusted leftovers by shape).
+  (maintainer decision: a repair could not run without the share and would trust leftovers by shape).
   Each case fails safe, as docs/auto-update.md states: (a) no share, the timer's `update` cannot start (exit 127, nothing changes),
   `install` again restores (`test_a_kill_between_the_two_renames_leaves_no_share_until_install_runs_again`); (b) a record behind the
   share, or none, update reads the record only (`bad-signature` or `no-signing-key`), `install` again records through the
@@ -142,10 +141,10 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   (`test_a_leftover_beside_the_share_is_removed_only_when_provably_ours`); the remove-or-name step is `install_leftover_remove`
   (over the checks of `install_leftover_ours`), shared with `install_release_key_tidy`, which runs right after it and removes a
   stale `allowed_signers.staged.??????` of the state dir (a regular file, never this run's `IRK_RECORD_TMP`), the file a KILL in
-  (a) or (b) leaves behind (review r6 N1; `test_the_next_install_removes_only_a_staged_record_file_provably_its_own`).
+  (a) or (b) leaves behind (`test_the_next_install_removes_only_a_staged_record_file_provably_its_own`).
   `uninstall_update_record` removes it with the state (`test_uninstall_right_after_a_killed_install_removes_the_staged_record_file`).
-  The `staged.` part is a name no user picks: a bare six-character suffix took a user's `allowed_signers.backup` (review r7 N3;
-  `test_a_record_copy_named_allowed_signers_backup_survives_install_and_uninstall`).
+  The `staged.` part is a name no user picks: a bare six-character suffix took a user's `allowed_signers.backup`
+  (`test_a_record_copy_named_allowed_signers_backup_survives_install_and_uninstall`).
   **Verified bytes:** `install_release_key_tree_blobs` lists `ls-tree -r --full-tree` of HEAD's commit for the copied items (at most
   `GSG_RELEASE_TREE_MAX_FILES`), and each work-tree file must be a regular file whose `hash-object --no-filters` equals its blob, so
   autocrlf, smudge filters and `ident` cannot pass a changed byte (`test_a_crlf_or_smudged_work_tree_file_is_no_verified_release`).
@@ -182,9 +181,9 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   (`test_archive_filter_and_export_attributes_observation`); the trust section of the user docs states this, keep the two in
   step. `X` comes from `git show HEAD:VERSION`, never from the work tree file.
 - **The child install runs in the foreground, with no flags** (`autoupdate_child_install`):
-  `GSG_UPDATE_LOCK_PID=$$ env -u CLICOLOR_FORCE timeout -k 30 1800 <work dir>/tree/bin/git-secret-guard install "${GSG_UPDATE_INSTALL_ARGS[@]}" </dev/null`, stdout and stderr into
+  `GSG_UPDATE_LOCK_PID=$$ GSG_UPDATE_SIGNED_TAG=$AU_SIGNED env -u CLICOLOR_FORCE -u GSG_INSTALL_HINT_FILE timeout -k 30 1800 <work dir>/tree/bin/git-secret-guard install "${GSG_UPDATE_INSTALL_ARGS[@]}" </dev/null`, stdout and stderr into
   files, `$?` taken, the files then copied to the run's own stdout and stderr (`CLICOLOR_FORCE` is dropped because a line of
-  `install.err` goes into the record `status` shows, and escape codes must not). No flag means no `--upgrade-git`,
+  `install.err` goes into the record `status` shows, and escape codes must not; the hint file is the one-line installer's). No flag means no `--upgrade-git`,
   `--take-over-system-git` or `--replace-hooks-path`, and no terminal means no prompt. It does mean the automatic SmartGit and
   Desktop steps of a plain install (`preferences.yml`, the Desktop launcher and hooks directory; no package manager and no
   Flatpak sandbox removal without a terminal). **The one switch** is the array `GSG_UPDATE_INSTALL_ARGS` in
@@ -193,22 +192,23 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   install keeps the recorded `source_checkout`, and as a plain install over `auto_update=yes` it refreshes the units and
   enables nothing. **Nothing is sourced after the child returns:** the installer has replaced the share tree the running
   shell's libraries came from. `updated` needs exit 0 **and** `$GSG_SHARE/VERSION` equal to `X`
-  (`test_an_installer_that_exits_0_without_installing_is_a_failure_and_a_sound_release_recovers`); the old copy keeps
-  scanning after a failure (`test_a_failed_child_install_keeps_the_old_copy_and_the_next_run_retries`: the installed files, the
-  state, the global hook config and the tool files are byte-identical). bash runs a trap only after its foreground child
-  returns, so a signal during the child install waits for it, at most the 1800 second bound.
+  (`test_an_installer_that_exits_0_without_installing_is_a_failure_and_a_sound_release_recovers`); nothing is rolled
+  back: a child that fails before `install_publish` leaves the old copy
+  (`test_a_failed_child_install_keeps_the_old_copy_and_the_next_run_retries`: the installed files, the
+  state, the global hook config and the tool files are byte-identical), one that fails after it leaves the new one. bash runs a trap only after its foreground child
+  returns, so a signal during the child install waits for it, at most 1830 s (the 1800 s bound plus the 30 s `KILL` grace).
 - **The lock and its let-in rule** (`autoupdate_lock_take`: 0 taken or let in, 1 held by a live run or a directory in the
   way, see [doctor.md maintainer notes](doctor.md), 2 the lock could not be made). The lock is `doctor_rec_lock` with a
   path (`lib/inspect/doctor_findings.sh`, whose defaults are still the findings lock): one attempt, a live holder refuses unless
-  the link is older than `GSG_UPDATE_LOCK_MAX_AGE_MIN` (120; a run holds it for about 33 minutes at its bounds, the
+  the link is older than `GSG_UPDATE_LOCK_MAX_AGE_MIN` (120; a run holds it for at most the 5200 s sum above, the
   findings lock for milliseconds). A process is **let in without taking the lock** only when
   the lock names `GSG_UPDATE_LOCK_PID` and that pid is its parent or its grandparent (`autoupdate_is_ancestor PID ""`; the
   machine let-in of #188 passes the holder's start time as the second argument, reads the ppid from `/proc/<pid>/stat` and
-  checks the identity, see [system-install.md#maintainer-notes](system-install.md#maintainer-notes)). The
+  checks the identity, see [system-install-autoupdate-maintainer.md](system-install-autoupdate-maintainer.md)). The
   grandparent is needed because the child install's parent is `timeout`; `$PPID` alone lets nobody in. A process let in
   never releases the lock (`AU_LOCK_HELD` stays 0). A wrong or missing `GSG_UPDATE_LOCK_PID` is refused
   (`test_a_child_of_the_lock_holder_is_let_in_and_leaves_the_lock`, `test_the_child_install_of_an_update_run_is_let_in`).
-  Where `ps -o ppid= -p` does not work nobody is let in. `install` takes the lock twice over
+  On the per-user route off Windows, a failing `ps -o ppid= -p` lets nobody in. `install` takes the lock twice over
   (`install_update_lock`): the early call (end of `install_prepare_update`) only when the state dir exists, since
   `autoupdate_lock_take` creates that directory, a lasting change before the last refusable step; `install_update_lock late`, after
   the tool checks and right before `install_release_key_judge` (#104: it reads the record again under the lock and can still
@@ -235,10 +235,8 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   change, no reload, and an existing macOS install is stamped from the first run of the new version. `autoupdate_run` asks `autoupdate_log_target`
   right after `paths_init`: true only when **both** stdout and stderr are the file `GSG_UPDATE_LOG`, so merging stderr into the stamped stream never moves an error line where it
   did not go before. The test asks the open descriptors, not a path: `{ out="$(stat -c '%d:%i' - <&3)" && err="$(stat -c '%d:%i' - <&4)"; } 4>&2 2>/dev/null 3>&1` (the order is not free: redirections run left to right and a closed stdout makes `3>&1` fail, which bash would print on the real stderr, possibly the log; `test_a_closed_stdout_leaves_no_redirection_error_from_the_detection`; GNU `stat` on
-  `-` is an fstat of stdin; the group makes fds 3 and 4 copies of the original stdout and stderr) against `stat -L -c '%d:%i' -- "$GSG_UPDATE_LOG"`. The first
-  version tested `[ /dev/stdout -ef "$GSG_UPDATE_LOG" ]`: it was proven on Windows (all 23 tests of `test_autoupdate_schtasks` passed under real `cmd`, stamped runs
-  included) and failed only on macOS (nothing stamped, no start line, no rotation), so a path through `/dev/stdout` is not trusted there. The descriptor method has
-  Linux evidence so far; its Windows and macOS evidence comes from the next CI run. `stat` comes from `PATH` like the other tools of `update` (`wc`, `mv`, `ps`): `brew_use_gnubin` puts GNU coreutils first on a Mac, and Linux
+  `-` is an fstat of stdin; the group makes fds 3 and 4 copies of the original stdout and stderr) against `stat -L -c '%d:%i' -- "$GSG_UPDATE_LOG"`. Not
+  `[ /dev/stdout -ef "$GSG_UPDATE_LOG" ]`: on macOS it found nothing (no run was stamped). `stat` comes from `PATH` like the other tools of `update` (`wc`, `mv`, `ps`): `brew_use_gnubin` puts GNU coreutils first on a Mac, and Linux
   and Git for Windows ship it; a BSD `stat`, a missing one or a closed descriptor fails the test, which is the unstamped behaviour of a run without this feature
   (`test_a_stat_that_fails_means_not_the_log_and_the_run_stays_unstamped`, `test_the_log_is_known_by_the_identity_of_the_open_descriptors`). When a logged-form test
   fails, its message carries `ul_report`: the bash `-ef` results, the `stat` of fd 1, of fd 2 and of the path, and what `autoupdate_log_target` answered, so the CI
@@ -272,9 +270,8 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
     outcome is never changed (`test_a_log_over_the_bound_is_rotated_to_one_previous_file_and_a_smaller_one_is_appended_to`,
     `test_a_rotation_that_cannot_happen_is_said_and_the_run_goes_on`). On Windows the wrapper holds the log open during the run and Windows refuses to rename an open
     file, so `schtasks_cmd_text` rotates in `cmd` **after** the run, when the log is closed (macOS rotates at the start of a run, in bash). The wrapper is the old one
-    with the update line changed from `>` to `>>` (exactly one byte longer) and everything new after it: `set "GSG_RC=%errorlevel%"`, then
-    `if exist "<log>" for %%F in ("<log>") do if %%~zF GTR <max> move /y "<log>" "<log>.1" >nul 2>&1` (`if exist` first: for a missing file `%%~zF` is empty and the
-    `if` is a syntax error), then `exit /b %GSG_RC%`, so the wrapper exits with update's status whether the log was rotated or not. **Why this layout:** an install made
+    with the update line changed from `>` to `>>` (exactly one byte longer) and everything new after it (`schtasks_tail_text`: keep the status, rotate, exit
+    with update's status whether the log was rotated or not). **Why this layout:** an install made
     earlier has the old wrapper, and the first auto-update to this version runs it; its child install rewrites `update-task.cmd` (`schtasks_refresh`, a rename over
     the file) while `cmd` still reads it, and `cmd` reopens a batch file by name and seeks to the byte offset it saved after the update line. With every header line
     and the update line in place, that offset lands on the last byte of the new update line (a bare newline) and `cmd` goes on with the `set` line: the transition
@@ -306,7 +303,7 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   unit's environment, would write the timer back to `1h`
   (`test_the_update_service_carries_the_test_interval_only_when_it_is_set`,
   `test_an_install_with_the_interval_of_the_service_keeps_the_timer`). The timer sets no `AccuracySec`, so systemd's default
-  of one minute applies and a 20 second test timer can fire late: give a poll loop room for it. The units are parsed by the
+  of one minute (`systemd.timer(5)`) applies and a 20 second test timer can fire late: give a poll loop room for it. The units are parsed by the
   real `systemd-analyze` where it exists (`test_the_update_units_pass_systemd_analyze_verify`).
 - **Windows** adds `lib/platform/schtasks.sh` (the adapter), `lib/platform/winupdate.sh` (re-exec, ownership probe) and four small branches in
   `lib/autoupdate/autoupdate.sh`, each behind `tools_is_windows` and each answering a probe made on Windows Server 2019 with Git for Windows:
@@ -358,28 +355,15 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   lifecycle stand-in records calls (it keeps one loaded flag per label, so the tests assert the exact call logs); only `plutil -lint` on the update plist is
   Mac-only (`tests/macos-only.list`).
 - **The real Task Scheduler, run by hand (2026-11-23).** Two runs on a Windows Server 2019 test machine (build 17763, Git for Windows 2.56.0,
-  an account in Administrators, driven over ssh with a key), each from a clean profile: a clone over HTTPS with `main` at `v1.2.0`,
-  `install --auto-update`, `v1.3.0` the newest tag of the origin. The table is in
-  [platform-testing.md](platform-testing.md#auto-update-through-the-real-task-scheduler).
-  - **The task as install creates it:** principal `LogonType Interactive`, `RunLevel Limited` (schtasks prints `Logon Mode: Interactive only`), one
-    trigger that starts at the minute of the install and repeats every `PT1H`, `Last Result` 267011 (0x41303) until a first run.
-  - **Run 1, the user logged on at the console** (logon type Interactive): `schtasks /Run` moved the install from 1.2.0 to 1.3.0, 8 s from
-    `run started` to `updated` in `update.log`, record `role=owner`, `result=updated`, the checkout at `v1.3.0^{commit}` and not past it.
-    With the trigger replaced (once, then every 5 minutes) the scheduler started the task by itself and the run answered `current`.
-  - **Run 2, nobody logged on** (`query user` lists no session; an ssh key login is a network logon), logon type Interactive: `schtasks /Run`
-    prints `SUCCESS: Attempted to run the scheduled task` and exits 0, and nothing starts. `Last Run Time` and `Last Result` 267011 do not change,
-    no `update.log` and no record are written. The same at two times of a replaced trigger. Each time the Task Scheduler operational log (disabled on
-    that machine until the run enabled it) holds event 332, `Task Scheduler did not launch task ... because user ... was not logged on when the
-    launching conditions were met`. 13 minutes after install, both with exit 0: `status` `ok` without a `last check:` line, `doctor` `ok` with
-    `no update run is recorded yet`.
+  an account in Administrators, driven over ssh with a key); results in
+  [platform-testing.md](platform-testing.md#auto-update-through-the-real-task-scheduler). The task install creates has principal
+  `LogonType Interactive`, `RunLevel Limited`, one trigger from the minute of the install repeating every `PT1H`, and `Last Result` 267011
+  (0x41303) until a first run. With nobody logged on (an ssh key login is a network logon) nothing starts, and the operational log holds event 332.
   - **Logon type S4U, an observation and not a supported setup** (decided in #73: the logged-on limit is accepted on Windows, the task keeps
-    the logon type Interactive and install does not set S4U). In run 2 the same task with only its principal replaced
-    (`LogonType S4U`, `RunLevel Limited`, the same user, no stored password; `Set-ScheduledTask -Principal`) ran with nobody logged on: `/Run`
-    updated 1.2.0 to 1.3.0 in the same 8 s with result 0, and a replaced trigger started it twice (`current`); log lines, record and checkout equal
-    those of run 1. In the ssh session `USERDOMAIN` was `WORKGROUP`, and an account name built from it was refused (`No mapping between account
-    names and security IDs was done.`); the name built from `COMPUTERNAME` was accepted.
-  - **The wrapper was not rewritten** by the child install of either update (same text, same modification time), and the child install left the
-    S4U principal as it was. **`uninstall`** deleted the task in both runs, in run 2 with its principal and its trigger changed (event 141).
+    the logon type Interactive and install does not set S4U). The same task with only its principal replaced (`LogonType S4U`, no stored
+    password; `Set-ScheduledTask -Principal`) ran with nobody logged on. In the ssh session `USERDOMAIN` was `WORKGROUP`, and an account name
+    built from it was refused (`No mapping between account names and security IDs was done.`); the name built from `COMPUTERNAME` was accepted.
+  - The child install rewrote neither the wrapper nor the S4U principal; **`uninstall`** deleted the task in both runs (event 141).
   - **Not run:** S4U set by a standard user or without elevation, or through `schtasks.exe`; a stored-password logon type and the SYSTEM account;
     `install --auto-update` again over a task switched to S4U (`/Create ... /F` may put the principal back); the hourly trigger as install writes
     it firing at its own hour, and a reboot; the age findings of `status` and `doctor` for a task that never ran; an origin that needs
@@ -393,8 +377,8 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   through `timer_interval_seconds` of `lib/autoupdate/timer.sh`, the one parser and constant of the grammar `1h` or `<n>s`, also used by the
   report; anything else fails closed), `update.log`, `GSG_UPDATE_ENV_NAMES` in the plist environment as the Linux update service
   carries them, and the shared update `PATH` (`timer_update_path`, see the next note; on macOS it puts the directory of the
-  recorded bash right after the git directory, `test_the_update_agent_path_holds_the_recorded_bash_dir_after_the_git_dir`). The run `RunAtLoad` starts at load meets the update
-  lock install still holds (a first install takes it too, #104) and is then recorded as `skipped locked`; the next hourly run is the
+  recorded bash right after the git directory, `test_the_update_agent_path_holds_the_recorded_bash_dir_after_the_git_dir`). The run `RunAtLoad` starts at load can meet the update
+  lock install still holds (a first install takes it too, #104) and is then recorded as `skipped locked`; the next hourly run is then the
   first real one. The labels and paths are
   `GSG_LAUNCHD_UPDATE_LABEL`, `GSG_UPDATE_AGENT_PLIST` and `GSG_UPDATE_AGENT_LOG` in `lib/core/state.sh`. Install side:
   one `install_update_precheck` for both platforms (the WSL check and the user manager probe are the Linux-only steps; the last
@@ -406,7 +390,7 @@ Behaviour: [Auto-update](auto-update.md#auto-update---auto-update-and-update). I
   `install_update_check_target`, used by the precheck and again by `install_prepare_update`; `install_enable_update` calls
   `launchd_enable update <enable flag>` on macOS. The messages have the Linux shape (`LJ_VERB` gives `could not enable`, the update
   success line is `auto-update timer enabled (<plist>); read its output with: cat <log>`); only the doctor agent keeps its own words.
-  Uninstall: `uninstall_agents` (update first) calls `uninstall_agent <job> <recorded yes|no>`. `lib/autoupdate/autoupdate.sh` is untouched.
+  Uninstall: `uninstall_agents` (update first) calls `uninstall_agent <job> <recorded yes|no>`.
   Report library (`tests/autoupdate/test_autoupdate_report.sh`, the `*_on_macos_*` tests): `autoupdate_report_job` is the one table of the
   job files, schedule key, marker, reader and output hint per platform; `autoupdate_report_is_ours` and the two readers
   (`autoupdate_report_unit_seconds`, `autoupdate_report_plist_seconds`, both set `REPLY` to seconds) are the only other

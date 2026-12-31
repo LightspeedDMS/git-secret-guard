@@ -1,7 +1,8 @@
 usage: git-secret-guard <command> [options]
 
-Machine-wide secret scanning of every commit (added lines, new paths, the commit message and identity) with trufflehog and betterleaks,
-through a git config hook (git >= 2.54, events pre-commit and commit-msg).
+Secret scanning of every commit (added lines, new paths, the commit message and identity) with trufflehog and
+betterleaks, through a git config hook in your global config, or the system config with install --system
+(git >= 2.54, events pre-commit and commit-msg).
 
 commands:
   install [--replace-hooks-path] [--with-timer] [--auto-update] [--upgrade-git] [--take-over-system-git]
@@ -28,7 +29,7 @@ commands:
         that runs git-secret-guard update: a systemd user timer of its own on Linux (five minutes after
         boot, then every hour; output in the journal), a LaunchAgent of its own on macOS (every hour;
         output in update.log in the state directory), a Task Scheduler task on Windows (every hour while
-        you are logged on; output in update.log of the state directory). On both, update.log keeps the
+        you are logged on; output in update.log of the state directory). On macOS and Windows, update.log keeps the
         runs, each line stamped with its UTC time, and one earlier file (update.log.1) once it passes
         1 MiB. It follows the git checkout
         install was run from; every install run from a checkout records it, and a later plain install
@@ -47,35 +48,27 @@ commands:
         /usr/local build, keeps the originals, and makes dnf skip the git packages; undo with restore-system-git.
         On macOS it only reports that /usr/bin/git cannot be replaced (SIP), changes nothing, and install goes on;
         on any other system it is refused.
-        SmartGit is set up by a plain install, with no flag and no question: when a SmartGit settings directory
-        commits with a git older than 2.54, install points its Git Executable at the git in use (>= 2.54) and installs
-        Git LFS for it when missing (not on Windows, which refuses with repair advice; SmartGit 26.1: macOS, Linux
-        tarball or package, Linux Flatpak, Windows). It prints the plan, backs up preferences.yml with a manifest,
-        edits only the executable lines, then checks a fake-token commit is blocked; any failure restores the backup.
-        For the Flatpak it also adds a --user flatpak override, a wrapper running the host git and a
-        smartgit.vmoptions line, each recorded first and undone exactly. That override removes the SmartGit sandbox,
-        so it keeps its own yes: a question at a terminal, or --allow-smartgit-sandbox-removal; without either the
-        Flatpak is refused. Git LFS is installed without a question only where it runs as your user at a terminal
-        (brew on macOS); where it needs root (dnf, apt-get) or there is no terminal (also the unattended update),
-        install names the command to run and leaves SmartGit as it is. A refusal (SmartGit running, a wizard not
-        finished, a version not recorded, a file that is not of the recorded shape) is a printed notice with the
-        manual steps, not a failed install; status and doctor keep reporting it. A Snap is only listed.
+        SmartGit is set up by a plain install, with no flag and no question (docs/smartgit.md): a SmartGit settings
+        directory that commits with a git older than 2.54 gets its Git Executable pointed at the git in use, after a
+        backup with a manifest; a fake-token commit must then be blocked, and any failure restores the backup. The
+        Flatpak also gets an override that removes its sandbox, so it needs its own yes: a question at a terminal, or
+        --allow-smartgit-sandbox-removal. A missing Git LFS is installed only with brew at a terminal; otherwise
+        install names the command and leaves SmartGit as it is (Windows: repair Git for Windows). A refusal is a
+        printed notice with the manual steps, not a failed install; status and doctor keep reporting it.
         --dont-configure-smartgit changes nothing of SmartGit and prints the hint. --configure-smartgit is still
-        accepted and differs from a plain install in two ways: a refusal or a failure is exit status 1, and a
-        missing Git LFS is installed as before (dnf or apt-get as root, brew also without a terminal).
+        accepted: a refusal or a failure is then exit status 1, and a missing Git LFS is installed as before (dnf
+        or apt-get as root, brew also without a terminal).
         GitHub Desktop on Linux is linked by a plain install too (no flag, no question): its bundled git is older than
-        2.54 and ignores the hook. install writes ${XDG_DATA_HOME:-~/.local/share}/git-secret-guard/desktop-hooks
-        (a wrapper for every git hook but reference-transaction, whose repository hook does not run; the
-        wrappers run the scan for pre-commit and commit-msg, then the repository's own hook) and a user launcher
-        entry applications/github-desktop.desktop that starts Desktop with core.hooksPath set for it alone. It
-        checks the result with Desktop's own git first; any failure removes the files of the link. A launcher
-        file or hooks directory file that is not ours, an unreadable system launcher entry or a path that is not
-        UTF-8 is a printed notice (the file is named and kept, nothing of the link is written), not a failed
-        install. Restart Desktop from the menu afterwards; Desktop started any other way is not covered. On macOS
-        and Windows nothing is linked; install, status and doctor only recommend updating Desktop when it is found.
+        2.54 and ignores the hook. install writes wrappers in
+        ${XDG_DATA_HOME:-~/.local/share}/git-secret-guard/desktop-hooks and a user launcher entry
+        applications/github-desktop.desktop that starts Desktop with core.hooksPath set for it alone, after a check
+        with Desktop's own git; any failure removes the files of the link. A file in the way that is not ours is a
+        printed notice (named and kept, nothing of the link written), not a failed install.
+        Restart Desktop from the menu afterwards; Desktop started any other way is not covered. On macOS and Windows
+        nothing is linked; install, status and doctor only recommend updating Desktop when it is found.
         --dont-link-desktop-git writes no link (an existing link is still refreshed) and prints the note.
-        --link-desktop-git is still accepted and differs from a plain install in three ways: a refusal is exit
-        status 1 before any change, a failed self-check is exit status 1, and on macOS and Windows it is refused.
+        --link-desktop-git is still accepted: a refusal (before any change) or a failed self-check is then exit
+        status 1, and on macOS and Windows it is refused.
         Install says where the CLI is and whether its folder is on PATH. On macOS it adds one marked block to
         ~/.zprofile (zsh) or ~/.bash_profile (bash), the startup file of the account's login shell, and on Windows the
         folder to the user Path; on Linux no file is changed and the line to add is printed. Nothing is changed when the
@@ -83,22 +76,25 @@ commands:
         add is printed). --dont-change-path leaves PATH alone for that run and prints the line. The unattended install
         of update never changes PATH. A change that fails is reported with the step to do by hand and does not fail
         install. uninstall takes out exactly what install added and names what the user changed.
-        Install records the release signing key of its tree (lib/install/allowed_signers) and prints its fingerprint.
+        Install records the release signing key of its tree (lib/install/allowed_signers) and prints its fingerprint;
+        a key already recorded is replaced only by an install from a release tag it signed, or by update.
         From a checkout at a release tag vX.Y.Z it first checks that tag with that key (ssh-keygen, OpenSSH 8.2 or
-        newer) and refuses an unsigned tag or one signed by another key before any change; anything else installs and
-        says it is not a verified release. --signing-key-fingerprint refuses a tree whose key has another fingerprint
-        (the README has the project's). update installs only tags signed by the recorded key; a failed check is a skip.
+        newer) and refuses an unsigned tag or one signed by another key before any change; anything else (also no
+        usable ssh-keygen, which --auto-update refuses) installs and says it is not a verified release.
+        --signing-key-fingerprint refuses a tree whose key has another fingerprint (the README has the project's).
+        update installs only tags signed by the recorded key; a failed check is a skip.
   install --system [--auto-update | --no-auto-update] [--tools-from DIR] [--signing-key-fingerprint SHA256:...]
                    [--trust-homebrew-owner ACCOUNT] [--git ROOT]
         Machine-wide install (Linux, and macOS with Homebrew Git, as root; Windows with Git for Windows installed for all users, as
-        administrator: docs/system-install-windows.md has its paths and checks). Start it by the absolute, physical path
-        of bin/git-secret-guard in a root-owned copy outside every account home; it starts over in a clean environment
-        (env -i, a fixed PATH of root-owned folders) and refuses a source tree, folder or tool that is not root-owned,
-        is writable by group or other, carries an ACL or is reached through a link. It checks the machine (a root-owned
-        git >= 2.54, the system config git var GIT_CONFIG_SYSTEM names and its includes, the tools, the release key),
-        publishes a generation under /opt/git-secret-guard/releases, checks it runs as an ordinary account, then writes
-        the hook keys to the system config one at a time; it keeps the active and the previous generation, rolls back
-        a run that did not finish, and says "already installed" when nothing would change.
+        administrator: docs/system-install-windows.md has its paths and checks; guide: docs/system-install.md). On Linux
+        and macOS start it by the absolute, physical path of bin/git-secret-guard in a root-owned copy outside every
+        account home: it starts over in a clean environment and refuses a source tree, folder or tool that another
+        account (on macOS, other than the recorded Homebrew owner) could change or that is reached through a link.
+        It checks the machine (git >= 2.54, the system config and its includes, the tools, the release key),
+        publishes a generation (under
+        /opt/git-secret-guard/releases on Linux and macOS), checks it runs as an ordinary account,
+        then writes the hook keys to the system config one at a time; it keeps the active and the previous generation,
+        rolls back a run that did not finish, and says "already installed" when nothing would change.
         --tools-from DIR takes the scanner archives from a root-owned folder (it needs --system).
         --trust-homebrew-owner ACCOUNT (macOS) names the account that owns the Homebrew prefix: it can act as root
         through it. The first install --system needs it and records it; a changed owner refuses until it is given
@@ -106,12 +102,13 @@ commands:
         --git ROOT (Windows, with --system) names the Git for Windows folder and accepts the Git now installed there: an
         upgraded Git for Windows is refused until it is given.
         --auto-update (with --system) lets root install every release signed by the recorded key: it needs ssh-keygen,
-        a release tag at HEAD signed by the tree's key and an https origin, makes the root-owned checkout
-        /opt/git-secret-guard/checkout from that origin, records it and enables an hourly job of root (a systemd timer
-        on Linux, a LaunchDaemon on macOS, a task of SYSTEM on Windows) that runs update --system. --no-auto-update (with --system) removes that job, the checkout and the auto-update
-        records; the generation keeps scanning. Refused with --system: --with-timer, --upgrade-git,
-        --take-over-system-git, --replace-hooks-path, --configure-smartgit, --allow-smartgit-sandbox-removal, --link-desktop-git. No effect: --dont-configure-smartgit,
-        --dont-link-desktop-git, --dont-change-path.
+        a release tag at HEAD signed by the tree's key and an https origin, makes the root-owned checkout (Linux and
+        macOS: /opt/git-secret-guard/checkout) from that origin, records it and enables an hourly job of root
+        (a systemd timer on Linux, a LaunchDaemon on macOS, a task of SYSTEM on Windows) that runs update --system.
+        --no-auto-update (with --system) removes that job, the checkout and the auto-update records; the generation
+        keeps scanning. Refused with --system: --with-timer, --upgrade-git, --take-over-system-git,
+        --replace-hooks-path, --configure-smartgit, --allow-smartgit-sandbox-removal, --link-desktop-git.
+        No effect: --dont-configure-smartgit, --dont-link-desktop-git, --dont-change-path.
         Its summary names the generation CLI and the account audit: doctor --system [--with-repos].
   uninstall [--remove-tools] [--keep-system-git]
         Remove what install added and restore the recorded core.hooksPath (SmartGit and the Desktop link are
@@ -134,9 +131,9 @@ commands:
         Flatpak, the recorded override, wrapper and smartgit.vmoptions line. Git LFS packages are kept.
         Says "nothing to restore" when SmartGit was never changed.
   unlink-desktop-git
-        Undo the GitHub Desktop link install wrote: removes the launcher entry, the wrappers and the hooks directory, only files carrying
-        the marker line (anything else is named and kept). Never touches Desktop's own files or /usr. Says "nothing to unlink"
-        when there is nothing of ours. uninstall does the same.
+        Undo the GitHub Desktop link install wrote: removes the launcher entry, the wrappers and the hooks directory,
+        only files of its own (anything else is named and kept). Never touches Desktop's own files or /usr. Says
+        "nothing to unlink" when there is nothing of ours. uninstall does the same.
   status
         Show the installed version, hook command, the git in use, tool versions and the recorded core.hooksPath, in the
         sections install, git, tools, clients, auto-update (ending with the release key and whether the installed
@@ -145,10 +142,9 @@ commands:
         Exit 0 only when installed, the global config matches, git runs the hook (git hook list pre-commit and commit-msg), the
         first git on PATH is >= 2.54 and no line says MISMATCH or MISSING (tools, hook libraries, a system git takeover,
         the GitHub Desktop link, and a SmartGit settings directory while SmartGit itself is found).
-        On a terminal with a UTF-8 locale the level is an icon instead of its word (red x, yellow triangle, green check,
-        dim dot); doctor, the commit hook and the command outcome lines use the same icons. NO_COLOR (any value) turns
-        them off, CLICOLOR_FORCE (any value) turns them on for a pipe, and TERM=dumb or a non-UTF-8 locale keeps plain text.
-        Pipes, logs and the text of this help stay plain.
+        On a UTF-8 terminal the level is an icon (red x, yellow triangle, green check, dim dot), also in doctor, the
+        commit hook and the command outcome lines; a non-empty NO_COLOR or TERM=dumb keeps plain text, a non-empty
+        CLICOLOR_FORCE allows icons on a pipe. This help text is always plain.
         An account the machine-wide install alone covers sees "installed: system generation <id>" and the checks of
         that generation; with a per-user install as well, one line says which hook command wins.
   status --system [--trust-homebrew-owner ACCOUNT]
@@ -161,12 +157,12 @@ commands:
         or "off"; a system config the state no longer matches is a PROBLEM (doctor --system prints the fix).
         Any other account sees the job row alone, at most info.
         As root it ends with the accounts of the last doctor --system (WARNING at most, never the exit status).
-        Exit 0 = no PROBLEM, 1 = a PROBLEM, 2 = this account cannot read the system config.
+        Exit 0 = no PROBLEM, 1 = a PROBLEM, 2 = this account cannot read the system config or the generation.
   doctor [--roots DIR...]
         Coverage report: the machine (install, hook config, tools, core.hooksPath, old git)
         and every repository under the roots (default: your home directory, on macOS without ~/Library;
-        at most 31 levels deep, node_modules and hidden directories below a root skipped; on Linux also network
-        and FUSE mounts, and the folders listed in ~/.config/git-secret-guard/doctor-skip).
+        at most 31 levels deep, node_modules and hidden directories below a root skipped, and the folders listed in
+        ${XDG_CONFIG_HOME:-~/.config}/git-secret-guard/doctor-skip; on Linux also network and FUSE mounts).
         Lists only the repositories with findings. Exit 0 = no PROBLEM, 1 = a PROBLEM, 2 = doctor error
         (a CLI startup failure exits 1 with no report).
         Changes nothing except its findings record (plus its lock and the state dir if missing),
@@ -176,12 +172,12 @@ commands:
         --with-repos needs --system.
   doctor --system [--with-repos] [--trust-homebrew-owner ACCOUNT]
         Root (Windows: administrator), machine-wide install: the machine baseline, then every account of
-        getent passwd (macOS: the local directory; directory-service accounts make the audit incomplete; Windows: the local
-        accounts and every profile) audited as itself (setpriv, on macOS sudo -u, on Windows a one-time task, an account
-        without the right for it is incomplete; env -i, 120 seconds each): each git on the trusted PATH, where each hook key
-        comes from and which command wins; --with-repos also the repositories under its home (not for a home of / or
-        one the account does not own; on macOS not a network home nor the privacy-protected folders such as Desktop
-        and Documents, each named as not searched). Exit 0 = every account complete,
+        getent passwd (macOS: the local directory; Windows: the local accounts and every profile) audited as itself in a
+        clean environment, 120 seconds each (Windows adds 60 to start it): each git on the trusted PATH, where each
+        hook key comes from and which command wins; --with-repos also the repositories under its home (not a home
+        of / or one the account does not own; on macOS not a network home nor the privacy-protected folders, each
+        named). An account the audit cannot run as, or a directory-service account (macOS), is incomplete.
+        Exit 0 = every account complete,
         1 = a known gap, 2 = an account or the audit incomplete. Saves a private snapshot status --system reads.
         Then the auto-update rows of status --system, with the three git config lines that restore a drifted
         system config; they never change the exit status.
@@ -190,14 +186,14 @@ commands:
         2 = incomplete. Not with --roots, --recheck or --with-repos.
   doctor --recheck
         Re-check only what the findings record holds (the machine and each recorded repository), no search.
-        Prints what is still a PROBLEM, drops what was fixed or no longer exists (said on stderr), rewrites the record.
+        Prints what is still a PROBLEM, drops what was fixed or is proven gone (said on stderr), rewrites the record.
         A recorded repository in a folder doctor skips under your home is kept, not checked (said on stderr).
         No record or an empty one: prints nothing, exit 0. Exit 0 = nothing remains, 1 = a PROBLEM remains,
         2 = could not run (also an invalid record: run doctor to replace it). Takes no --roots.
   update
         One auto-update cycle, the command the timer of install --auto-update runs: the owner of the recorded
-        checkout fetches origin and fast-forwards it to the newest released tag vX.Y.Z on origin/main, any
-        other user only reads it; the install is then renewed from an export of that tag. Says "auto-update
+        checkout fetches origin and fast-forwards it to the newest tag vX.Y.Z on origin/main signed by a recorded
+        key, any other user only reads it; the install is then renewed from an export of that tag. Says "auto-update
         is off" (exit 0, nothing written) unless install --auto-update turned it on. Every other run writes its result to
         ${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/update. Exit 0 = current, updated or skipped
         (a doubtful case changes nothing and records its reason), 1 = failed.
@@ -224,7 +220,8 @@ commands:
         engine, rule, place, first commit, commits, refs and whether the work tree still holds it; values are masked
         (first 4 and last 2 characters, all * under 12). Writes nothing to the repository. --format json prints the
         versioned document of docs/audit.md, --format sarif a SARIF 2.1.0 log for code-scanning tools. Then an LLM pass sends what the scanners passed to the LLM of the
-        commit check (the first run shows what is sent and sends nothing; a rerun resumes from its checkpoint).
+        commit check (the first scan that would send shows what is sent and sends nothing; a rerun resumes from its
+        checkpoint).
         --dry-run sends nothing and estimates the pass; --fresh checks every chunk again; --no-llm skips the pass
         (a usage error with --dry-run or --fresh). Exit 0 = complete, no finding; 1 = complete, findings;
         2 = usage error; 3 = incomplete (a gap such as a shallow clone, grafts or a missing Git LFS object, an invalid

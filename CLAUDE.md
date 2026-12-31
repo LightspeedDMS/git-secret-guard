@@ -330,7 +330,7 @@ This file is an index: each topic states what must not break and links the doc h
   - **machine updater** (`update --system`, its systemd job in `lib/autoupdate/sysupdate_job.sh`): only a manual `install --system
     --auto-update` writes the job, never the update child (`SYS_UPDATE_CHILD`); a job file is ours only by its marker plus the hash in
     `autoupdate`, a drop-in or a foreign unit refuses; every check runs before the timer stops, the stop before the lock; a failed
-    job step keeps the new generation live: [system-install.md#maintainer-notes](docs/system-install.md#maintainer-notes).
+    job step keeps the new generation live: [system-install-autoupdate-maintainer.md](docs/system-install-autoupdate-maintainer.md).
 - **CI on real platforms** (`platforms.yml`): `workflow_dispatch` only, never merge a `push:` trigger; read the artifacts, not the logs;
   `ubuntu.sh` never mentions `--skip-isolation`: [platform-testing.md#ci-on-real-platforms](docs/platform-testing.md#ci-on-real-platforms).
 

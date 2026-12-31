@@ -91,7 +91,7 @@ bs_log() { if [ -f "$BS_LOG" ]; then cat -- "$BS_LOG"; fi; }
 
 bs_tag_commit() { gitx -C "$BS_SRC" rev-parse "refs/tags/$1^{commit}"; }
 
-# ^ coupled docs/install.md "What one run does" step 4 to 6; full, origin, on main, clean, HEAD at the tag => update is no skip
+# ^ coupled doc:auto-update.md#what-one-run-does step 4 to 6; full, origin, on main, clean, HEAD at the tag => update is no skip
 bs_assert_clone_at() {
     local co="$1" tag="$2"
     assert_eq "$(gitx -C "$co" rev-parse --is-shallow-repository)" false "the clone is full"

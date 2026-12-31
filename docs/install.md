@@ -20,7 +20,7 @@ git-secret-guard status             # what is installed, and whether commits can
 git-secret-guard doctor             # which repositories are not protected, and why (read-only except its findings record, see below)
 bin/git-secret-guard install --with-timer   # optional: also run doctor weekly (systemd user timer, a LaunchAgent on macOS; on Windows see doctor.md)
 bin/git-secret-guard install --auto-update  # optional, Linux, macOS and Windows: also follow the checkout's released tags hourly (see Auto-update below)
-bin/git-secret-guard install --dont-configure-smartgit --dont-link-desktop-git  # leave SmartGit and GitHub Desktop as they are for this run
+bin/git-secret-guard install --dont-configure-smartgit --dont-link-desktop-git  # this run sets up neither SmartGit nor a new Desktop link
 bin/git-secret-guard install --dont-change-path  # optional: leave PATH alone and print the step to do by hand (the CLI row below)
 git-secret-guard uninstall          # put back what was there before
 ```
@@ -36,20 +36,17 @@ than 2.54 or missing, `install` offers to upgrade it on RHEL, Rocky, AlmaLinux, 
 [platforms.md](platforms.md#rhel-rocky-and-fedora-rpm)), on Ubuntu and Debian (see [platforms.md](platforms.md#ubuntu-and-debian-apt)), inside WSL when the distribution is one of those (see [platforms.md](platforms.md#wsl-windows-subsystem-for-linux)), on macOS (see [platforms.md](platforms.md#macos-homebrew)) and on Windows (see [platforms.md](platforms.md#upgrading-git-for-windows)).
 If you decline, and on every other platform, it refuses and prints how to get a newer git.
 
-> **Warning, old git.** On Windows, check the git your IDE or GUI client bundles: it is often not the one on `PATH`. The
-> example below is the RHEL host, where `/usr/bin/git` is 2.52.
+> **Warning, old git.** On Windows, check the git your IDE or GUI client bundles: it is often not the one on `PATH`.
 >
 > Any git older than 2.54 ignores config hooks: no error, no scan. `install` warns
-> for every other reachable git older than 2.54 (all `git` on `PATH` plus `/usr/bin/git` and the git GitHub Desktop bundles at `/usr/lib/github-desktop/resources/app/git/bin/git`, which the warning names: a commit made by it was measured to skip the scan, see [CI on real platforms](platform-testing.md#ci-on-real-platforms); no warning for it once [the Desktop link](#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git) is current; on this machine
-> `/usr/bin/git` is 2.52) and goes on, because the git that matters is the one your commits run. Commits made with the
+> for every other reachable git older than 2.54 (all `git` on `PATH` plus `/usr/bin/git` and the git GitHub Desktop bundles at `/usr/lib/github-desktop/resources/app/git/bin/git`, which the warning names: a commit made by it was measured to skip the scan, see [CI on real platforms](platform-testing.md#ci-on-real-platforms); no warning for it once [the Desktop link](#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git) is current) and goes on, because the git that matters is the one your commits run. Commits made with the
 > old one are **not scanned**; call `/usr/local/bin/git` (or put it first on `PATH`) wherever you commit. On RHEL, Rocky and
 > AlmaLinux (where `/bin` is a link to `/usr/bin`, the prompt, the warnings, `status` and `doctor` show a path below `/bin` as `/usr/bin/git`; this changes the words only), `install --take-over-system-git` points an old package `/usr/bin/git` at the new build, which also covers cron
 > jobs and scripts that call it by full path (undo: `restore-system-git`).
 
 ## The one-line install
 
-An optional way to do the first install, or to upgrade, without picking a folder or typing the flags. It runs the same `install` as
-above; nothing it does is unavailable by hand.
+An optional way to do the first install, or to upgrade, without picking a folder or typing the flags.
 
 ```bash
 # Linux, macOS, WSL
@@ -74,8 +71,7 @@ less install.sh && bash install.sh
 On Windows, compare `(Get-FileHash install.ps1 -Algorithm SHA256).Hash` with the `install.ps1` line of `SHA256SUMS`, read the
 file, then run `powershell -ExecutionPolicy Bypass -File install.ps1`.
 
-**What it does**, in order (with a terminal it prints `[n/6]` progress on stderr; `GSG_QUIET=1` silences that, and none is printed when stderr is
-no terminal):
+**What it does**, in order (in a terminal it prints `[n/6]` progress; `GSG_QUIET=1` silences that):
 
 1. Checks that git is on `PATH`. Any version will do: `install` offers the upgrade of an old git.
 2. Clones `https://github.com/LightspeedDMS/git-secret-guard.git` to `~/.local/src/git-secret-guard` (Windows
@@ -132,7 +128,7 @@ refusal named.
 |---|---|
 | Prechecks | git >= 2.54 on `PATH`, `jq`, `setsid` (`taskkill` on Windows), `timeout` found (their **absolute paths** are written to the settings file, the hook never resolves them through `PATH`), `awk` on `PATH` on Linux (checked only: the hook runs it from `PATH`, like `sed`), a supported platform, absolute `HOME`/`XDG_*`. A refusal happens before anything is changed, with two exceptions: after a git upgrade you accepted, and on a Mac where the system bash 3.2 first needs `brew install bash`. In both cases the refusal says what changed. |
 | Git upgrade | Only on RHEL, Rocky, AlmaLinux, CentOS and Fedora (see [platforms.md](platforms.md#rhel-rocky-and-fedora-rpm)), on Ubuntu and Debian (see [platforms.md](platforms.md#ubuntu-and-debian-apt)), inside WSL running one of those (see [WSL](platforms.md#wsl-windows-subsystem-for-linux)) and on macOS with Homebrew (see [platforms.md](platforms.md#macos-homebrew)) and on Windows (see [platforms.md](platforms.md#upgrading-git-for-windows)), and only if you agree at the prompt (default No) or pass the flag. Every other platform keeps the refusal, which prints how to get a newer git. `--upgrade-git` handles an old or missing git, or a build of ours older than the pin; `--take-over-system-git` (RPM systems only; refused on Ubuntu and Debian, a note that changes nothing on macOS) handles an old package git left in `/usr/bin`. The plan, with every privileged command, is printed first. |
-| Scanners | `~/.local/bin/trufflehog` and `~/.local/bin/betterleaks` (`trufflehog.exe` and `betterleaks.exe` on Windows, where a missing `jq` is downloaded the same way as `jq.exe`). A tool that already reports the pinned version (`trufflehog` 3.99.2, `betterleaks` 1.9.0) is **kept**. Otherwise the platform tarball is downloaded from the vendor's GitHub release, its **SHA-256 is checked against `tools.lock`**, only the tool binary is extracted, and its `--version` is checked against the pin. A checksum mismatch deletes the download, installs nothing (neither scanner) and refuses. curl runs with `-q` as its first argument, so a `~/.curlrc` (proxy, protocol, output or `head` settings) cannot change a verified download. **A file already at that path that does not report the pinned version (your own build, a symlink, an older release) is never overwritten:** it is moved aside to `<tool>.gsg-replaced-<UTC stamp>` in the same directory (byte-identical, same mode), the output says where, and the state records the aside name with the SHA-256 of what install put in its place. Such a tool is never recorded as downloaded by install, so it is never "ours to delete". Install also records the SHA-256 of **every** file it places (`tools_placed` in the state), also on an empty path. On an upgrade that bumps the pins, a file that still has that hash is install's own and is **replaced in place** (no aside file, and a downloaded tool stays removable with `--remove-tools`); only a file install did not place is moved aside, and the first original ever moved aside is the one uninstall restores. The aside names and hashes are written to the state **before** the file is moved, so a failure afterwards (state write, second tool, share dir) cannot lose the original: a later uninstall, or a rerun of install, still finds it. |
+| Scanners | `~/.local/bin/trufflehog` and `~/.local/bin/betterleaks` (`trufflehog.exe` and `betterleaks.exe` on Windows, where a missing `jq` is downloaded the same way as `jq.exe`). A tool that already reports the pinned version (`trufflehog` 3.99.2, `betterleaks` 1.9.0) is **kept**. Otherwise the platform's release asset is downloaded from the vendor's GitHub release, its **SHA-256 is checked against `tools.lock`**, only the tool binary is extracted, and its `--version` is checked against the pin. A checksum mismatch deletes the download, installs nothing (neither scanner) and refuses. curl runs with `-q` as its first argument, so a `~/.curlrc` (proxy, protocol, output or `head` settings) cannot change a verified download. **A file already at that path that does not report the pinned version (your own build, a symlink, an older release) is never overwritten:** it is moved aside to `<tool>.gsg-replaced-<UTC stamp>` in the same directory (byte-identical, same mode), the output says where, and the state records the aside name with the SHA-256 of what install put in its place. Such a tool is never recorded as downloaded by install, so it is never "ours to delete". Install also records the SHA-256 of **every** file it places (`tools_placed` in the state), also on an empty path. On an upgrade that bumps the pins, a file that still has that hash is install's own and is **replaced in place** (no aside file, and a downloaded tool stays removable with `--remove-tools`); only a file install did not place is moved aside, and the first original ever moved aside is the one uninstall restores. A failure after the move cannot lose the original ([maintainer notes](#maintainer-notes), scanner ownership). |
 | Files | `hooks/`, `lib/`, `bin/`, `tools.lock`, `VERSION` copied to `${XDG_DATA_HOME:-~/.local/share}/git-secret-guard/` with every group and other write bit removed (a checkout on a WSL drive is mode 777), and an existing `desktop-hooks/` directory carried over (the new tree is built complete beside the old one and swapped in with two renames, old out, new in, so a commit during an upgrade runs the old or the new hook, never half of either; in the instant between the two renames the hook path is missing and a commit started then fails. If the second rename fails the previous tree is moved back; if that fails too, the message names where it is, `<share>.old.XXXXXX/previous`), plus the generated `settings` file with absolute `TRUFFLEHOG_BIN`, `BETTERLEAKS_BIN`, `JQ_BIN`, `SETSID_BIN`, `TIMEOUT_BIN`, the pinned `TRUFFLEHOG_VERSION` and `BETTERLEAKS_VERSION` (the hook prints them on a passing commit) and `SCAN_TIMEOUT_SECONDS=300` (the absolute `BASH_BIN`, the bash that ran install, on every platform, and on macOS also `GNUBIN_DIR`; the hook command is a check of that bash and an `exec` of it with the hook, so the script's shebang never picks the interpreter; an install from before this is upgraded by the next `install`, which an auto-update runs; on Windows `TASKKILL_BIN` in place of `SETSID_BIN`, and `JQ_BIN` names a small wrapper in the share dir whose shebang is the recorded bash (rewritten by every install; an install refuses a bash path with whitespace or over 100 characters there); with `--with-timer` or `--auto-update`, or a timer or auto-update the state records, also the absolute `SYSTEMCTL_BIN`, `LAUNCHCTL_BIN` on macOS, `SCHTASKS_BIN` on Windows for `--auto-update`). `settings` also records `BETTERLEAKS_RULE_SHA256`, the SHA-256 of the `lib/scan/betterleaks-rule.toml` the share holds (#26): the hook blocks the commit, `status` and `doctor` flag it, when that file no longer matches. Run from the installed copy, install keeps the recorded value only while the share's rule file still matches it; an edited file **refuses the install** (exit 1, nothing changed by this step: install from a checkout or a release; a git upgrade you accepted earlier in the same run may already have happened, as for the other refusals), and the first install after an upgrade from before this check records the file as it is on disk. `settings` is rewritten by every install. |
 | Global git config | `hook.git-secret-guard.event` twice, `pre-commit` (staged changes) and `commit-msg` (final staged changes, message and identity), and `hook.git-secret-guard.command=[ -f '<recorded bash>' ] && [ -x '<recorded bash>' ] || { <message>; exit 1; }; exec '<recorded bash>' '<installed hooks/secret-scan>'` (see [scan.md](scan.md#how-it-works) step 2), written with `git config --global --replace-all`. The event set is exactly those two, in that order, however often you run `install`: an old install that has `pre-commit` only gets the second, a stale or duplicate event is removed, and a set that is already exact is not rewritten (the file stays byte for byte as it was). The command stays single-valued. The command is the same form on every platform, so the hook runs under the recorded bash (4.4 or newer) whatever `PATH` the git client has; a relative bash is refused (nothing is written). On Windows both paths are in the mixed form `C:/Users/...`, the form native git keeps. |
 | CLI | `~/.local/bin/git-secret-guard` is a symlink to the installed copy. On Windows it is a small wrapper script instead, next to `git-secret-guard.cmd` for PowerShell and cmd. Install then prints `git-secret-guard: CLI: <folder>/git-secret-guard` and one `PATH:` line, and puts the folder on `PATH` where a new shell would not find the CLI otherwise. **Nothing is changed when the folder is already on `PATH`** (`PATH: <folder> is already on PATH; nothing was changed`; trailing slashes do not matter, nor case and the drive-letter spelling on Windows), and your own entry is never duplicated or reordered. **Linux:** no file is changed (most distributions add `~/.local/bin` themselves); when it is missing install says `PATH: <folder> is not on PATH (install changes no file on this platform); to run git-secret-guard by name, add this line to your shell startup file: export PATH="$HOME/.local/bin:$PATH"`. **macOS:** one marked block (`# begin git-secret-guard PATH`, that same `export` line, `# end git-secret-guard PATH`) is appended to `~/.zprofile` for zsh or `~/.bash_profile` for bash, the login shell of the account as `dscl` reports it (not `$SHELL`): `PATH: added a marked block to <file>`. A file that is a symbolic link, not a regular file of yours, over 1 MiB, holding a NUL byte, or already holding our marker without a record of ours is left alone, and so is any other login shell or one `dscl` cannot name: the `is not on PATH (<reason>); ...` line above is printed instead. **Windows:** the folder is appended to the `Path` of your Windows user (never the machine `Path`, no administrator rights; the registry type and every other entry stay as they were): `PATH: added <folder> to the user Path`; when that cannot be done the hint reads `add <folder as a Windows path> to the Path of your Windows user (System Properties, Environment Variables)`; details in [platforms.md](platforms.md#windows-git-for-windows). After a change a second line says `PATH: a shell opened before this install does not see the change; open a new one`; when the user `Path` already held the folder, install prints `PATH: the user Path already holds <folder>; nothing was changed` and no second line (`status` then names the folder as not on the `PATH` of that shell). **`--dont-change-path`** leaves `PATH` alone for that run (`... is not on PATH (--dont-change-path was given); to run ...`), and so does [the unattended install of auto-update](auto-update.md#what-one-run-does) (`the unattended install of update never changes PATH`). A change that fails is reported with its reason and the same hint (marked `▲` in a terminal, `•` for a refusal) and does not make install fail or undo anything else. What install adds is recorded in the state (`cli_path`) right before it is made, never earlier (an install that stops before that step leaves no record), and the earlier record or none comes back when nothing was written; `uninstall` removes exactly what is recorded ([Uninstall](#uninstall)). A file at that path that is not a symlink (on Windows: not the wrapper install writes, at either name) is refused before any change: `... exists and is not a symlink; remove it and run install again`. The CLI finds its share by following that link with `readlink` and `cd -P`, never `realpath` (macOS 12 has none), in at most 40 steps (39 links); a chain that does not end at a file exits 1 with `cannot resolve the location of this script`. |
@@ -140,8 +136,8 @@ refusal named.
 | Auto-update | Only with `--auto-update` (Linux, macOS, Windows): one more scheduled job of your own user that runs `git-secret-guard update` hourly, two systemd **user** units enabled with `systemctl --user enable --now git-secret-guard-update.timer` on Linux, a LaunchAgent plist loaded with `launchctl bootstrap gui/<uid>` on macOS, one hourly Task Scheduler task on Windows (see [Auto-update on Windows](auto-update.md#auto-update-on-windows)), see [Auto-update](#auto-update---auto-update-and-update) (the per-platform table). Without the flag no job file is written (when the state already records auto-update, its own files are only refreshed if their text changed, never enabled). Refused before any change in WSL without systemd, when the systemd user manager or (macOS) the `gui/<uid>` launchd domain cannot be reached, and without `systemctl`, `launchctl` or `schtasks`. |
 | LLM check notice | After the summary, install prints the [LLM first-use notice](llm-scan.md#notice-and-controls) while the settings file `llm-scan` in the state dir records no `notice_rev` at the current revision (a missing or unclear file counts as 0). Install does not claim the revision. Reinstalling before the hook claims it shows the notice again. |
 | Release key | The key file of the tree (`lib/install/allowed_signers`, one or more ed25519 lines) is read before any change; a release tag at HEAD is checked against it (with `--signing-key-fingerprint`, against the pinned key alone), and the pin against its fingerprints, both refusing before any change. An install with auto-update needs a working `ssh-keygen` and refuses before any change without one. A relative `TMPDIR` refuses before any change (`TMPDIR must be an absolute path (it is [<value>]); install refused, ...`): the check's git runs in the tree, where a relative temp path names the wrong folder ([#126](https://github.com/LightspeedDMS/git-secret-guard/issues/126)). After the state, the key is recorded in `allowed_signers` of the state dir: [Signed releases](auto-update.md#signed-releases). |
-| State | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/state` (mode 600 in a 700 directory): version, the previous `core.hooksPath` (or `unset`), which tools install itself downloaded, the backup path, the originals it moved aside (`tools_replaced`), the SHA-256 of every file it placed (`tools_placed`), `timer_installed` (`yes` or `no`), `auto_update` (`yes` or `no`), `source_checkout` (the real path of the git checkout install last ran from, empty when it never ran from one) and `cli_path` (what install added to `PATH`: empty, `macos-block <created 0|1> <no final newline 0|1> <file>` or `windows-user-path <text>`; see the CLI row and [the maintainer notes](#maintainer-notes)). |
-| Re-enable | Right after the summary and the notices of a successful install (the automatic update's child install too), install turns back on what disabled scanning ([#148](https://github.com/LightspeedDMS/git-secret-guard/issues/148)): `enabled=0` in the machine-wide `llm-scan` settings file becomes `enabled=1` with every `cooldown.*` line kept, and each `hook.git-secret-guard.enabled`, `hook.pre-commit.enabled`, `hook.commit-msg.enabled` or `gsg.llmScan` whose value git reads as false is removed from the global config and from every repository [`doctor`](doctor.md) knows (its discovery under your home, with its bounds and mount skips but not its [skip list](doctor.md#repository-discovery), plus the repositories and worktrees of its findings record): each checkout's local and worktree config and any file they or the global config include. Only that exact key with that exact value is unset, in the file `git config --show-origin` names (`git config --file F --fixed-value --unset-all`); no file is rewritten and a `true` stays. After a removal `git hook list` must show the hook effective for both events there. Every change is one line, `git-secret-guard: re-enabled by the <x.y.z> install: <key>=<value> removed from the <scope> config (<file>) for <repository>` or `... install: llm-scan (was disabled machine-wide)`. What install may not change stays and is one `git-secret-guard: WARNING: not re-enabled by the <x.y.z> install: ...` line naming the reason: the system config, a file that is not yours, not writable, or outside your home and the repository, a repository git refuses to open (another owner, `safe.directory`), a value git cannot read as a boolean, a git call that fails or times out (`DOCTOR_TIMEOUT_SECONDS`), a network or FUSE mount below your home (one line per mount; list it at exactly its path in the [skip list](doctor.md#repository-discovery) to skip it on purpose, without the line; a listed folder that is not such a mount is searched like any other, [#220](https://github.com/LightspeedDMS/git-secret-guard/issues/220)). **The pass stops after 600 seconds** ([#207](https://github.com/LightspeedDMS/git-secret-guard/issues/207)): the search gets the first half, so the repositories it found are still checked when it runs out ([#215](https://github.com/LightspeedDMS/git-secret-guard/issues/215)), a repository not reached is left as it is, and one WARNING says so (`the search ran out of the pass's 600 s`, or `N of M repositories were not checked: the pass stops after 600 s`). The steps after it (timer, auto-update, SmartGit, GitHub Desktop) always run, so the automatic update's child install, which has 1800 seconds in all, is never killed by the search. A value from the environment (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`) is not seen: it lasts one process anyway. None of this changes install's exit status. The lines go to `<state dir>/reenabled`, which every install replaces (an install with no change and no skip removes it); [`status`](#status-and-version) and `doctor` list each line once until the next install, and uninstall removes the file. A switch set again after an install lasts until the next one; [Local switches](exemptions.md#local-switches) gives the ways to skip without it. |
+| State | `${XDG_STATE_HOME:-~/.local/state}/git-secret-guard/state` (mode 600 in a 700 directory): version, the previous `core.hooksPath` (or `unset`), which tools install itself downloaded, the backup path, the originals it moved aside (`tools_replaced`), the SHA-256 of every file it placed (`tools_placed`), `timer_installed` (`yes` or `no`), `auto_update` (`yes` or `no`), `source_checkout` (the real path of the git checkout install last ran from, empty when it never ran from one) and `cli_path` (what install added to `PATH`: empty, `macos-block <created 0\|1> <no final newline 0\|1> <file>` or `windows-user-path <text>`; see the CLI row and [the maintainer notes](#maintainer-notes)). |
+| Re-enable | Right after the summary and the notices of a successful install (the automatic update's child install too), install turns back on what disabled scanning ([#148](https://github.com/LightspeedDMS/git-secret-guard/issues/148)): `enabled=0` in the machine-wide `llm-scan` settings file becomes `enabled=1` with every `cooldown.*` line kept, and each `hook.git-secret-guard.enabled`, `hook.pre-commit.enabled`, `hook.commit-msg.enabled` or `gsg.llmScan` whose value git reads as false is removed from the global config and from every repository [`doctor`](doctor.md) knows (its discovery under your home, with its bounds and mount skips but not its [skip list](doctor.md#repository-discovery), plus the repositories and worktrees of its findings record): each checkout's local and worktree config and any file they or the global config include. Only that exact key with that exact value is unset, in the file that sets it; a `true` stays, and a hook `git hook list` still shows off afterwards is a WARNING. Every change is one line, `git-secret-guard: re-enabled by the <x.y.z> install: <key>=<value> removed from the <scope> config (<file>) for <repository>` or `... install: llm-scan (was disabled machine-wide)`. What install may not change stays and is one `git-secret-guard: WARNING: not re-enabled by the <x.y.z> install: ...` line naming the reason: the system config, a file that is not yours, not writable, or outside your home and the repository, a repository git refuses to open (another owner, `safe.directory`), a value git cannot read as a boolean, a git call that fails or times out (`DOCTOR_TIMEOUT_SECONDS`), a network or FUSE mount below your home (one line per mount; list it at exactly its path in the [skip list](doctor.md#repository-discovery) to skip it on purpose, without the line; a listed folder that is not such a mount is searched like any other, [#220](https://github.com/LightspeedDMS/git-secret-guard/issues/220)). **The pass stops after 600 seconds** ([#207](https://github.com/LightspeedDMS/git-secret-guard/issues/207)): the search gets the first half, so the repositories it found are still checked when it runs out ([#215](https://github.com/LightspeedDMS/git-secret-guard/issues/215)), a repository not reached is left as it is, and one WARNING says so (`the search ran out of the pass's 600 s`, or `N of M repositories were not checked: the pass stops after 600 s`). The steps after it (timer, auto-update, SmartGit, GitHub Desktop) always run, so the automatic update's child install, which has 1800 seconds in all, is never killed by the search. A value from the environment (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`) is not seen: it lasts one process anyway. None of this changes install's exit status. The lines go to `<state dir>/reenabled`, which every install replaces (an install with no change and no skip removes it); [`status`](#status-and-version) and `doctor` list each line once until the next install, and uninstall removes the file. A switch set again after an install lasts until the next one; [Local switches](exemptions.md#local-switches) gives the ways to skip without it. |
 | Last | The summary (`installed git-secret-guard <x.y.z>`, the hook command, one line per tool: downloaded or kept), the `CLI:` and `PATH:` lines (and the WSL notice, see [WSL](platforms.md#wsl-windows-subsystem-for-linux)), then the timer, auto-update, [SmartGit](#smartgit---dont-configure-smartgit-and-restore-smartgit) and [GitHub Desktop](#github-desktop-on-linux---dont-link-desktop-git-and-unlink-desktop-git) steps. All four run even when one fails, and any failure makes the exit status 1; the hook is installed by then. A SmartGit or Desktop refusal in a plain install is a notice, not a failure ([exit status per mode](#exit-status-of-the-smartgit-and-github-desktop-steps)). |
 
 **Where install runs downloaded files from.** A hardened host mounts `/tmp` `noexec`, and a program there cannot run
@@ -218,8 +214,8 @@ cannot be written does (status 1, the other steps still run). Before the change:
 On a system whose class has an upgrade module (RHEL, Rocky, AlmaLinux, CentOS and Fedora: [the RPM section of platforms.md](platforms.md#rhel-rocky-and-fedora-rpm);
 Ubuntu, Debian and their derivatives: [the apt section](platforms.md#ubuntu-and-debian-apt); WSL running one of those, through that distribution's module: [WSL](platforms.md#wsl-windows-subsystem-for-linux); macOS: `brew install git` or `brew upgrade git` as your user, no takeover since `/usr/bin/git` is protected, [the macOS section](platforms.md#macos-homebrew); Windows: [Upgrading Git for Windows](platforms.md#upgrading-git-for-windows)), `install` no longer stops at an old or missing git. It
 finishes every other check first (`jq`, `setsid`, `timeout`, `core.hooksPath`, the CLI link, the platform), reports their problems together, and only then offers
-the upgrade, so a run that would be refused anyway changes nothing. An old git can still read the config, so the `core.hooksPath` checks run before the upgrade;
-with no git at all they run right after it.
+the upgrade, so a run that would be refused anyway changes nothing. A git 2.26 or newer can read the config, so the `core.hooksPath` checks run before the upgrade;
+with an older git or none they run right after it.
 
 | Offer | Asked when | If you decline, or there is no terminal and no flag |
 |---|---|---|
@@ -252,23 +248,23 @@ with no git at all they run right after it.
 
 ## SmartGit: `--dont-configure-smartgit` and `restore-smartgit`
 
-SmartGit commits with its own git, so a bundled git older than 2.54 leaves its commits unscanned. After a successful install, `install` looks for SmartGit (see [smartgit.md](smartgit.md) for the full behaviour) and sets up every settings directory that commits with a git older than 2.54 by itself, with no flag and no question, with or without a terminal. Order: refusals and the whole plan first, then Git LFS (if `git lfs version` fails through the git in use: `brew install git-lfs` as you on macOS; on Linux `dnf install -y git-lfs` after a bounded `dnf repoquery` shows an enabled repository offering it, or `apt-get install -y git-lfs` non-interactively, both as root with their full paths in the plan; on Windows nothing is installed, Git for Windows ships Git LFS), a backup with manifest, the two-line edit of `preferences.yml`, and a verify step; any failure restores the backup. A plain install runs only the `brew` one, and only at a terminal; for a root package manager or without a terminal it prints the command to run, starts nothing and leaves SmartGit unchanged. A refusal is a printed notice, not a failed install ([exit status per mode](#exit-status-of-the-smartgit-and-github-desktop-steps)); a SmartGit settings directory of a version or platform not recorded gets the manual steps instead of an edit. `--dont-configure-smartgit` turns the step off for one run: nothing of SmartGit changes and the hint with the command is printed.
+SmartGit commits with its own git, so a bundled git older than 2.54 leaves its commits unscanned. After a successful install, `install` sets up every SmartGit settings directory that commits with a git older than 2.54 by itself, with no flag and no question: the plan, Git LFS when it is missing (installed only with `brew` at a terminal; otherwise the command to run is printed and SmartGit is left unchanged; on Windows it is refused with the advice to repair Git for Windows), a backup with manifest, the two-line edit of `preferences.yml` pointing at the git in use, and a verify step; any failure restores the backup. The Linux Flatpak's sandbox removal keeps its own yes (a question at a terminal, or `--allow-smartgit-sandbox-removal`). A refusal is a printed notice with the manual steps, not a failed install ([exit status per mode](#exit-status-of-the-smartgit-and-github-desktop-steps)). `--dont-configure-smartgit` turns the step off for one run and prints the hint. `restore-smartgit` and `uninstall` undo it; the next plain install, also the one an auto-update runs, sets SmartGit up again. Which versions and platforms, Git LFS, the Flatpak, a Snap and the undo: [smartgit.md](smartgit.md#the-automatic-way-a-plain-install).
 
-The two-line edit runs for the macOS app, a Linux tarball or package and a Windows install (SmartGit 26.1; on Linux and Windows only once its setup wizard has written `startup`; on Windows the value is the `cmd\git.exe` of the Git for Windows in use, written in the backslash form SmartGit writes itself, and no Git LFS is ever installed there: a git without it is refused with the advice to repair Git for Windows). The Linux Flatpak gets its four steps as one unit (a `--user` flatpak override, a marked wrapper running the git in use through `flatpak-spawn --host`, a `smartgit.vmoptions` line, the edit pointing at the wrapper), each recorded in `<state dir>/smartgit/flatpak.record` before it runs. Step 1 removes the SmartGit sandbox, so it keeps its own yes, the one question left: at a terminal (default No) or `--allow-smartgit-sandbox-removal`, which is a usage error (exit 2) together with `--dont-configure-smartgit`; without a terminal and without the flag, the Flatpak is refused with the manual steps and nothing of it changes. A Snap install is only detected and listed by `status`; no Snap-specific settings location is searched, so nothing is edited for it and it is set by hand (see [smartgit.md](smartgit.md)). `restore-smartgit` and `uninstall` undo the change from the manifests and the Flatpak record in `<state dir>/smartgit/`; both decide every refusal (a manifest, SmartGit running, the Git LFS record) before the first restore, so a refusal changes nothing; `uninstall` restores SmartGit first, before it changes anything else, and after a refusal says to run it again once what it names is fixed. After `restore-smartgit` the next plain install, also the one an auto-update runs for a new release, sets SmartGit up again; `--dont-configure-smartgit` keeps it as it is for that run. Test seams: `GSG_SMARTGIT_INSTALL_DIRS`, `GSG_SMARTGIT_TOOL_DIR`, `GSG_SMARTGIT_SETTINGS_BASE`, `GSG_SMARTGIT_FLATPAK_BASE`, `GSG_SMARTGIT_LAUNCH_PATH` (the PATH of the Git LFS check). They are announced on stderr as `TEST OVERRIDE active` when one is set and SmartGit is found or `--configure-smartgit` is given, like the download override below; none skips a check.
+Test seams: `GSG_SMARTGIT_INSTALL_DIRS`, `GSG_SMARTGIT_TOOL_DIR`, `GSG_SMARTGIT_SETTINGS_BASE`, `GSG_SMARTGIT_FLATPAK_BASE`, `GSG_SMARTGIT_LAUNCH_PATH` (the PATH of the Git LFS check). They are announced on stderr as `TEST OVERRIDE active` when one is set and SmartGit is found or `--configure-smartgit` is given, like the download override below; none skips a check.
 
 ## GitHub Desktop on Linux: `--dont-link-desktop-git` and `unlink-desktop-git`
 
-GitHub Desktop commits with its own bundled git (2.45.3 in the community build `github-desktop` 3.4.13), which ignores the config hook without a word, so a commit made in Desktop is not scanned. No newer Linux build exists, and Desktop's renderer sets `LOCAL_GIT_DIRECTORY` to its own directory at every start, so a different git cannot be put in its place. What does work (measured with Desktop's real `bin/git`) is `core.hooksPath` passed through the environment: it is scope `command`, it beats a repository's own `core.hooksPath` (a husky directory, scope `local`), and `git config --show-scope --get-all core.hooksPath` still lists the repository's value. Details and the owner's GUI check: [platforms.md](platforms.md#github-desktop-on-linux).
+GitHub Desktop commits with its own bundled git (2.45.3 in the community build `github-desktop` 3.4.13, observed 2026-11-18), which ignores the config hook without a word, so a commit made in Desktop is not scanned. Desktop's renderer sets `LOCAL_GIT_DIRECTORY` to its own directory at every start, so a different git cannot be put in its place. What does work (measured with Desktop's real `bin/git`) is `core.hooksPath` passed through the environment: it is scope `command` and beats a repository's own `core.hooksPath` (a husky directory). Details and the owner's GUI check: [platforms.md](platforms.md#github-desktop-on-linux).
 
-A plain `install` on Linux with Desktop found (the RPM and deb layout, `/usr/lib/github-desktop/resources/app/git/bin/git`), not linked, and a bundled git older than 2.54 links it by itself, with no flag and no question. With `--dont-link-desktop-git` it prints one note instead (`... to scan them run: git-secret-guard install (without --dont-link-desktop-git)`) and, as for every other old git, the warning that its commits are not scanned, and writes nothing of a new link (a link that exists is still refreshed). A bundled git whose version cannot be read gets a note and is not linked by a plain install: `... did not report a git version; if it is older than 2.54 its commits are not scanned`. A run that is about to link leaves that warning out for Desktop's git, because it is about to scan those commits; the warning is held and printed once as install exits (`install_cleanup`, on its exit trap) on every outcome except a good link: after a refusal notice or a failed self-check and rollback it follows the "was not linked" lines, and it is also printed when install fails earlier or is stopped by Ctrl-C or TERM during the link. The link does this, in this order, after the normal install:
+A plain `install` on Linux with Desktop found (the RPM and deb layout, `/usr/lib/github-desktop/resources/app/git/bin/git`), not linked, and a bundled git older than 2.54 links it by itself, with no flag and no question. With `--dont-link-desktop-git` it prints one note instead (`... to scan them run: git-secret-guard install (without --dont-link-desktop-git)`) and, as for every other old git, the warning that its commits are not scanned, and writes nothing of a new link (a link that exists is still refreshed). A bundled git whose version cannot be read gets a note and is not linked by a plain install: `... did not report a git version; if it is older than 2.54 its commits are not scanned`. A run that is about to link holds that warning for Desktop's git and prints it as install exits on every outcome but a good link (a refusal, a failed self-check, an earlier failure, Ctrl-C or TERM). The link does this, in this order, after the normal install:
 
-1. It writes `<share>/desktop-hooks/`: 27 wrappers, one per hook of githooks(5) except `reference-transaction` (the list is in `lib/integrations/desktop/desktop_git.sh`), and one shared file `gsg-desktop-chain` (the body of `lib/integrations/desktop/desktop-chain.sh` with the scan command filled in). Each wrapper is a relative symbolic link to the shared file, so the hook event is the name it was started under and one bash runs per hook. For `pre-commit` and `commit-msg` the shared file runs the installed `hooks/secret-scan` with the same arguments and blocks on failure; when the running git is 2.54 or newer it skips that, because the config hook already scans. For every event it then runs the repository's own hook, as git would have without our setting. It asks git for the path with one call, `git rev-parse --git-path hooks/<event>`, with only our own `'core.hooksPath=<dir>'` entry removed from `GIT_CONFIG_PARAMETERS` for that call (the user's entries, such as an `include.path` that sets `core.hooksPath`, and Desktop's stay; if our entry is not there exactly once the whole value is emptied), so git's own rules apply (every scope except `command`, an empty value meaning no hook, `~` and `~user/`, worktrees); the answer is relative to the directory the hook runs in. Arguments, standard input and exit status pass through (`exec`). A hook that is missing is success, one that is a file but not executable gets git's own hint (`hint: The '<path>' hook was ignored because it's not set as executable.`, silenced by `advice.ignoredHook=false`), and a git that cannot say where the hooks are makes the wrapper fail with a message instead of skipping the repository's hook. `GSG_DESKTOP_CHAIN_PID` stops a copy of the wrapper in the repository's hooks directory from executing itself for ever (exec keeps the pid, a nested git has another); it is checked after the scan, so a stale value can never skip a scan. `unlink-desktop-git` and `uninstall` also remove the temp links and files an interrupted write left in the directory (`.<event>.new.*` links to the shared file, `gsg-desktop-chain.new.*` copies).
-2. It runs the self-check with Desktop's own git, under the environment dugite gives it (`GIT_EXEC_PATH`, `GIT_CONFIG_SYSTEM`, `GIT_TEMPLATE_DIR`, `PREFIX`, all inside Desktop's bundle) plus our `core.hooksPath` in `GIT_CONFIG_PARAMETERS`, in scratch repositories: a fake token in a file is blocked, a fake token only in the message is blocked, a clean commit prints the pass line, a husky-style repository `core.hooksPath` hook and a `.git/hooks/pre-commit` hook still run, and Desktop's credential entries coexist with ours in both branches of its code, the default one (`GIT_CONFIG_COUNT=2` with `credential.helper=` and `credential.helper=desktop`) and the preview one (taken only with `GITHUB_DESKTOP_PREVIEW_FEATURES=1`, which appends `'credential.helper=' 'credential.helper=desktop'` to `GIT_CONFIG_PARAMETERS`). Any failure removes the files of the link (the wrappers, the shared file and the launcher entry, also those an earlier run wrote; only files of ours) and says so (exit status 0 in a plain install, 1 only when removing them failed; [per mode](#exit-status-of-the-smartgit-and-github-desktop-steps)). On success it prints which checks held.
-3. Only then it writes `${XDG_DATA_HOME:-~/.local/share}/applications/github-desktop.desktop`: a copy of the system entry (`/usr/share/applications/github-desktop.desktop`) with a marker line first and every `Exec=` line (in any spelling GLib reads as that key) rewritten to `Exec=env "GIT_CONFIG_PARAMETERS='core.hooksPath=<dir>'" <the original command>`, for the community build `github-desktop %U`. The user data directory wins over `/usr/share`. The argument is quoted for git's parameter syntax, for the Exec double quotes and for the desktop-entry string layer, so a path with spaces, quotes, `$`, backticks, backslashes or `%` survives (tested by launching the entry through GLib). The link needs `iconv` (from glibc or libiconv) to check this: a launcher path or hooks directory that is not valid UTF-8 is refused, because GLib returns no launcher for it and Desktop would start unscanned; without `iconv` the link is refused with "iconv is not installed" and nothing of it is written.
+1. It writes `<share>/desktop-hooks/`: 27 wrappers, one per hook of githooks(5) except `reference-transaction`, each a relative link to one shared file, `gsg-desktop-chain`. For `pre-commit` and `commit-msg` it runs the installed `hooks/secret-scan` with the same arguments and blocks on failure (skipped when the running git is 2.54 or newer, which already scans through the config hook). For every event it then runs the repository's own hook, found by git's own rules, as git would have without our setting; arguments, standard input and exit status pass through.
+2. It runs a self-check with Desktop's own git, under the environment Desktop gives it, in scratch repositories: a fake token in a file and one only in the message are blocked, a clean commit prints the pass line, a repository's own hooks still run, and Desktop's credential settings coexist with ours in both branches of its code. Any failure removes the files of the link (only files of ours) and says so ([per mode](#exit-status-of-the-smartgit-and-github-desktop-steps)). On success it prints which checks held.
+3. Only then it writes `${XDG_DATA_HOME:-~/.local/share}/applications/github-desktop.desktop`: a copy of the system entry (`/usr/share/applications/github-desktop.desktop`) with a marker line first and every `Exec=` line rewritten to `Exec=env "GIT_CONFIG_PARAMETERS='core.hooksPath=<dir>'" <the original command>`. The user data directory wins over `/usr/share`. A path with spaces, quotes, `$`, backticks, backslashes or `%` survives (tested by launching the entry through GLib); a launcher path or hooks directory that is not valid UTF-8 is refused, because GLib returns no launcher for it, and so is the link when `iconv` (glibc or libiconv) is missing to check that.
 
-`GIT_CONFIG_PARAMETERS` is used, not `GIT_CONFIG_COUNT`, because Desktop's default branch sets a count of its own and would overwrite one of ours; both branches keep the parameters (measured, and the check covers both). There is no `environment.d` file: it would change every git in the session, not only Desktop's. The launcher's `env` replaces any `GIT_CONFIG_PARAMETERS` you had in the session that starts Desktop. The variable is inherited by whatever Desktop starts (a terminal, an editor); that is harmless, because the system git there is 2.54 or newer, which scans once through the config hook and which the shared file skips.
+The launcher's `env` replaces any `GIT_CONFIG_PARAMETERS` you had in the session that starts Desktop. The variable is inherited by whatever Desktop starts (a terminal, an editor); that is harmless, because a git 2.54 or newer there scans once through the config hook and the shared file skips its own scan. Internals: [maintainer notes](#maintainer-notes), GitHub Desktop link.
 
-**A stated limit: `reference-transaction`.** There is no wrapper for it, because git runs that hook up to three times per ref update and each wrapper run costs a few milliseconds (a fetch of 2000 tags was 4000 runs and 50 seconds in the first design). Under the link a repository's own `reference-transaction` hook therefore does not run in Desktop; every other hook of githooks(5) is chained. Measured cost of the rest: [platforms.md](platforms.md#github-desktop-on-linux).
+**A stated limit: `reference-transaction`.** There is no wrapper for it (git runs it up to three times per ref update), so a repository's own `reference-transaction` hook does not run in Desktop; every other hook of githooks(5) is chained. Measured cost: [platforms.md](platforms.md#github-desktop-on-linux).
 
 **Refusals:** the system launcher entry unreadable, a launcher path or hooks directory that is not valid UTF-8 (or no `iconv`), a symbolic link or a file at the hooks-directory path (install never writes through it), a launcher file of the user's own at the user path or any file in the hooks directory that is not ours (named, kept, never replaced). In a plain install they are checked at the Desktop step, after the rest of install, and each is a notice (`GitHub Desktop was not linked: ...; nothing of the link was written`): nothing of the link is written, install does not fail for it, and `status` keeps reporting Desktop as not linked. With `--link-desktop-git` ([the table below](#exit-status-of-the-smartgit-and-github-desktop-steps)) these checks run before any change of install, where each one stops install with exit 1 ("nothing was changed"), and the flag also refuses when Desktop's bundled git is not found (only the RPM and deb layout is looked for, not Flatpak, Snap or `/opt`) and on macOS and Windows.
 
@@ -276,12 +272,12 @@ A plain `install` on Linux with Desktop found (the RPM and deb layout, `/usr/lib
 
 **Undo.** `git-secret-guard unlink-desktop-git` removes the launcher entry first, then the wrappers and the shared file, then the directory when it is empty; a file without the marker (a wrapper name, the shared file's name or any other name such as `notes.txt`) is named and kept, and so is the directory around it. `uninstall` does the same before it removes the share dir, and because the hooks directory lives inside the share dir it then stops (exit 1, "uninstall stopped ... move them away and run uninstall again"): the launcher entry and our wrappers are already removed and SmartGit is already restored (those steps run first), while the share dir, the hook configuration and the state stay, so a rerun after the file is moved away finishes the job. The same stop applies to a symbolic link or a file at the hooks-directory path. Neither touches Desktop's files, `/usr` or another launcher file. Desktop must be restarted from the menu to start using or stop using the link; Desktop started any other way (a terminal, an autostart entry that names the program) is not covered. After `unlink-desktop-git` the next plain install, also the one an auto-update runs for a new release, links Desktop again; `--dont-link-desktop-git` leaves it unlinked for that run.
 
-**macOS and Windows: a note only.** Upstream Desktop 3.6.10 for macOS and Windows embeds git 2.56.0 (read from its code, not run), so nothing is linked. When `install` finds Desktop in the default place (`/Applications/GitHub Desktop.app` or `~/Applications/GitHub Desktop.app`; `%LOCALAPPDATA%\GitHubDesktop`) it prints a note to update Desktop to the latest release; `status` and `doctor` show the same as information. Another place is not found, so no note appears there; the version of the bundled git is not read.
+**macOS and Windows: a note only.** Upstream Desktop 3.6.10 for macOS and Windows embeds git 2.56.0 (read from its code on 2026-11-18, not run), so nothing is linked. When `install` finds Desktop in the default place (`/Applications/GitHub Desktop.app` or `~/Applications/GitHub Desktop.app`; `%LOCALAPPDATA%\GitHubDesktop`) it prints a note to update Desktop to the latest release; `status` shows it as a WARNING, `doctor` as information. Another place is not found, so no note appears there; the version of the bundled git is not read.
 
 ### Exit status of the SmartGit and GitHub Desktop steps
 
 Both steps run after the hook is installed; the table gives the step's share of install's exit status (0 leaves it as the rest
-of install made it). `status` keeps its `MISMATCH` and `doctor` its PROBLEM for whatever was left unchanged.
+of install made it). `status` and `doctor` keep reporting whatever was left unchanged.
 
 | Case | Plain install | `--dont-configure-smartgit`, `--dont-link-desktop-git` | `--configure-smartgit`, `--link-desktop-git` (still accepted) |
 |---|---|---|---|
@@ -349,10 +345,9 @@ directory to back up or record. If the directory does not exist there is nothing
 
 ## Pinned tools: `tools.lock`
 
-`tools.lock` holds one line per tool and platform: name, version, platform, SHA-256 of the vendor's release asset (a tarball for the scanners; betterleaks ships a `.zip` for Windows), and for the scanners a fifth column, the SHA-256 of the binary extracted from it (computed locally from the verified archives on 2026-11-13, not vendor-published; checked on install, used to recognise a scanner an earlier `uninstall` kept; [maintainer notes](#maintainer-notes))
-(the archive checksums are the vendors': trufflehog fetched 2026-10-30, betterleaks 2026-11-02, the Windows rows 2026-11-02 and 2026-11-03; vendors name platforms differently, `linux_amd64` against `linux_x64`).
+`tools.lock` holds one line per tool and platform: name, version, platform, SHA-256 of the vendor's release asset (a tarball for the scanners; betterleaks ships a `.zip` for Windows), and for the scanners a fifth column, the SHA-256 of the binary extracted from it (computed locally, not vendor-published; checked on install, used to recognise a scanner an earlier `uninstall` kept; [maintainer notes](#maintainer-notes)). Where each checksum comes from, and when it was fetched, is in the comments at the top of `tools.lock`.
 The current pins are trufflehog 3.99.2 and betterleaks 1.9.0.
-Linux x86_64 and arm64, macOS arm64 and Windows x86_64 are used; the macOS x86_64 rows are used on an Intel Mac (tested on macOS 12.7.6: [platforms.md](platforms.md#homebrew-on-an-intel-mac)). The `jq` row (1.8.2, a bare `.exe`) is Windows only: elsewhere `jq` is a system prerequisite. The `git` and `git-manpages` rows (2.56.0, platform `source`) and the `git-for-windows` row (the 2.56.0.4 installer, with its Authenticode signer on a `# gsg-signer` comment line) serve [`--upgrade-git`](#upgrading-an-old-git---upgrade-git-and---take-over-system-git), not the scanners. A lock that is unreadable or has a
+Linux x86_64 and arm64, macOS arm64 and Windows x86_64 are used; the macOS x86_64 rows are used on an Intel Mac ([platforms.md](platforms.md#homebrew-on-an-intel-mac)). The `jq` row (1.8.2, a bare `.exe`) is Windows only: elsewhere `jq` is a system prerequisite. The `git` and `git-manpages` rows (2.56.0, platform `source`) and the `git-for-windows` row (the 2.56.0.4 installer, with its Authenticode signer on a `# gsg-signer` comment line) serve [`--upgrade-git`](#upgrading-an-old-git---upgrade-git-and---take-over-system-git), not the scanners. A lock that is unreadable or has a
 malformed line anywhere is refused as a whole; two rows for the tool and platform being looked up are refused as
 ambiguous (duplicates for another platform are not looked at), and a missing row is a refusal, never a skip.
 
@@ -369,22 +364,11 @@ the SmartGit ones listed [above](#smartgit---dont-configure-smartgit-and-restore
 
 ## Machine-wide install: `install --system`
 
-On Linux, root can install git-secret-guard once for every account, through the system git config instead of each account's
-global config: `install --system`, `uninstall --system`, `status --system` and `update --system`. It has its own guide,
-[system-install.md](system-install.md) (the clean start, the layout under `/opt/git-secret-guard` and `/var/lib/git-secret-guard`,
-hardened machines, sudo, migration both ways, recovery). The flags with `--system`:
-
-| Flag | With `--system` |
-|---|---|
-| `--tools-from DIR`, `--signing-key-fingerprint SHA256:...` | work (`--tools-from` needs `--system`) |
-| `--auto-update`, `--no-auto-update` | `--auto-update` sets up the machine's auto-update, an hourly job of root (a systemd timer on Linux, a LaunchDaemon on macOS, a task of SYSTEM on Windows) that runs `update --system` (one cycle; [system-install.md](system-install.md#auto-update---auto-update-and-update---system)); `--no-auto-update` removes the job, the checkout and its records, and the generation keeps scanning |
-| `--with-timer`, `--upgrade-git`, `--take-over-system-git`, `--replace-hooks-path`, `--configure-smartgit`, `--allow-smartgit-sandbox-removal`, `--link-desktop-git` | refused, exit 2, each with its reason |
-| `--dont-configure-smartgit`, `--dont-link-desktop-git`, `--dont-change-path` | no effect (said in one line each) |
-| `uninstall --system --remove-tools` | `--remove-tools` is implied |
-
-Root audits every account with `doctor --system [--with-repos]` ([the account audit](system-install.md#the-account-audit-doctor---system);
-a plain `doctor --with-repos` says it requires `--system`). macOS needs Homebrew Git ([system-install-macos.md](system-install-macos.md)),
-Windows a Git for Windows installed for all users and an administrator ([system-install-windows.md](system-install-windows.md), also for `--git ROOT`). Without `--system` every command behaves as described on this page.
+Root (an administrator on Windows) can install git-secret-guard once for every account, through the system git config instead of
+each account's global config: `install --system`, `uninstall --system`, `status --system`, `update --system` and
+`doctor --system` (the account audit). Its guide, with the flags it takes and refuses, is [system-install.md](system-install.md);
+macOS needs Homebrew Git ([system-install-macos.md](system-install-macos.md)), Windows a Git for Windows installed for all users
+([system-install-windows.md](system-install-windows.md)). Without `--system` every command behaves as described on this page.
 
 ## Uninstall
 
@@ -467,10 +451,10 @@ As for `jq`, the test is the hash alone, so a byte-identical copy you put there 
   refused with nothing changed (a `cli_path` that is no record of ours is one, a Windows record whose folder is not an absolute Windows path without `;`, `%`, `"` or a control character included).
 - **The weekly timer** (only when the state records `timer_installed=yes`) is disabled and removed right after the hook
   config and before the share dir (on macOS the LaunchAgent is booted out and its plist removed at the same point):
-  [the details are in the doctor chapter](doctor.md#the-weekly-timer). Without a recorded timer,
+  [the details are in the doctor chapter](doctor.md#the-weekly-timer). Without a recorded timer or auto-update,
   uninstall never calls `systemctl`.
 - **The auto-update timer** (only when the state records `auto_update=yes`) goes the same way, just before the weekly
-  timer, so the updater is stopped before anything else of the install is removed: `systemctl --user disable --now
+  timer, so the updater is stopped before the share dir and the state go: `systemctl --user disable --now
   git-secret-guard-update.timer` with the recorded `systemctl`, then `systemctl --user stop git-secret-guard-update.service`
   (it ends a run the timer has just started and waits for it, so no record comes back after the state is gone), then the two
   unit files, only those carrying the `--auto-update` marker line (another file at that path is named and left; a
@@ -480,45 +464,40 @@ As for `jq`, the test is the hash alone, so a byte-identical copy you put there 
   `allowed_signers.staged.XXXXXX` file a killed `install` left (the release key record before its rename), and the release
   record `release` with a `release.tmp.XXXXXX` a killed `install` left. Only a real directory of
   that name is removed; a link or a file there is named (`... is not a directory an update run made; left in place`) and
-  kept, and the state dir then stays too. An entry named like a folder install runs programs from (`gsg-stage.*`,
-  `gsg-verify.*`, `gsg-git-build.*`, `gsg-desktop-check.*`) is never removed: uninstall looks for one before it changes
-  anything, with or without a state file, and when one is there names it and exits 1 having changed nothing; once it is
-  removed, run the same uninstall command again, with the same options ([what install does](#what-install-does)).
+  kept, and the state dir then stays too. A folder install runs programs from (`gsg-stage.*` and the like) is never
+  removed: uninstall refuses while one is there ([what install does](#what-install-does), Cleanup).
 - **On macOS** the same order holds with the LaunchAgents: with `auto_update=yes` recorded, the update agent is booted out
   (`launchctl bootout gui/<uid>/com.lightspeeddms.git-secret-guard.update`), its plist (marker line of `--auto-update`) and
   `update.log` and `update.log.1` are removed (a regular file only, never a link), then the doctor agent is handled as before. A plist that is not ours is named and left.
 
 ## `status` and `version`
 
-`git-secret-guard status` names the git in use (the first on `PATH`, shown below `/usr/bin` where `/bin` is a link) and its version on every run, as the first line of its `git:` section ([the sections](#sections-levels-and-the-summary)), and prints the installed version, the share dir, the hook command path, the hook libraries, whether the global config matches (both events, in either order, and the command install would write), whether git runs the hook (below), the
-recorded previous `core.hooksPath`, the **effective** `core.hooksPath` (every global-scope value with the file it
-lives in, also from the XDG config and included files; informational, config hooks run whatever it says), the backup
-path, the tools installed by us, the originals install moved aside, and each tool's path with its detected and
-pinned version, followed by the `system git takeover`, `SmartGit install`, `SmartGit settings` and `GitHub Desktop` lines where they apply,
-the auto-update lines (`auto-update: off`, or `auto-update: on (checkout <path>, every 1h)` with the interval read from the job file
-(the timer unit, the plist on macOS, or the wrapper on Windows), `<n>s` under the test knob, followed by `last check: <checked_at> <result> <reason>` from [the update record](auto-update.md#the-update-record)
-when one exists, or `last check: no update run is recorded yet`. When the interval is known, `on` needs a recent check, judged by doctor's
-age rule (one function, `autoupdate_report_age`): the record's `checked_at`, or the job file's modification time when no run is recorded, at
-most 3 × the interval + 1h ago. Past that, or when the clock, the record, its `checked_at` or the job file's modification time cannot be read,
-the line says `auto-update: installed (checkout <path>, every 1h)` and one WARNING takes the place of the `last check:` line, naming what was
-read, for example `update job: the last check was at <checked_at>, more than 3 x 1h + 1h ago; the job may not be running; see: <log>`
-(on Linux `<log>` is `journalctl --user -u git-secret-guard-update.service (without a user journal: cat <state dir>/update)`,
-without the `cat` part when the record cannot be read)
-(`whether the job runs is not known` when the age cannot be judged; after a clock or record read failure it carries no time). When the
-interval is unknown (the job file is missing or not ours), nothing is judged: the WARNING `auto-update: on (checkout <path>, interval unknown,
-<file> is missing or not ours)` stays, a readable record follows as its `last check:` line whatever its age, a missing record adds no line and
-one that cannot be read adds the `last check:` WARNING `the update record <path> cannot be read`. The record is read at most once per run
-(never with auto-update off or after a clock failure), so a judged record is the one shown. `status`, like `doctor`, runs no `systemctl`, `launchctl` or
-`schtasks`, so it says what the files show, not what the manager has loaded, and a job that stopped is seen only once that limit has passed
-(#94). Information only: a stale updater or an install behind its checkout never changes the exit status, `doctor`
-reports those as PROBLEMs), and a `git build` WARNING with the next step when a source build of git was interrupted while it was copied (no effect on the exit status). Without a state
-file it prints `not installed (no state file at <path>)` (plus a takeover line if there is one) and exits 1, unless a
+`git-secret-guard status` looks at the machine: the installation, the git in use and the hook as git resolves it; the repositories
+are the job of [`doctor`](doctor.md). It lists the git in use (the first on `PATH`) and its version, the installed version, the share
+dir, the hook command and libraries, whether the global config matches, the recorded previous `core.hooksPath`, the **effective**
+`core.hooksPath` (every global-scope value with its file; information only, config hooks run whatever it says), the backup, each
+tool with its detected and pinned version, and the takeover, SmartGit, GitHub Desktop and auto-update lines where they apply. A tool
+is `ok` only when it reports the pinned version the way install judges it, so a betterleaks reporting `1.9.0-rc1` is a `MISMATCH`.
+
+**Auto-update lines.** `auto-update: off`, or `auto-update: on (checkout <path>, every 1h)` (the interval read from the job file)
+followed by `last check: <checked_at> <result> <reason>` from [the update record](auto-update.md#the-update-record), or `no update run
+is recorded yet`. A last check (with no run recorded, the job file's modification time) older than 3 × the interval + 1h, or one that
+cannot be judged, makes the line `auto-update: installed (...)`, and an `update job:` WARNING naming the log to read takes the place of
+`last check:`: the rule of doctor's `timer inactive` ([doctor.md](doctor.md#machine-checks)). With the interval unknown (the job file
+is missing or not ours) the `auto-update:` line is a WARNING and a readable record is shown whatever its age. Like `doctor`, `status`
+runs no `systemctl`, `launchctl` or `schtasks`: it says what the files show, so a job that stopped is seen only once that limit has
+passed (#94). None of these lines changes the exit status; `doctor` reports a stale updater or an install behind its checkout as
+PROBLEMs.
+
+Without a state file `status` prints `not installed (no state file at <path>)` and exits 1, unless a
 [machine-wide install](system-install.md#what-an-account-sees) covers the account: then it prints `installed: system generation <id>`
 and judges that generation (a system stanza it cannot recognise is the PROBLEM `not recognised (<reason>)`); with a per-user install as
-well, one line says which hook command wins. A tool counts as `ok` only when it reports the pinned version the way install judges it (the version
-as a whole word, or with a `v` prefix), so a betterleaks reporting `1.9.0-rc1` is a `MISMATCH` here exactly as install would replace it. It exits 0 when everything matches and 1 when it is not installed or a line says `MISMATCH` or
-`MISSING`. A `SmartGit settings` line for a directory it cannot judge (a symbolic link, not yours, or an unknown shape of `preferences.yml`) says `cannot tell whether SmartGit's commits are scanned` and gives the check by hand (Preferences, Commands, *Git Executable* must be a git 2.54 or newer); it does not change the exit status, since an exit 1 you could not clear would be wrong. A `SmartGit settings` line that says `commits are NOT scanned MISMATCH` exits 1 only while a SmartGit installation is found (a settings directory without one is left over). `git-secret-guard version` (also `--version`) prints `git-secret-guard <x.y.z>` from the `VERSION` file and exits 1 when that file is not `x.y.z`. `git-secret-guard help` (also `--help`, `-h`) prints `lib/cli/usage.md`. `status` looks at the machine (the
-installation, the git in use and the hook as git resolves it); the repositories are the job of [`doctor`](doctor.md).
+well, one line says which hook command wins. It exits 0 when everything matches and 1 when it is not installed or a line says
+`MISMATCH` or `MISSING` (the cases are below). A `SmartGit settings` directory it cannot judge (a link, not yours, an unknown
+`preferences.yml`) gets `cannot tell whether SmartGit's commits are scanned` with the check by hand and never changes the exit status;
+`commits are NOT scanned MISMATCH` exits 1 only while a SmartGit installation is found. `git-secret-guard version` (also `--version`)
+prints `git-secret-guard <x.y.z>` and exits 1 when the `VERSION` file is not `x.y.z`; `git-secret-guard help` (also `--help`, `-h`)
+prints `lib/cli/usage.md`.
 
 ### Sections, levels and the summary
 
@@ -530,21 +509,19 @@ singular). Every line has one of the four levels `doctor` already uses, written 
 |-------|----------|-------|---------|
 | problem | red `✗` | `PROBLEM` | commits may go unscanned; the exit status is 1 (the wording `MISMATCH` / `MISSING` stays in the text) |
 | warning | yellow `▲` | `WARNING` | the user should act; never changes the exit status |
-| ok | green `✓` | `ok` | checked and good: the git in use, the hook command, the hook libraries, the global config, each tool, `bash`, `GNUBIN_DIR` and the `rule file` (the share's betterleaks rule file against the SHA-256 install recorded; a difference or a missing record is a PROBLEM, wording in the maintainer notes), a SmartGit settings directory that is scanned, a GitHub Desktop link that is current (Linux), `auto-update: on` (a recent check) |
-| info | dim `•` | `info` | everything else: share dir, previous `core.hooksPath`, the effective `core.hooksPath`, backup, tools installed by us, originals moved aside, conditional includes, the lines locating a disabled hook, a takeover that is active or absent, SmartGit install and left-overs, `auto-update: off`, `auto-update: installed` (the WARNING after it says why), a last check that is `current`, `updated` or `skipped` (not for a signature reason), and `no update run is recorded yet` |
+| ok | green `✓` | `ok` | checked and good: the git in use, the hook command and libraries, the global config, each tool, `bash`, `GNUBIN_DIR`, the `rule file`, a scanned SmartGit settings directory, a current GitHub Desktop link (Linux), `auto-update: on` with a recent check |
+| info | dim `•` | `info` | everything else: locations, records, left-overs, the lines locating a disabled hook, `auto-update: off` or `installed`, a last check that is not a failure or a signature skip |
 
-WARNING lines: the GitHub Desktop update advice on macOS and Windows, a GitHub Desktop on Linux whose bundled old git is not linked, an interrupted `git build` copy, `auto-update: on` with an
-unknown interval, an update record that cannot be read, a last check that `failed` or was `skipped` for a signature reason (`bad-signature`, `bad-signing-key`, `no-signing-key`, `no-ssh-keygen`), an `update job:` line (no recent check, or its age cannot be judged), and a SmartGit settings directory that cannot be judged,
-whose git version could not be read, or that is not scanned while no SmartGit installation is found (as `doctor` grades them). The exit status is 1
-exactly when a PROBLEM line was printed (`STATUS_PROBLEMS` counts them in `status_line`); a not-installed machine prints one `installed:` PROBLEM
-line, the `git:` section and the summary. `last check` shows the recorded reason and detail of a skip or a failure, for example
-`last check: 2026-11-15T17:00:04Z skipped locked: process 4242 holds <state dir>/update.lock`.
+The exit status is 1 exactly when a PROBLEM line was printed; a not-installed machine prints one `installed:` PROBLEM line, the `git:`
+section and the summary. `last check` shows the recorded reason and detail of a skip or a failure, for example
+`last check: 2026-11-15T17:00:04Z skipped locked: process 4242 holds <state dir>/update.lock`; a failure or a signature skip is a WARNING.
 
-When the CLI folder is not on the `PATH` the command runs with, `status` adds one `info` line to the `install:` section (never a warning, never an exit status):
-`  info     CLI folder: <folder> is not on the PATH this shell runs with, so git-secret-guard is found by its full path only; <hint>`, where the hint is the one `install`
-prints (the line to add on Linux and macOS, the user `Path` step on Windows). A shell opened before the install shows it too; with the folder on `PATH` the line is not printed.
+When the CLI folder is not on the `PATH` the command runs with (a shell opened before the install, say), the `install:` section gets one
+`info` line, `CLI folder: <folder> is not on the PATH this shell runs with ...`, with the hint `install` prints.
 
-After the last install re-enabled or skipped something ([what install does](#what-install-does), Re-enable), the `install:` section lists each line of `<state dir>/reenabled` once, `  info     last install: re-enabled by the <x.y.z> install: ...` or `  WARNING  last install: not re-enabled by the <x.y.z> install: ...`; a record that is not valid is one WARNING naming it. These WARNINGs never change the exit status.
+After the last install re-enabled or skipped something ([what install does](#what-install-does), Re-enable), the `install:` section
+lists each line of `<state dir>/reenabled` once, `info  last install: re-enabled by the <x.y.z> install: ...` or
+`WARNING  last install: not re-enabled ...`; a record that is not valid is one WARNING.
 
 The `auto-update:` section ends with two lines on [signed releases](auto-update.md#signed-releases): `release key:` (the fingerprints of
 the recorded release keys, or `none recorded`) and `installed release v<x.y.z>:` (whether install or update verified the installed release,
@@ -552,93 +529,61 @@ read from `<state dir>/release`, never from git). A recorded key that cannot be 
 
 See [LLM status and doctor](llm-scan.md#status-and-doctor) for the `llm-scan:` section, including what `status` reports inside a repository.
 
-**Terminal mode** (`lib/core/common.sh`: `ui_terminal`, `ui_mark`, `ui_prefix`): the icon replaces the level word and only the icon is coloured.
-It applies to a stream that is a terminal (`[ -t 1 ]` for `status`, `doctor` and install's stdout lines, `[ -t 2 ]` for stderr lines) or when `CLICOLOR_FORCE`
-is non-empty, unless `NO_COLOR` is non-empty (it wins), `TERM` is unset or `dumb`, or the first non-empty of `LC_ALL`, `LC_CTYPE`, `LANG` does not name UTF-8.
-It is decided once per process and stream. Pipes, `journald`, `doctor.log`, `update.log` and the test suite get the plain text, which is
-byte-identical to what each command printed before. In terminal mode `install`, `uninstall`, `restore-system-git`, `restore-smartgit`,
-`unlink-desktop-git` and `update` mark a line they print anyway and never add one, so the lines are the plain ones: `✓` on the final success line or the "nothing to
-do" / "nothing to restore" / "nothing to unlink" line (uninstall: `removed the state`; restore-smartgit: each restored or already-original line), `▲` on the git
-upgrade hand-off line (exit 3). Refusal and failure lines of these commands are not marked: no helper prints them, each call site prints its own text. `update`
-marks its outcome line `✓` for `current` and `updated`, `•` for every skip and `✗` (stderr) for `failed`, as `status` grades `last check`. The child `install` of
-`update` runs without `CLICOLOR_FORCE`, so its output, `update.log` and the record's detail stay plain.
-The hint to run `loginctl enable-linger` and the GitHub Desktop notes get `▲`.
+**Terminal mode.** On a terminal, or with a non-empty `CLICOLOR_FORCE` on a pipe, an icon replaces the level word and only the icon is
+coloured; a non-empty `NO_COLOR` (it wins), an unset or `dumb` `TERM`, or a locale (the first non-empty of `LC_ALL`, `LC_CTYPE`, `LANG`)
+that does not name UTF-8 keeps plain text. Pipes, `journald`, `doctor.log` and `update.log` get the plain text, byte-identical to the
+output without icons. The lifecycle commands (`install`, `uninstall`, `restore-*`, `unlink-desktop-git`, `update`) only mark lines
+they print anyway (`✓` success or nothing to do, `▲` a hand-off or advice, `•` an update skip, `✗` a failed update); refusals are not
+marked. How: [doctor.md](doctor.md#maintainer-notes), Severity icons.
 
 Besides the `MISMATCH` and `MISSING` lines above, `status` reports whether commits can be scanned, and exits 1 for each of these cases:
 
 - **The git in use.** On an installed machine every run prints `git in use: <path> (git <version>)`. A git older than 2.54 ignores
   config-based hooks without any message; the line then says `MISMATCH`, that commits made with it are not scanned and to run
-  `install --upgrade-git`, and the exit status is 1. A version that cannot be read is the same `MISMATCH`. The hook check below is
-  skipped then, so there is one clear line (and below git 2.26, which has no `--show-scope`, the `core.hooksPath` line says it was not
-  read). Only the first git counts: a second, older git later on `PATH` (the package git 2.52 stays reachable next to a build in
-  `/usr/local`) does not change `status`; [`doctor`](doctor.md) lists it. With no git on `PATH` at all `status` prints
-  `git is not on PATH` on stderr and exits 1.
-- **A hook git does not run.** `status` does not judge an `enabled` value; it asks git. It writes an empty bare repository by hand (`HEAD`, `objects/`, `refs/`; never `git init`, which writes `HEAD` and fires the user's `reference-transaction` hooks, from `core.hooksPath` and from config) in
-  `TMPDIR`, removes the repository variables of the caller (`GIT_DIR`, `GIT_COMMON_DIR` and the like, and `GIT_DEFAULT_HASH`
-  and `GIT_DEFAULT_REF_FORMAT`, which only break the new repository; `GIT_CONFIG_COUNT` and `-c` settings stay), and reads
-  `git hook list pre-commit` and `git hook list commit-msg` there (one probe repository for both events, one verdict each; a
-  disabling key that switches off both is named once). It runs from the current directory with absolute paths, so a relative `PATH` entry for git
-  works. System, global and command-line config therefore count, a repository's own config does not, and neither does a conditional include (`includeIf`): that is `doctor`'s job (known limits below).
-  Exit 1, with a `hook enabled: MISMATCH` line, when git lists the hook as `disabled` (`hook.git-secret-guard.enabled`) or
-  `event-disabled` (`hook.pre-commit.enabled`, which stops every pre-commit config hook, or `hook.commit-msg.enabled`, which stops the
-  message scan; the line then reads `git hook list commit-msg shows ... so commit messages are not scanned`, and the locating line says
-  `disables the commit-msg event: commit messages are not scanned (lines still are)`, as doctor does): any value git reads as off (`false`, `no`,
-  `off`, `0`, an empty value, `00`, `0k`, `0x0`, `-0`; a value git cannot read after `false` leaves it off, and a lone value git
-  cannot read leaves the hook working and is not reported). Exit 1 with a `hook list: MISMATCH` line when the hook is not in the
-  listing, or when a step fails: a key without a value or an `event` without its `command` makes `git hook list` itself fail ("missing value", exit 128) and every commit die,
-  a failed `mktemp` leaves nothing to ask. When git says off, a second line **locates** the setting: `<key>=<value> in the <scope> config
-  (<file>)` with how to remove it (`run: git config --global --unset <key>` only for the main global file, otherwise "remove the line
-  from <file>", as root for the system config, or "unset the setting in the environment" for a command-line setting). That line comes
-  from a scan of the config records that never decides: it parses each value with git's own boolean parser, the last valid one is the one
-  named, and when the scan finds nothing, fails, or its boolean probe fails, the line says `git reports the hook disabled; the setting
-  could not be located` and the verdict stays git's. A key without a value is named by the same scan after the failed `init`. The value
-  of an `enabled` key is printed, never a configured `command` or `event`. The empty repository is removed on every exit. Ctrl-C (or a
-  terminate signal) during the check ends `status` at once with exit 130 (143) and prints no further line.
+  `install --upgrade-git`, and the exit status is 1. A version that cannot be read is the same `MISMATCH`, and the hook check below is
+  skipped. Only the first git counts: a second, older git later on `PATH` (the package git 2.52 next to a build in `/usr/local`) does not
+  change `status`; [`doctor`](doctor.md) lists it. With no git on `PATH` at all `status` prints `git is not on PATH` on stderr and exits 1.
+- **A hook git does not run.** `status` does not judge an `enabled` value; it asks git, with `git hook list pre-commit` and
+  `git hook list commit-msg` in an empty bare repository it writes in `TMPDIR` (how: [maintainer notes](#maintainer-notes)). System,
+  global and command-line config count; a repository's own config and a conditional include do not (`doctor`'s job, below). Exit 1 with
+  `hook enabled: MISMATCH` when git lists the hook `disabled` (`hook.git-secret-guard.enabled`) or `event-disabled`
+  (`hook.pre-commit.enabled` stops every pre-commit config hook; `hook.commit-msg.enabled` stops the message scan, and the lines say
+  `commit messages are not scanned (lines still are)`), for any value git reads as off. A second line locates the setting,
+  `<key>=<value> in the <scope> config (<file>)`, with how to remove it, or says `git reports the hook disabled; the setting could not be
+  located` (git's verdict stands). Exit 1 with `hook list: MISMATCH` when the hook is not listed or a step fails: a key without a value
+  or an `event` without its `command` makes `git hook list` itself fail (exit 128) and every commit die. Only an `enabled` value is
+  printed, never a `command` or `event`. Ctrl-C (or a terminate signal) ends `status` at once with exit 130 (143).
 - **Missing runtime tools.** `jq`, `setsid` (`taskkill` on Windows) and `timeout` count like the scanners: `MISSING or not
   executable` exits 1, because the hook blocks every commit in that state. So does a `hook command` line that says
   `MISSING or not executable` (the installed `hooks/secret-scan`).
 - **A system git takeover that is broken or undone** (RPM systems): `system git takeover: MISMATCH ...`, exit 1; commits through
   `/usr/bin/git` are not scanned then. An active takeover, or none, is one information line.
-- **The GitHub Desktop link** (Linux): `GitHub Desktop: MISMATCH ...` exits 1 when the link exists but a wrapper or the shared file is
-  missing or changed, the launcher entry is missing, differs from the system entry or no longer sets `core.hooksPath`, the system entry
-  cannot be read, or Desktop is gone while the link is left (the line names `install` or `unlink-desktop-git`).
-  `linked` is `ok`, `not linked` (an old bundled git that install did not link: a refusal, or `--dont-link-desktop-git`) is a WARNING (it never changes the exit status) and `runs the scan hook itself` is information. On macOS and Windows a Desktop found
-  in the default place gets one information line recommending the latest release. [doctor.md](doctor.md) grades the same states.
-- **A share of another version.** When a library this CLI lists is missing from a share whose own `VERSION` differs from the CLI's (an older install checked by a newer CLI, before `install` ran), `status` prints one line, `hook libraries: MISMATCH (the installed hook is git-secret-guard <installed>, this CLI is <cli version>; run git-secret-guard install)`, and exits 1. It does not say the hook blocks commits: the installed hook loads its own list (`test_status_names_the_version_difference_when_the_installed_share_lacks_a_library`).
-- **A damaged share directory.** The line `hook libraries: <n> files present and readable` is printed on every installed run. A file the hook
-  sources, runs or reads from `<share>/lib` that is missing, unreadable, or not a regular file (`core/common.sh` and every entry of the two lists named
-  below, for example `scan/extract.sh`, `scan/extract.awk`, `scan/scanners/trufflehog.sh`, `scan/betterleaks-rule.toml` and the libraries and assets of the LLM step) gets one
-  `hook libraries: MISMATCH (cannot read <path>: <reason>; the hook blocks every commit: nothing is scanned)` line each and exit 1, with the reason
-  `missing` for an absent path and `not a readable file` for a file without read permission, a directory or a dangling link. The names come
-  from the same lists the hook loads from (`GSG_HOOK_LIBS`, `GSG_HOOK_FILES` in `lib/core/common.sh`). A readable file is enough: `status` never
-  sources them and does not judge their content. When `GSG_HOOK_LIBS` is unset or empty (`()` or only empty names) the hook blocks every commit
-  (`cannot load the hook library list ...; nothing was scanned`) and `status` prints `hook libraries: MISMATCH (GSG_HOOK_LIBS in <share>/lib/core/common.sh
-  is unset or empty; ...)` and exits 1, through the same `hook_libs_listed` (`lib/core/common.sh`). `status` reads the lists from the `common.sh` of
-  the CLI that runs: the installed `<share>/bin/git-secret-guard` reads the share's, so it sees this damage; a checkout CLI reads the checkout's
-  own and cannot (the file checks above still look at the share).
-  **Six startup files are the exception for the installed CLI:** `core/common.sh`, `scan/exempt.sh`, `core/llm-cli/registry.sh`,
-  `core/llm-cli/claude.sh`, `core/llm-locate.sh` and `core/llm-settings.sh`. It sources them itself at startup, so with one missing or
-  unreadable it never reaches `status`: bash prints its own error, `<start path>: line <n>: <share>/lib/scan/exempt.sh: No such file or
-  directory` (`Permission denied` when unreadable), where `<start path>` is the path the CLI was started from (by name: `~/.local/bin/git-secret-guard`;
-  `<share>/bin/git-secret-guard` only when the share copy is run directly), nothing goes to stdout, and the exit status is 1; there is no `hook libraries` line. The file
-  is named and the exit code is right, the documented line is not printed. Every other listed file gets its `hook libraries: MISMATCH` line from the
-  installed CLI as well (`test_the_installed_cli_reports_every_missing_file_the_hook_reads`, `test_the_installed_cli_reports_every_unreadable_file_the_hook_reads`).
-- **Settings keys install records** (the `bash:` line exists on every platform since #28 and #31; `launchctl:` on macOS only; `GNUBIN_DIR:` is checked on every platform
-  whenever the key is set, because the hook blocks on it everywhere, and an unset key prints nothing). `BASH_BIN` must be an absolute executable file that
-  reports bash 4.4 or newer when asked (the check `doctor` uses, `brew_bash_ok`; the file is run with `-c` to print its version, nothing else). Otherwise
-  `bash: MISMATCH (...)`, exit 1, each with its own reason: an absolute path that is missing or not executable makes the hook command stop with its own
-  message and block every commit; an
-  unset `BASH_BIN` (an install from before the recorded bash, with the bare hook path as the command, until `install` runs again) lets the script's shebang choose the bash, and a relative one is refused when the command is built (install and doctor fail, the hook config line is a PROBLEM);
-  an old bash makes the hook block, and a program
-  that is no bash and exits 0 makes git commit **without a scan** ([observed](platforms.md#macos-homebrew), fake-uname harness only). A `GNUBIN_DIR` that is
-  set and not an absolute existing directory is `GNUBIN_DIR: MISMATCH (...)` (the hook blocks on it, same rule); unset is silent and fine. When
-  the state records a timer, `LAUNCHCTL_BIN` is judged like `jq` (`launchctl: <path> (MISSING or not executable)`); without a timer it is not read.
-  **`rule file:`** (every platform, after `GNUBIN_DIR:`) judges `<share>/lib/scan/betterleaks-rule.toml` against `BETTERLEAKS_RULE_SHA256` with
-  `rule_file_hash_check`, the hook's own verdict: `ok` with `<path> matches the SHA-256 install recorded`; `rule file: MISMATCH (<path> does not match the
-  SHA-256 install recorded; the hook blocks every commit: nothing is scanned; reinstall from a checkout or a release: bin/git-secret-guard install)`
-  for a different file, a recorded value that is not a SHA-256 or a file that cannot be hashed; and `rule file: MISMATCH (no SHA-256 of <path> is recorded
-  in the settings file, an install from before this check, so an edit of it is not noticed; run: git-secret-guard install)` when the key is missing or
-  empty (the hook keeps scanning there, so a plain `install` is the fix). A file that cannot be read prints no line (`hook libraries` reports it).
+- **The GitHub Desktop link** (Linux): `GitHub Desktop: MISMATCH ...` exits 1 when the link exists but a wrapper, the shared file or the
+  launcher entry is missing or changed, the entry no longer sets `core.hooksPath`, or Desktop is gone while the link is left (the line
+  names `install` or `unlink-desktop-git`). `linked` is `ok`, `not linked` is a WARNING, `runs the scan hook itself` is information. On
+  macOS and Windows a Desktop found in the default place gets one WARNING recommending the latest release. [doctor.md](doctor.md) grades the same states.
+- **A share of another version.** When a library this CLI lists is missing from a share of another `VERSION` (an older install checked
+  by a newer CLI), `status` prints one `hook libraries: MISMATCH (the installed hook is git-secret-guard <installed>, this CLI is <cli
+  version>; run git-secret-guard install)` line and exits 1; the installed hook loads its own list, so commits are not blocked.
+- **A damaged share directory.** `hook libraries: <n> files present and readable` is printed on every installed run. Each file the hook
+  sources, runs or reads under `<share>/lib` (the lists `GSG_HOOK_LIBS` and `GSG_HOOK_FILES` of `lib/core/common.sh`) that is missing or not
+  a readable regular file gets one `hook libraries: MISMATCH (cannot read <path>: <reason>; the hook blocks every commit: nothing is
+  scanned)` line and exit 1; so does an unset or empty `GSG_HOOK_LIBS`. Only presence and readability are judged. The lists come from the
+  `common.sh` of the CLI that runs, so only the installed CLI sees damage to the share's own lists. **Six startup files are the
+  exception:** `core/common.sh`, `scan/exempt.sh`, `core/llm-cli/registry.sh`, `core/llm-cli/claude.sh`, `core/llm-locate.sh` and
+  `core/llm-settings.sh`. The installed CLI sources them at startup, so with one missing or unreadable bash prints its own error
+  (`<start path>: line <n>: <share>/lib/scan/exempt.sh: No such file or directory`), nothing goes to stdout, there is no
+  `hook libraries` line and the exit status is 1.
+- **Settings keys install records.** `bash:` (every platform) must be an absolute executable that reports bash 4.4 or newer (doctor's
+  check); otherwise `bash: MISMATCH (<reason>)` and exit 1: a missing file or an old bash makes the hook block every commit, and a program
+  that is no bash and exits 0 lets git commit **without a scan** ([observed](platforms.md#macos-homebrew), fake-uname harness only). An
+  unset `BASH_BIN` (an install from before the recorded bash) lets the hook's shebang choose the bash until `install` runs again.
+  `GNUBIN_DIR:` (only when the key is set) must be an absolute existing directory, else `MISMATCH`, since the hook blocks on it.
+  `launchctl:` (macOS, only when a timer is recorded) is judged like `jq`. **`rule file:`** judges
+  `<share>/lib/scan/betterleaks-rule.toml` against `BETTERLEAKS_RULE_SHA256` with the hook's own verdict: a different file, a bad record
+  or a file that cannot be hashed is `rule file: MISMATCH (... the hook blocks every commit: nothing is scanned; reinstall ...)`; no
+  record (an install from before the check, the hook keeps scanning) is a `MISMATCH` that a plain `install` fixes. A file that cannot be
+  read prints no line (`hook libraries` reports it).
 
 **Conditional includes are not seen.** git alone decides what an `enabled` value means, but only for the throwaway repository, and a conditional
 include (`includeIf "gitdir:..."`, `onbranch:`, `hasconfig:remote.*.url:`) never matches it. A setting reached through one, for example an
@@ -646,11 +591,9 @@ include (`includeIf "gitdir:..."`, `onbranch:`, `hasconfig:remote.*.url:`) never
 or system config holds any `includeIf`, `status` prints one informational line naming the file that holds it (never the condition or the included
 path); [`doctor`](doctor.md) checks each repository and finds such a disable.
 
-Known limits: `status` checks that the hook's library files are readable, not what is in them (a library that is readable but edited is the
-hook's to reject). The file list is read from the `common.sh` of the CLI that runs, so a checkout CLI run against an older installed share can
-flag a file that share's hook does not use, and cannot see a list that is damaged in the share's own `common.sh`. `status_config` builds the wanted
-command from the recorded bash on every platform (`hook_command_text`), and `install` writes the same text, so a fresh install matches. On macOS `status` runs the recorded `BASH_BIN` with `-c` and no timeout, as `doctor` does, so a `BASH_BIN` that hangs hangs
-`status`. A relative `GIT_CONFIG_GLOBAL` is read from the directory `status` runs in, while git inside a repository reads it from the top of that
+Known limits (the library files: [a damaged share directory](#sections-levels-and-the-summary) above): a checkout CLI run against an
+older installed share can flag a file that share's hook does not use. `status` runs the recorded `BASH_BIN` with `-c` and no timeout, as
+`doctor` does, so a `BASH_BIN` that hangs hangs `status`. A relative `GIT_CONFIG_GLOBAL` is read from the directory `status` runs in, while git inside a repository reads it from the top of that
 repository, so only an absolute value gives a reliable answer.
 
 ## Maintainer notes
@@ -681,7 +624,7 @@ repository, so only an absolute value gives a reliable answer.
   `commit-msg` status, one `hooklist_read ERRFILE EVENT` per entry of `GSG_HOOK_EVENTS`, judged by `status_hook_event` and, in doctor, `doctor_hook_event`
   and `doctor_repo_hook_status`; tests `test_status_flags_an_old_install_that_has_only_the_pre_commit_event`, `test_status_flags_commit_msg_switched_off_by_its_event_key`
   and the doctor ones in `tests/inspect/test_doctor.sh` and `tests/inspect/test_doctor_repos.sh`): `git rev-parse --local-env-vars` unset
-  except `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` (`test_status_ignores_the_repository_a_caller_points_git_at`,
+  except `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`, plus `GIT_DEFAULT_HASH` and `GIT_DEFAULT_REF_FORMAT` (not in that list; they only break the new repository) (`test_status_ignores_the_repository_a_caller_points_git_at`,
   `test_status_sees_a_disable_given_through_the_environment`), a bare repository written by hand (`HEAD`, `objects/`, `refs/`; never `git init`, which writes `HEAD` through a ref transaction and fires the user's `reference-transaction` hooks), and `hooklist_read` (the same reading
   `doctor_repo_hook` uses). **One verdict**: git's. `doctor`'s machine section calls the same `hooklist_probe_line` in `DR_WORK`
   (`doctor_hook_verdict`), so the two commands cannot disagree. `hp_hook_enabled_scan` stays only to locate the setting git blamed (key,
@@ -697,11 +640,7 @@ repository, so only an absolute value gives a reliable answer.
   `git hook list` runs under the settings' `timeout --foreground` binary, 30 seconds (git stays in status's process group, so Ctrl-C ends it too) (`test_status_bounds_the_hook_listing_with_the_settings_timeout`); without usable
   settings it is unbounded, but it runs no user hook either. Every path is absolute
   and nothing changes directory (`test_status_accepts_a_git_found_through_a_relative_path_entry`); on Windows the repository path is given to
-  native git as `C:/...` (`cygpath -m`). The PROBLEM sites of `status_line`: `global config` (`status_config`), `hook command`, `settings` and the
-  tool lines (`status_hook_command`, `status_tools`, `status_plain_tool`), `hook libraries` (`status_hook_files`), the macOS lines
-  (`status_settings_keys`: `status_bash` and `status_launchctl` on macOS, `status_gnubin` and `status_rule_file` everywhere), `git in use` (`status_git`), the hook listing (`status_hook_listing`) and
-  `system git takeover` (`status_system_git`), plus `smartgit_status_lines` (`lib/integrations/smartgit/smartgit_report.sh`) and `desktop_git_status_lines`
-  (`lib/integrations/desktop/desktop_git_report.sh`).
+  native git as `C:/...` (`cygpath -m`). Every PROBLEM goes through `status_line` (`lib/inspect/status.sh` and the `*_status_lines` of the integrations).
 - **`status` and the share directory.** The hook sources `common.sh`, then every name in `GSG_HOOK_LIBS` (`lib/core/common.sh`), and runs or reads the
   names in `GSG_HOOK_FILES`; `status_hook_files` walks those same arrays, so there is no second list. The hook's own `for` loop took its list from
   the array, pinned by `test_the_hook_loads_exactly_the_libraries_in_the_shared_list` (each listed library moved away in turn makes the real
@@ -713,19 +652,20 @@ repository, so only an absolute value gives a reliable answer.
   is unset, `()` or `("")`; `test_status_exits_1_when_the_hook_library_list_is_empty_or_unset` pins the `status` side with the installed CLI (and
   that the checkout CLI does not see it). `test_status_on_macos_runs_the_recorded_bash_with_stdin_closed` gives status an open pipe on stdin and a recorded bash
   that reads it: `status_bash` closes stdin for `brew_bash_ok` or the run times out (rc 124). `status_tools` calls `status_settings_keys` at its end (it loads the settings; the keys are read
-  as loaded, so a settings failure already printed its own line; `status_bash` and `status_launchctl` run only when `brew_is_macos`). The `GNUBIN_DIR` rule is `gnubin_dir_unusable` in `lib/core/common.sh`, called
+  as loaded, so a settings failure already printed its own line; `status_bash`, `status_gnubin` and `status_rule_file` run on every platform,
+  `status_launchctl` only when `brew_is_macos`). The `GNUBIN_DIR` rule is `gnubin_dir_unusable` in `lib/core/common.sh`, called
   by the hook and by `status_gnubin` (`test_status_on_macos_exits_1_when_gnubin_dir_is_not_an_absolute_directory` runs a real commit for each case
   and compares the two messages); it adds no install-time library to the hook's load path. `status_bash` is `tool_unusable` then `brew_bash_ok`, the
   two calls `doctor_check_tools` makes (`test_status_on_macos_exits_1_when_the_recorded_bash_is_not_an_executable_bash_4_4` breaks the file at the
   recorded path, so `global config` still matches and only the new line fails the run); `status_launchctl` reads `ST_TIMER`
-  (`test_status_on_macos_checks_launchctl_only_when_a_timer_is_recorded`). Linux and Windows print no `bash:` or `launchctl:` line and `GNUBIN_DIR:`
+  (`test_status_on_macos_checks_launchctl_only_when_a_timer_is_recorded`). Linux and Windows print no `launchctl:` line and `GNUBIN_DIR:`
   only when the key is set (`test_status_checks_gnubin_dir_on_every_platform`, a plain install that also runs on Windows: a relative `GNUBIN_DIR` is a
   `MISMATCH` with exit 1 and a real commit is blocked by the hook, a bad `LAUNCHCTL_BIN` without a timer changes nothing;
   `test_status_ignores_launchctl_bin_on_linux_even_with_a_timer`, a Linux install with a timer, skipped on Windows: the output stays byte-identical;
-  `BASH_BIN` is covered by neither, see the known limit below).
+  the `bash:` line on every platform: `tests/install/test_recorded_bash.sh`).
   Everything macOS here runs through the fake `uname` on a Linux host. The temp directory is a plain `mktemp -d` like doctor's: it holds an empty repository, no scanned content, so the hook's
   rule about a `TMPDIR` outside `HOME` on Windows does not apply. The not-installed path prints the git line and no hook check.
-- **`git config` exit codes** (2.56): a plain set exits 5 on a multi-valued key (hence `--replace-all`); `--get-all` exits 1
+- **`git config` exit codes** (observed with git 2.56): a plain set exits 5 on a multi-valued key (hence `--replace-all`); `--get-all` exits 1
   when the key is absent and also when `GIT_CONFIG_GLOBAL` is a directory; `--global --list` exits 128 for a missing file
   and for a directory, so "unwritable" is probed by setting and removing a `gsg-install-probe` section
   (`install_check_config_writable`). Values are read with `-z --get-all` and stored verbatim. To test "cannot write", make
@@ -823,9 +763,6 @@ repository, so only an absolute value gives a reliable answer.
 - **The CLI ends with `main "$@"; exit`**, so bash never reads a file `install` just replaced (`bin/git-secret-guard`).
 - **Conditional includes in `status`.** `status_conditional_includes` prints the one informational line for them: the probe cannot see an
   `includeIf`, and `doctor` checks each repository.
-- **Historical host note.** The reference RHEL host had `/usr/local/bin/git` 2.56 (built from source) and `/usr/bin/git` 2.52, which silently
-  ignores `hook.<name>.*`; that 2.52 stays reachable, so `doctor` reports it as a WARNING (exit 1 is only for a PROBLEM). Tests pick their git with `GSG_TEST_GIT`
-  (`tests/support/lib.sh`: `/usr/local/bin/git` on Linux, `/usr/bin/git` on macOS, the one on `PATH` on Windows); set it where that path does not exist.
 - **The `lib/` layout and the one-time upgrade limit.** `lib/` holds one folder per bounded context (`lib/core/`, `lib/scan/`, ...; each README
   says what belongs there), and `GSG_HOOK_LIBS` and `GSG_HOOK_FILES` name their entries relative to `lib/`. An upgrade needs no cleanup logic:
   the install builds the complete new tree and swaps it in whole (see **Files** above), so no file of an older layout survives. One case stays:
@@ -862,12 +799,24 @@ repository, so only an absolute value gives a reliable answer.
   (you took that entry out by hand) means the record protects nothing and install adds the current folder and records it; `present` keeps the hint and the record, and so does `unusable` (a record is never dropped on a failed question). `macpath_check_file` (install) and `macpath_remove` (uninstall)
   detect the marker with the same test, `macpath_mentions_marker`. Tests: `tests/install/test_install_path.sh`, `tests/install/test_winpath.sh`, `tests/platform/test_macos_path.sh`,
   `tests/platform/test_windows_path.sh`; the per-platform notes are in [platforms.md](platforms.md#maintainer-notes).
+- **GitHub Desktop link** (`lib/integrations/desktop/`; the wrapper list is in `desktop_git.sh`, the shared file's body in `desktop-chain.sh`).
+  The shared file finds the repository's hook with one `git rev-parse --git-path hooks/<event>`, with only our own `'core.hooksPath=<dir>'`
+  entry removed from `GIT_CONFIG_PARAMETERS` for that call (if it is not there exactly once the whole value is emptied), so git's own rules
+  apply (every scope but `command`, an empty value, `~` and `~user/`, worktrees); a missing hook is success, a non-executable one gets git's
+  own hint (`advice.ignoredHook`), and a git that cannot name the hooks directory fails the wrapper. `GSG_DESKTOP_CHAIN_PID` stops a copy of
+  the wrapper in the repository's hooks directory from executing itself for ever; it is checked after the scan, so a stale value never skips
+  one. Unlink also removes what an interrupted write left (`.<event>.new.*` links, `gsg-desktop-chain.new.*` copies). The self-check runs
+  Desktop's git under dugite's environment (`GIT_EXEC_PATH`, `GIT_CONFIG_SYSTEM`, `GIT_TEMPLATE_DIR`, `PREFIX`) in both of Desktop's branches:
+  the default one sets `GIT_CONFIG_COUNT=2` (`credential.helper=` and `credential.helper=desktop`), which would overwrite a count of ours, so
+  the link uses `GIT_CONFIG_PARAMETERS`, which the preview branch (`GITHUB_DESKTOP_PREVIEW_FEATURES=1`) appends to; no `environment.d` file,
+  which would change every git of the session. The `Exec=` rewrite matches every spelling GLib reads as that key and quotes the argument for
+  git's parameter syntax, the Exec double quotes and the desktop-entry string layer. No `reference-transaction` wrapper: in the first design a
+  fetch of 2000 tags was 4000 runs and 50 seconds.
 
 ## Maintainer notes: git upgrade
 
 Behaviour: [the RPM](platforms.md#rhel-rocky-and-fedora-rpm), [the apt](platforms.md#ubuntu-and-debian-apt) and
 [the Windows](platforms.md#upgrading-git-for-windows) sections; module contract: [CONTRIBUTING.md](../CONTRIBUTING.md#adding-an-os-module).
-Internals only here.
 
 - **Plan equals log.** The plan lists every command that can run, full path first; conditional ones end in two spaces plus
   `[only when ...]`, which `check_plan_matches_log` (`tests/support/gitup.sh`) strips before it compares whole normalized commands with the
@@ -890,12 +839,12 @@ Internals only here.
   `x86_64-pc-cygwin`), never from `GSG_UNAME_S`, `OSTYPE` or `MACHTYPE` (an exported value replaces bash's own for those two): it checks the
   host's `mkdir`, not the platform, so a macOS or WSL a test simulates on Windows (`tests/platform/test_macos.sh`, `test_wsl.sh`,
   `tests/inspect/test_doctor_home.sh`) still takes the Windows route. On Windows `gsg_exec_state_usable` also refuses a resolved state dir
-  over 231 characters: System32 `tar.exe -C` fails past `GSG_EXEC_WIN_DIR_MAX` (258) characters (probed, long paths off) and staging
+  over 231 characters: System32 `tar.exe -C` fails past `GSG_EXEC_WIN_DIR_MAX` (258) characters (probed 2026-12-05, long paths off) and staging
   (`install_stage_tools`) extracts into `<state dir>/gsg-stage.<12 hex>/out`, so the cap is 258 minus the length of
   `gsg_exec_name "" gsg-stage` (the same name format `gsg_exec_mktemp` uses) minus `/out`: 258 - 27 = 231. It also refuses a
   state dir with any non-ASCII character, resolved or as given (`cygpath` under `LC_ALL=C` drops such a character, probed): Git for Windows `curl` and
   System32 `tar.exe` take their path arguments through the ANSI code page, so a character outside it arrives as `?` or a
-  best-fit letter, and the download fails with curl exit 23 or `tar.exe` cannot open the archive. Probed with code page 1252:
+  best-fit letter, and the download fails with curl exit 23 or `tar.exe` cannot open the archive. Probed on 2026-12-05 with code page 1252:
   Cyrillic, Greek, `ł`, Han and an emoji failed, Latin-1 letters and `€` worked, and the `whoami.exe` check ran in every case,
   so the check program cannot catch it. The rule is any non-ASCII, not a code-page probe: a refused state dir means only the
   announced `TMPDIR` fallback, the folder install staged in before #101, so a state dir that would have worked costs a note,
@@ -948,4 +897,4 @@ Internals only here.
 
 ## Maintainer notes: auto-update
 
-Moved to [autoupdate-maintainer.md](autoupdate-maintainer.md) to keep this file under 1000 lines.
+[autoupdate-maintainer.md](autoupdate-maintainer.md).
